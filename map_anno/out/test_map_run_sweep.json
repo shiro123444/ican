@@ -1,0 +1,3152 @@
+[
+ {
+  "delta": 18.0,
+  "speed": 0.12,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 271.1,
+  "travelled_m": 32.51,
+  "end_err_m": 0.134,
+  "max_xte_m": 0.287,
+  "max_xte_at": [
+   -3.86,
+   0.79,
+   229.8
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   270.8
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.06,
+   4.05,
+   270.6
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 2572,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "FAIL(偏太多)"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.12,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 262.6,
+  "travelled_m": 31.49,
+  "end_err_m": 0.152,
+  "max_xte_m": 0.027,
+  "max_xte_at": [
+   -3.63,
+   0.91,
+   221.7
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   262.5
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   260.5
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 917,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.12,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 268.4,
+  "travelled_m": 32.18,
+  "end_err_m": 0.134,
+  "max_xte_m": 0.195,
+  "max_xte_at": [
+   -3.77,
+   0.82,
+   227.2
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   268.1
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   266.1
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 1771,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.12,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 262.2,
+  "travelled_m": 31.44,
+  "end_err_m": 0.138,
+  "max_xte_m": 0.037,
+  "max_xte_at": [
+   -2.93,
+   0.54,
+   214.4
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   261.9
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   260.0
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 528,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.12,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 266.5,
+  "travelled_m": 31.96,
+  "end_err_m": 0.14,
+  "max_xte_m": 0.167,
+  "max_xte_at": [
+   5.29,
+   -1.95,
+   140.7
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   266.2
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.05,
+   4.04,
+   266.0
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 1291,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.12,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 261.8,
+  "travelled_m": 31.39,
+  "end_err_m": 0.134,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.87,
+   0.55,
+   213.6
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   261.4
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   261.7
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 264,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.15,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 224.8,
+  "travelled_m": 32.58,
+  "end_err_m": 0.134,
+  "max_xte_m": 0.307,
+  "max_xte_at": [
+   -3.88,
+   0.78,
+   191.2
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   224.5
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -6.85,
+   3.95,
+   222.9
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 2572,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "FAIL(偏太多)"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.15,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.5,
+  "travelled_m": 31.51,
+  "end_err_m": 0.131,
+  "max_xte_m": 0.023,
+  "max_xte_at": [
+   -3.63,
+   0.92,
+   178.6
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   211.2
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.01,
+   4.02,
+   210.7
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 808,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.15,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 220.3,
+  "travelled_m": 32.21,
+  "end_err_m": 0.136,
+  "max_xte_m": 0.207,
+  "max_xte_at": [
+   -3.78,
+   0.82,
+   187.1
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   220.1
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   218.5
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 1683,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.15,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.5,
+  "travelled_m": 31.45,
+  "end_err_m": 0.13,
+  "max_xte_m": 0.035,
+  "max_xte_at": [
+   -2.94,
+   0.54,
+   173.1
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   211.3
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   209.7
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 436,
+  "last_s": 31.6,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.15,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 217.3,
+  "travelled_m": 31.94,
+  "end_err_m": 0.16,
+  "max_xte_m": 0.164,
+  "max_xte_at": [
+   5.29,
+   -1.95,
+   115.4
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   217.2
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   215.7
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 1193,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.15,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.6,
+  "travelled_m": 31.4,
+  "end_err_m": 0.133,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.9,
+   0.55,
+   173.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   211.3
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   209.8
+  ],
+  "max_kappa": 1.249,
+  "max_steer": 0.769,
+  "sat_steps": 223,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.2,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 173.4,
+  "travelled_m": 32.7,
+  "end_err_m": 0.124,
+  "max_xte_m": 0.332,
+  "max_xte_at": [
+   -3.91,
+   0.78,
+   148.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   173.1
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -6.85,
+   3.95,
+   171.9
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 2291,
+  "last_s": 32.39,
+  "last_alpha_deg": 0.0,
+  "verdict": "FAIL(偏太多)"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.2,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.9,
+  "travelled_m": 31.54,
+  "end_err_m": 0.124,
+  "max_xte_m": 0.029,
+  "max_xte_at": [
+   -3.62,
+   0.89,
+   134.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   158.7
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -6.85,
+   3.95,
+   157.4
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 670,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.2,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 166.7,
+  "travelled_m": 32.27,
+  "end_err_m": 0.131,
+  "max_xte_m": 0.232,
+  "max_xte_at": [
+   -3.81,
+   0.81,
+   141.7
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   166.5
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   165.3
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 1353,
+  "last_s": 32.39,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.2,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.8,
+  "travelled_m": 31.47,
+  "end_err_m": 0.134,
+  "max_xte_m": 0.032,
+  "max_xte_at": [
+   -2.9,
+   0.53,
+   129.7
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   158.6
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   157.5
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 364,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.2,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 163.8,
+  "travelled_m": 32.02,
+  "end_err_m": 0.133,
+  "max_xte_m": 0.167,
+  "max_xte_at": [
+   5.29,
+   -1.96,
+   86.9
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   163.6
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   162.4
+  ],
+  "max_kappa": 1.25,
+  "max_steer": 0.77,
+  "sat_steps": 982,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 18.0,
+  "speed": 0.2,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 159.0,
+  "travelled_m": 31.43,
+  "end_err_m": 0.116,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.93,
+   0.55,
+   130.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   158.7
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   157.5
+  ],
+  "max_kappa": 1.247,
+  "max_steer": 0.768,
+  "sat_steps": 202,
+  "last_s": 31.6,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.12,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 270.0,
+  "travelled_m": 32.38,
+  "end_err_m": 0.136,
+  "max_xte_m": 0.234,
+  "max_xte_at": [
+   -3.77,
+   0.75,
+   228.2
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   269.7
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   267.7
+  ],
+  "max_kappa": 1.4,
+  "max_steer": 0.77,
+  "sat_steps": 2026,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.12,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 262.6,
+  "travelled_m": 31.49,
+  "end_err_m": 0.134,
+  "max_xte_m": 0.022,
+  "max_xte_at": [
+   -2.87,
+   0.53,
+   214.1
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   262.3
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   262.5
+  ],
+  "max_kappa": 1.392,
+  "max_steer": 0.766,
+  "sat_steps": 281,
+  "last_s": 31.6,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.12,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 267.4,
+  "travelled_m": 32.06,
+  "end_err_m": 0.145,
+  "max_xte_m": 0.15,
+  "max_xte_at": [
+   -3.69,
+   0.78,
+   225.7
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   267.2
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   265.2
+  ],
+  "max_kappa": 1.4,
+  "max_steer": 0.77,
+  "sat_steps": 1387,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.12,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 262.1,
+  "travelled_m": 31.43,
+  "end_err_m": 0.142,
+  "max_xte_m": 0.037,
+  "max_xte_at": [
+   -2.92,
+   0.54,
+   214.3
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   261.9
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   259.9
+  ],
+  "max_kappa": 1.377,
+  "max_steer": 0.757,
+  "sat_steps": 49,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.12,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 265.7,
+  "travelled_m": 31.86,
+  "end_err_m": 0.142,
+  "max_xte_m": 0.125,
+  "max_xte_at": [
+   5.26,
+   -2.0,
+   139.9
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   265.4
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.05,
+   4.05,
+   265.2
+  ],
+  "max_kappa": 1.4,
+  "max_steer": 0.77,
+  "sat_steps": 924,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.12,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 261.8,
+  "travelled_m": 31.39,
+  "end_err_m": 0.13,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.87,
+   0.55,
+   213.6
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   261.4
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   261.6
+  ],
+  "max_kappa": 1.337,
+  "max_steer": 0.735,
+  "sat_steps": 4,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.15,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 222.6,
+  "travelled_m": 32.42,
+  "end_err_m": 0.133,
+  "max_xte_m": 0.242,
+  "max_xte_at": [
+   -3.78,
+   0.75,
+   188.7
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   222.3
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.01,
+   4.02,
+   221.8
+  ],
+  "max_kappa": 1.4,
+  "max_steer": 0.77,
+  "sat_steps": 2012,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.15,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.4,
+  "travelled_m": 31.5,
+  "end_err_m": 0.122,
+  "max_xte_m": 0.021,
+  "max_xte_at": [
+   -2.87,
+   0.52,
+   172.3
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   211.0
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.05,
+   4.05,
+   210.9
+  ],
+  "max_kappa": 1.396,
+  "max_steer": 0.768,
+  "sat_steps": 230,
+  "last_s": 31.6,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.15,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 218.7,
+  "travelled_m": 32.1,
+  "end_err_m": 0.133,
+  "max_xte_m": 0.158,
+  "max_xte_at": [
+   -3.7,
+   0.78,
+   185.1
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   218.5
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   216.9
+  ],
+  "max_kappa": 1.4,
+  "max_steer": 0.77,
+  "sat_steps": 1320,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.15,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.4,
+  "travelled_m": 31.44,
+  "end_err_m": 0.137,
+  "max_xte_m": 0.035,
+  "max_xte_at": [
+   -2.94,
+   0.54,
+   173.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   211.2
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   209.6
+  ],
+  "max_kappa": 1.382,
+  "max_steer": 0.76,
+  "sat_steps": 56,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.15,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 216.2,
+  "travelled_m": 31.89,
+  "end_err_m": 0.124,
+  "max_xte_m": 0.125,
+  "max_xte_at": [
+   5.26,
+   -2.0,
+   114.1
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   215.8
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   216.0
+  ],
+  "max_kappa": 1.4,
+  "max_steer": 0.77,
+  "sat_steps": 858,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.15,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.5,
+  "travelled_m": 31.38,
+  "end_err_m": 0.142,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.9,
+   0.55,
+   172.9
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   211.3
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   209.7
+  ],
+  "max_kappa": 1.32,
+  "max_steer": 0.726,
+  "sat_steps": 11,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.2,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 170.5,
+  "travelled_m": 32.53,
+  "end_err_m": 0.126,
+  "max_xte_m": 0.267,
+  "max_xte_at": [
+   -3.81,
+   0.74,
+   144.9
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   170.3
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.95,
+   169.0
+  ],
+  "max_kappa": 1.4,
+  "max_steer": 0.77,
+  "sat_steps": 1751,
+  "last_s": 32.38,
+  "last_alpha_deg": 0.0,
+  "verdict": "FAIL(偏太多)"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.2,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.7,
+  "travelled_m": 31.51,
+  "end_err_m": 0.134,
+  "max_xte_m": 0.017,
+  "max_xte_at": [
+   -2.83,
+   0.52,
+   129.2
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   158.5
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   157.4
+  ],
+  "max_kappa": 1.399,
+  "max_steer": 0.769,
+  "sat_steps": 199,
+  "last_s": 31.6,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.2,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 165.0,
+  "travelled_m": 32.17,
+  "end_err_m": 0.124,
+  "max_xte_m": 0.175,
+  "max_xte_at": [
+   -3.71,
+   0.77,
+   139.7
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   164.8
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   163.6
+  ],
+  "max_kappa": 1.4,
+  "max_steer": 0.77,
+  "sat_steps": 1055,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.2,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.7,
+  "travelled_m": 31.45,
+  "end_err_m": 0.146,
+  "max_xte_m": 0.032,
+  "max_xte_at": [
+   -2.91,
+   0.54,
+   129.7
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   158.6
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   157.4
+  ],
+  "max_kappa": 1.381,
+  "max_steer": 0.76,
+  "sat_steps": 49,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.2,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 162.6,
+  "travelled_m": 31.93,
+  "end_err_m": 0.13,
+  "max_xte_m": 0.129,
+  "max_xte_at": [
+   5.26,
+   -2.0,
+   85.9
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   162.4
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   161.2
+  ],
+  "max_kappa": 1.4,
+  "max_steer": 0.77,
+  "sat_steps": 697,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 20.0,
+  "speed": 0.2,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.9,
+  "travelled_m": 31.41,
+  "end_err_m": 0.129,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.93,
+   0.55,
+   130.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   158.7
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   157.5
+  ],
+  "max_kappa": 1.327,
+  "max_steer": 0.73,
+  "sat_steps": 3,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.12,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 269.2,
+  "travelled_m": 32.28,
+  "end_err_m": 0.14,
+  "max_xte_m": 0.188,
+  "max_xte_at": [
+   -3.7,
+   0.73,
+   227.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   268.9
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.85,
+   3.95,
+   266.9
+  ],
+  "max_kappa": 1.554,
+  "max_steer": 0.77,
+  "sat_steps": 1655,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.12,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 262.6,
+  "travelled_m": 31.49,
+  "end_err_m": 0.13,
+  "max_xte_m": 0.022,
+  "max_xte_at": [
+   -2.87,
+   0.53,
+   214.1
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   262.3
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.05,
+   4.04,
+   262.1
+  ],
+  "max_kappa": 1.508,
+  "max_steer": 0.747,
+  "sat_steps": 32,
+  "last_s": 31.6,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.12,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 266.7,
+  "travelled_m": 31.98,
+  "end_err_m": 0.15,
+  "max_xte_m": 0.122,
+  "max_xte_at": [
+   5.27,
+   -2.07,
+   139.9
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   266.5
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   264.6
+  ],
+  "max_kappa": 1.554,
+  "max_steer": 0.77,
+  "sat_steps": 1068,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.12,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 262.1,
+  "travelled_m": 31.43,
+  "end_err_m": 0.142,
+  "max_xte_m": 0.037,
+  "max_xte_at": [
+   -2.92,
+   0.54,
+   214.3
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   261.9
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   259.9
+  ],
+  "max_kappa": 1.439,
+  "max_steer": 0.713,
+  "sat_steps": 3,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.12,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 265.3,
+  "travelled_m": 31.81,
+  "end_err_m": 0.135,
+  "max_xte_m": 0.091,
+  "max_xte_at": [
+   4.2,
+   -3.0,
+   125.6
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   264.9
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.05,
+   4.05,
+   264.7
+  ],
+  "max_kappa": 1.554,
+  "max_steer": 0.77,
+  "sat_steps": 611,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.12,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 261.8,
+  "travelled_m": 31.39,
+  "end_err_m": 0.13,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.87,
+   0.55,
+   213.6
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   261.4
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   261.6
+  ],
+  "max_kappa": 1.337,
+  "max_steer": 0.663,
+  "sat_steps": 0,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.15,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 221.1,
+  "travelled_m": 32.33,
+  "end_err_m": 0.128,
+  "max_xte_m": 0.199,
+  "max_xte_at": [
+   -3.71,
+   0.73,
+   187.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   220.8
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -6.96,
+   4.0,
+   219.9
+  ],
+  "max_kappa": 1.554,
+  "max_steer": 0.77,
+  "sat_steps": 1625,
+  "last_s": 32.38,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.15,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.3,
+  "travelled_m": 31.49,
+  "end_err_m": 0.133,
+  "max_xte_m": 0.021,
+  "max_xte_at": [
+   -2.87,
+   0.52,
+   172.3
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   211.0
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.05,
+   4.04,
+   210.8
+  ],
+  "max_kappa": 1.523,
+  "max_steer": 0.754,
+  "sat_steps": 17,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.15,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 217.2,
+  "travelled_m": 32.01,
+  "end_err_m": 0.133,
+  "max_xte_m": 0.123,
+  "max_xte_at": [
+   5.27,
+   -2.07,
+   114.3
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   217.0
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   215.4
+  ],
+  "max_kappa": 1.554,
+  "max_steer": 0.77,
+  "sat_steps": 1033,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.15,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.4,
+  "travelled_m": 31.44,
+  "end_err_m": 0.136,
+  "max_xte_m": 0.035,
+  "max_xte_at": [
+   -2.94,
+   0.54,
+   173.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   211.2
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   209.6
+  ],
+  "max_kappa": 1.393,
+  "max_steer": 0.69,
+  "sat_steps": 0,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.15,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 215.2,
+  "travelled_m": 31.82,
+  "end_err_m": 0.134,
+  "max_xte_m": 0.091,
+  "max_xte_at": [
+   5.23,
+   -2.02,
+   113.4
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   215.0
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   213.4
+  ],
+  "max_kappa": 1.554,
+  "max_steer": 0.77,
+  "sat_steps": 553,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.15,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.5,
+  "travelled_m": 31.38,
+  "end_err_m": 0.142,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.9,
+   0.55,
+   172.9
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   211.3
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   209.7
+  ],
+  "max_kappa": 1.32,
+  "max_steer": 0.654,
+  "sat_steps": 0,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.2,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 168.3,
+  "travelled_m": 32.42,
+  "end_err_m": 0.124,
+  "max_xte_m": 0.217,
+  "max_xte_at": [
+   -3.73,
+   0.72,
+   142.6
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   168.0
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   168.2
+  ],
+  "max_kappa": 1.554,
+  "max_steer": 0.77,
+  "sat_steps": 1386,
+  "last_s": 32.38,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.2,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.7,
+  "travelled_m": 31.51,
+  "end_err_m": 0.127,
+  "max_xte_m": 0.018,
+  "max_xte_at": [
+   -2.83,
+   0.52,
+   129.2
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   158.4
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   157.3
+  ],
+  "max_kappa": 1.516,
+  "max_steer": 0.751,
+  "sat_steps": 30,
+  "last_s": 31.61,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.2,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 163.8,
+  "travelled_m": 32.08,
+  "end_err_m": 0.13,
+  "max_xte_m": 0.137,
+  "max_xte_at": [
+   -3.66,
+   0.75,
+   138.4
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   163.6
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   162.4
+  ],
+  "max_kappa": 1.554,
+  "max_steer": 0.77,
+  "sat_steps": 854,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.2,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.7,
+  "travelled_m": 31.45,
+  "end_err_m": 0.144,
+  "max_xte_m": 0.032,
+  "max_xte_at": [
+   -2.9,
+   0.54,
+   129.7
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   158.6
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   157.4
+  ],
+  "max_kappa": 1.457,
+  "max_steer": 0.722,
+  "sat_steps": 5,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.2,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 161.9,
+  "travelled_m": 31.86,
+  "end_err_m": 0.125,
+  "max_xte_m": 0.095,
+  "max_xte_at": [
+   5.23,
+   -2.03,
+   85.3
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   161.6
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   160.5
+  ],
+  "max_kappa": 1.554,
+  "max_steer": 0.77,
+  "sat_steps": 490,
+  "last_s": 32.39,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 22.0,
+  "speed": 0.2,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.9,
+  "travelled_m": 31.41,
+  "end_err_m": 0.129,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.93,
+   0.55,
+   130.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   158.7
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   157.5
+  ],
+  "max_kappa": 1.331,
+  "max_steer": 0.659,
+  "sat_steps": 0,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.12,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 268.2,
+  "travelled_m": 32.16,
+  "end_err_m": 0.143,
+  "max_xte_m": 0.142,
+  "max_xte_at": [
+   5.3,
+   -2.11,
+   140.3
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   267.9
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -6.85,
+   3.95,
+   265.9
+  ],
+  "max_kappa": 1.793,
+  "max_steer": 0.77,
+  "sat_steps": 1254,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.12,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 262.5,
+  "travelled_m": 31.48,
+  "end_err_m": 0.142,
+  "max_xte_m": 0.022,
+  "max_xte_at": [
+   -2.87,
+   0.53,
+   214.1
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   262.3
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   262.5
+  ],
+  "max_kappa": 1.578,
+  "max_steer": 0.678,
+  "sat_steps": 0,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.12,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 266.1,
+  "travelled_m": 31.91,
+  "end_err_m": 0.136,
+  "max_xte_m": 0.081,
+  "max_xte_at": [
+   -3.21,
+   0.49,
+   219.9
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   265.8
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   266.0
+  ],
+  "max_kappa": 1.793,
+  "max_steer": 0.77,
+  "sat_steps": 689,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.12,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 262.1,
+  "travelled_m": 31.43,
+  "end_err_m": 0.141,
+  "max_xte_m": 0.037,
+  "max_xte_at": [
+   -2.94,
+   0.54,
+   214.5
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   261.9
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   259.9
+  ],
+  "max_kappa": 1.464,
+  "max_steer": 0.628,
+  "sat_steps": 0,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.12,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 264.9,
+  "travelled_m": 31.76,
+  "end_err_m": 0.14,
+  "max_xte_m": 0.091,
+  "max_xte_at": [
+   4.2,
+   -3.0,
+   125.5
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   264.6
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   264.8
+  ],
+  "max_kappa": 1.793,
+  "max_steer": 0.77,
+  "sat_steps": 273,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.12,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 261.8,
+  "travelled_m": 31.39,
+  "end_err_m": 0.13,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.87,
+   0.55,
+   213.6
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   261.4
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   261.6
+  ],
+  "max_kappa": 1.337,
+  "max_steer": 0.574,
+  "sat_steps": 0,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.15,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 219.1,
+  "travelled_m": 32.2,
+  "end_err_m": 0.136,
+  "max_xte_m": 0.149,
+  "max_xte_at": [
+   5.3,
+   -2.1,
+   115.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   218.9
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   217.3
+  ],
+  "max_kappa": 1.793,
+  "max_steer": 0.77,
+  "sat_steps": 1205,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.15,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.3,
+  "travelled_m": 31.49,
+  "end_err_m": 0.133,
+  "max_xte_m": 0.021,
+  "max_xte_at": [
+   -2.87,
+   0.52,
+   172.3
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   211.0
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.05,
+   4.04,
+   210.8
+  ],
+  "max_kappa": 1.523,
+  "max_steer": 0.654,
+  "sat_steps": 0,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.15,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 215.8,
+  "travelled_m": 31.92,
+  "end_err_m": 0.144,
+  "max_xte_m": 0.087,
+  "max_xte_at": [
+   5.24,
+   -2.11,
+   113.1
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   215.6
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   214.1
+  ],
+  "max_kappa": 1.793,
+  "max_steer": 0.77,
+  "sat_steps": 686,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.15,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.4,
+  "travelled_m": 31.44,
+  "end_err_m": 0.137,
+  "max_xte_m": 0.035,
+  "max_xte_at": [
+   -2.94,
+   0.54,
+   173.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   211.2
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   209.6
+  ],
+  "max_kappa": 1.391,
+  "max_steer": 0.597,
+  "sat_steps": 0,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.15,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 214.6,
+  "travelled_m": 31.78,
+  "end_err_m": 0.131,
+  "max_xte_m": 0.089,
+  "max_xte_at": [
+   4.2,
+   -3.0,
+   101.4
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   214.3
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   212.8
+  ],
+  "max_kappa": 1.793,
+  "max_steer": 0.77,
+  "sat_steps": 239,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.15,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.5,
+  "travelled_m": 31.38,
+  "end_err_m": 0.142,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.9,
+   0.55,
+   172.9
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   211.3
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   209.7
+  ],
+  "max_kappa": 1.32,
+  "max_steer": 0.567,
+  "sat_steps": 0,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.2,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 165.9,
+  "travelled_m": 32.3,
+  "end_err_m": 0.12,
+  "max_xte_m": 0.164,
+  "max_xte_at": [
+   5.32,
+   -2.09,
+   87.2
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   165.6
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.01,
+   4.02,
+   165.2
+  ],
+  "max_kappa": 1.793,
+  "max_steer": 0.77,
+  "sat_steps": 1009,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "WARN"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.2,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.7,
+  "travelled_m": 31.52,
+  "end_err_m": 0.126,
+  "max_xte_m": 0.018,
+  "max_xte_at": [
+   -2.83,
+   0.52,
+   129.2
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   158.4
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -6.92,
+   3.98,
+   157.6
+  ],
+  "max_kappa": 1.625,
+  "max_steer": 0.698,
+  "sat_steps": 2,
+  "last_s": 31.61,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.2,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 162.6,
+  "travelled_m": 32.0,
+  "end_err_m": 0.124,
+  "max_xte_m": 0.1,
+  "max_xte_at": [
+   5.26,
+   -2.12,
+   85.2
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   162.4
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   161.2
+  ],
+  "max_kappa": 1.793,
+  "max_steer": 0.77,
+  "sat_steps": 587,
+  "last_s": 32.38,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.2,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.7,
+  "travelled_m": 31.45,
+  "end_err_m": 0.144,
+  "max_xte_m": 0.032,
+  "max_xte_at": [
+   -2.9,
+   0.54,
+   129.7
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   158.5
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   157.4
+  ],
+  "max_kappa": 1.474,
+  "max_steer": 0.633,
+  "sat_steps": 0,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.2,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 161.3,
+  "travelled_m": 31.82,
+  "end_err_m": 0.122,
+  "max_xte_m": 0.085,
+  "max_xte_at": [
+   -3.16,
+   0.5,
+   133.1
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   161.1
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   159.9
+  ],
+  "max_kappa": 1.793,
+  "max_steer": 0.77,
+  "sat_steps": 211,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 25.0,
+  "speed": 0.2,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.9,
+  "travelled_m": 31.41,
+  "end_err_m": 0.129,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.92,
+   0.55,
+   130.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   158.7
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   157.5
+  ],
+  "max_kappa": 1.333,
+  "max_steer": 0.572,
+  "sat_steps": 0,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.12,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 267.2,
+  "travelled_m": 32.04,
+  "end_err_m": 0.142,
+  "max_xte_m": 0.09,
+  "max_xte_at": [
+   5.26,
+   -2.2,
+   139.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   266.9
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   265.0
+  ],
+  "max_kappa": 2.221,
+  "max_steer": 0.77,
+  "sat_steps": 735,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.12,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 262.5,
+  "travelled_m": 31.48,
+  "end_err_m": 0.142,
+  "max_xte_m": 0.022,
+  "max_xte_at": [
+   -2.87,
+   0.53,
+   214.1
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   262.3
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   262.5
+  ],
+  "max_kappa": 1.609,
+  "max_steer": 0.558,
+  "sat_steps": 0,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.12,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 265.7,
+  "travelled_m": 31.86,
+  "end_err_m": 0.125,
+  "max_xte_m": 0.085,
+  "max_xte_at": [
+   -3.21,
+   0.49,
+   219.5
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   265.3
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.06,
+   4.05,
+   265.1
+  ],
+  "max_kappa": 2.221,
+  "max_steer": 0.77,
+  "sat_steps": 225,
+  "last_s": 32.39,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.12,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 262.1,
+  "travelled_m": 31.43,
+  "end_err_m": 0.141,
+  "max_xte_m": 0.037,
+  "max_xte_at": [
+   -2.94,
+   0.54,
+   214.5
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   261.9
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   259.9
+  ],
+  "max_kappa": 1.462,
+  "max_steer": 0.507,
+  "sat_steps": 0,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.12,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 264.8,
+  "travelled_m": 31.75,
+  "end_err_m": 0.132,
+  "max_xte_m": 0.091,
+  "max_xte_at": [
+   4.2,
+   -3.0,
+   125.5
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   264.5
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   264.7
+  ],
+  "max_kappa": 2.093,
+  "max_steer": 0.726,
+  "sat_steps": 2,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.12,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 261.8,
+  "travelled_m": 31.39,
+  "end_err_m": 0.13,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.87,
+   0.55,
+   213.6
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   261.4
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   261.6
+  ],
+  "max_kappa": 1.337,
+  "max_steer": 0.464,
+  "sat_steps": 0,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.15,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 216.8,
+  "travelled_m": 32.07,
+  "end_err_m": 0.134,
+  "max_xte_m": 0.097,
+  "max_xte_at": [
+   5.27,
+   -2.2,
+   113.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   216.5
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.01,
+   4.02,
+   216.0
+  ],
+  "max_kappa": 2.221,
+  "max_steer": 0.77,
+  "sat_steps": 734,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.15,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.3,
+  "travelled_m": 31.49,
+  "end_err_m": 0.133,
+  "max_xte_m": 0.021,
+  "max_xte_at": [
+   -2.87,
+   0.52,
+   172.3
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   211.0
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -7.1,
+   4.07,
+   211.2
+  ],
+  "max_kappa": 1.516,
+  "max_steer": 0.526,
+  "sat_steps": 0,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.15,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 214.9,
+  "travelled_m": 31.87,
+  "end_err_m": 0.132,
+  "max_xte_m": 0.083,
+  "max_xte_at": [
+   -3.21,
+   0.49,
+   177.6
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   214.6
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   213.0
+  ],
+  "max_kappa": 2.221,
+  "max_steer": 0.77,
+  "sat_steps": 221,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.15,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.4,
+  "travelled_m": 31.44,
+  "end_err_m": 0.137,
+  "max_xte_m": 0.035,
+  "max_xte_at": [
+   -2.94,
+   0.54,
+   173.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   211.2
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   209.6
+  ],
+  "max_kappa": 1.39,
+  "max_steer": 0.482,
+  "sat_steps": 0,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.15,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 214.4,
+  "travelled_m": 31.76,
+  "end_err_m": 0.134,
+  "max_xte_m": 0.089,
+  "max_xte_at": [
+   4.2,
+   -3.0,
+   101.3
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   214.1
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   212.6
+  ],
+  "max_kappa": 2.102,
+  "max_steer": 0.729,
+  "sat_steps": 4,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.15,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 211.5,
+  "travelled_m": 31.38,
+  "end_err_m": 0.142,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.9,
+   0.55,
+   172.9
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   211.3
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.96,
+   209.7
+  ],
+  "max_kappa": 1.32,
+  "max_steer": 0.458,
+  "sat_steps": 0,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.2,
+  "look": 0.35,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 163.8,
+  "travelled_m": 32.16,
+  "end_err_m": 0.127,
+  "max_xte_m": 0.126,
+  "max_xte_at": [
+   5.3,
+   -2.18,
+   85.5
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   163.5
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.86,
+   3.95,
+   162.3
+  ],
+  "max_kappa": 2.221,
+  "max_steer": 0.77,
+  "sat_steps": 634,
+  "last_s": 32.37,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.2,
+  "look": 0.35,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.7,
+  "travelled_m": 31.52,
+  "end_err_m": 0.126,
+  "max_xte_m": 0.018,
+  "max_xte_at": [
+   -2.83,
+   0.52,
+   129.2
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.07,
+   4.06,
+   158.4
+  ],
+  "min_body_clearance_m": 0.12,
+  "min_body_at": [
+   -6.92,
+   3.98,
+   157.6
+  ],
+  "max_kappa": 1.633,
+  "max_steer": 0.566,
+  "sat_steps": 0,
+  "last_s": 31.61,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.2,
+  "look": 0.45,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 161.6,
+  "travelled_m": 31.92,
+  "end_err_m": 0.124,
+  "max_xte_m": 0.076,
+  "max_xte_at": [
+   -3.21,
+   0.48,
+   133.6
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   161.4
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   160.2
+  ],
+  "max_kappa": 2.221,
+  "max_steer": 0.77,
+  "sat_steps": 226,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.2,
+  "look": 0.45,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.7,
+  "travelled_m": 31.45,
+  "end_err_m": 0.143,
+  "max_xte_m": 0.032,
+  "max_xte_at": [
+   -2.9,
+   0.54,
+   129.7
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   158.5
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   157.4
+  ],
+  "max_kappa": 1.477,
+  "max_steer": 0.512,
+  "sat_steps": 0,
+  "last_s": 31.59,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.2,
+  "look": 0.55,
+  "route": "raw",
+  "done": true,
+  "reason": "goal",
+  "t": 161.1,
+  "travelled_m": 31.8,
+  "end_err_m": 0.119,
+  "max_xte_m": 0.088,
+  "max_xte_at": [
+   5.16,
+   -2.54,
+   82.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   160.8
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   159.7
+  ],
+  "max_kappa": 2.151,
+  "max_steer": 0.746,
+  "sat_steps": 6,
+  "last_s": 32.36,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ },
+ {
+  "delta": 30.0,
+  "speed": 0.2,
+  "look": 0.55,
+  "route": "smooth",
+  "done": true,
+  "reason": "goal",
+  "t": 158.9,
+  "travelled_m": 31.41,
+  "end_err_m": 0.129,
+  "max_xte_m": 0.047,
+  "max_xte_at": [
+   -2.92,
+   0.55,
+   130.0
+  ],
+  "min_center_clearance_m": 0.34,
+  "min_center_at": [
+   -7.08,
+   4.06,
+   158.7
+  ],
+  "min_body_clearance_m": 0.14,
+  "min_body_at": [
+   -6.87,
+   3.96,
+   157.5
+  ],
+  "max_kappa": 1.333,
+  "max_steer": 0.462,
+  "sat_steps": 0,
+  "last_s": 31.58,
+  "last_alpha_deg": 0.0,
+  "verdict": "OK"
+ }
+]

@@ -1,0 +1,201 @@
+{
+ "name": "test_map_run",
+ "n_raw": 27,
+ "len_raw": 32.51,
+ "n_smooth": 492,
+ "len_smooth": 31.728,
+ "delta_design_deg": 18.0,
+ "rmin": 0.8,
+ "min_clearance_req": 0.3,
+ "raw": {
+  "min_clearance": 0.33,
+  "at": [
+   -7.2,
+   4.12
+  ],
+  "bad_samples": 0,
+  "samples": 1094
+ },
+ "smooth": {
+  "min_clearance": 0.33,
+  "at": [
+   -7.2,
+   4.12
+  ],
+  "bad_samples": 0,
+  "samples": 1685
+ },
+ "bad_segments": [],
+ "too_small_radii": [],
+ "arcs": [
+  {
+   "i": 2,
+   "deg": 16.4,
+   "R": 0.8,
+   "T": 0.115,
+   "min_clearance": 0.95,
+   "ok": true
+  },
+  {
+   "i": 3,
+   "deg": 15.9,
+   "R": 0.8,
+   "T": 0.112,
+   "min_clearance": 0.83,
+   "ok": true
+  },
+  {
+   "i": 4,
+   "deg": 71.8,
+   "R": 0.8,
+   "T": 0.579,
+   "min_clearance": 0.78,
+   "ok": true
+  },
+  {
+   "i": 5,
+   "deg": 6.7,
+   "R": 0.8,
+   "T": 0.047,
+   "min_clearance": 0.84,
+   "ok": true
+  },
+  {
+   "i": 6,
+   "deg": 23.2,
+   "R": 0.8,
+   "T": 0.165,
+   "min_clearance": 1.0,
+   "ok": true
+  },
+  {
+   "i": 7,
+   "deg": 19.4,
+   "R": 0.8,
+   "T": 0.137,
+   "min_clearance": 0.82,
+   "ok": true
+  },
+  {
+   "i": 8,
+   "deg": 35.5,
+   "R": 0.8,
+   "T": 0.256,
+   "min_clearance": 0.72,
+   "ok": true
+  },
+  {
+   "i": 10,
+   "deg": 31.9,
+   "R": 0.8,
+   "T": 0.229,
+   "min_clearance": 0.86,
+   "ok": true
+  },
+  {
+   "i": 11,
+   "deg": 61.2,
+   "R": 0.8,
+   "T": 0.473,
+   "min_clearance": 0.9,
+   "ok": true
+  },
+  {
+   "i": 12,
+   "deg": 76.7,
+   "R": 0.8,
+   "T": 0.633,
+   "min_clearance": 1.16,
+   "ok": true
+  },
+  {
+   "i": 13,
+   "deg": 61.4,
+   "R": 0.8,
+   "T": 0.475,
+   "min_clearance": 0.71,
+   "ok": true
+  },
+  {
+   "i": 14,
+   "deg": 31.5,
+   "R": 0.8,
+   "T": 0.226,
+   "min_clearance": 0.74,
+   "ok": true
+  },
+  {
+   "i": 15,
+   "deg": 14.4,
+   "R": 0.8,
+   "T": 0.101,
+   "min_clearance": 1.01,
+   "ok": true
+  },
+  {
+   "i": 16,
+   "deg": 38.3,
+   "R": 0.8,
+   "T": 0.278,
+   "min_clearance": 0.89,
+   "ok": true
+  },
+  {
+   "i": 17,
+   "deg": 5.5,
+   "R": 0.8,
+   "T": 0.039,
+   "min_clearance": 1.25,
+   "ok": true
+  },
+  {
+   "i": 18,
+   "deg": 7.1,
+   "R": 0.8,
+   "T": 0.05,
+   "min_clearance": 1.04,
+   "ok": true
+  },
+  {
+   "i": 19,
+   "deg": 38.6,
+   "R": 0.8,
+   "T": 0.281,
+   "min_clearance": 0.67,
+   "ok": true
+  },
+  {
+   "i": 20,
+   "deg": 69.4,
+   "R": 0.8,
+   "T": 0.554,
+   "min_clearance": 0.7,
+   "ok": true
+  },
+  {
+   "i": 23,
+   "deg": 12.5,
+   "R": 0.8,
+   "T": 0.087,
+   "min_clearance": 0.57,
+   "ok": true
+  },
+  {
+   "i": 24,
+   "deg": 32.5,
+   "R": 0.8,
+   "T": 0.233,
+   "min_clearance": 0.78,
+   "ok": true
+  },
+  {
+   "i": 25,
+   "deg": 11.9,
+   "R": 0.8,
+   "T": 0.083,
+   "min_clearance": 0.57,
+   "ok": true
+  }
+ ],
+ "feasible": true
+}

@@ -1889,6 +1889,10 @@ def scripts_dir():
 
 
 def default_route():
+    # 新阿克曼节点优先用圆弧化路线；没有就退回 raw 27 点
+    smooth = os.path.join(scripts_dir(), "out_smooth.csv")
+    if os.path.isfile(smooth):
+        return smooth
     return os.path.join(scripts_dir(), "out_test.csv")
 
 
@@ -1968,20 +1972,22 @@ def scan_front_min(bridge, half_deg=25.0, rmin=0.12, rmax=6.0):
 
 
 def follow_cmd(q):
-    """按网页上的参数拼 path_follower 的命令行。"""
+    """按网页上的参数拼 waypoint_follower（阿克曼）的命令行。"""
     csv_q = os.path.basename(q.get("csv") or os.path.basename(default_route()))
     csv_path = os.path.join(scripts_dir(), csv_q)
     try:
         vc = float(q.get("vcruise") or 0.15)
     except ValueError:
         vc = 0.15
-    vc = max(0.10, min(0.40, vc))
+    vc = max(0.10, min(0.20, vc))
     try:
         maxd = float(q.get("max_dist") or 0.0)
     except ValueError:
         maxd = 0.0
-    cmd = [sys.executable, "-u", os.path.join(scripts_dir(), "path_follower.py"),
-           "--route", csv_path, "--vcruise", "%.2f" % vc,
+    cmd = [sys.executable, "-u", os.path.join(scripts_dir(), "waypoint_follower.py"),
+           "--route", csv_path,
+           "--params", os.path.join(scripts_dir(), "car_params.json"),
+           "--vcruise", "%.2f" % vc,
            "--status-file", FOLLOW_STATUS_FILE, "--log-csv", FOLLOW_LOG_CSV]
     if maxd > 0:
         cmd += ["--max-dist", "%.2f" % maxd]
@@ -2016,6 +2022,9 @@ def follow_preflight(q, br):
     csv_path = os.path.join(scripts_dir(), csv_q)
     if not os.path.isfile(csv_path):
         return False, "航点表不存在：%s" % csv_q, info
+    for f in ("waypoint_follower.py", "ackermann.py", "car_params.json"):
+        if not os.path.isfile(os.path.join(scripts_dir(), f)):
+            return False, "缺 %s —— 先跑 python run_task1.py --install" % f, info
     try:
         proj = route_projection(pose[0], pose[1], csv_path)
     except Exception as exc:  # noqa: BLE001
@@ -3287,7 +3296,12 @@ def make_handler(camera, bridge):
                                    "cmd": " ".join(FOLLOW.cmd)})
             if path == "/api/follow/stop":
                 stopped, msg = (FOLLOW.stop() if FOLLOW is not None else (False, "没在跑"))
-                # 控制台管不到的实例（run_task1 / 手工跑的）也一起停
+                # 控制台管不到的实例（run_task1 / 手工跑的）也一起停；
+                # 新旧两个节点都杀，避免旧 path_follower 还在往 /car_cmd_vel 发速度。
+                try:
+                    subprocess.run(["pkill", "-f", "waypoint_follower.py"], timeout=5)
+                except Exception:  # noqa: BLE001
+                    pass
                 try:
                     subprocess.run(["pkill", "-f", "path_follower.py"], timeout=5)
                 except Exception:  # noqa: BLE001
@@ -3574,8 +3588,9 @@ def main():
     PROCESSES = build_actions(CONFIG["workspace"])
     FOLLOW = ManagedProcess(
         "follow", "循迹跑车",
-        [sys.executable, "-u", os.path.join(scripts_dir(), "path_follower.py")],
-        "由地图页「跑车」卡片启动（这条只是占位命令）", sig="path_follower.py")
+        [sys.executable, "-u", os.path.join(scripts_dir(), "waypoint_follower.py")],
+        "由地图页「跑车」卡片启动（这条只是占位命令）",
+        sig="waypoint_follower.py")
     NEARFIELD = NearField()
 
     camera = None

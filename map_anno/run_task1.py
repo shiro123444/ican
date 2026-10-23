@@ -38,6 +38,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import serve as S          # noqa: E402
 import export_csv          # noqa: E402
+import ackermann as AK     # noqa: E402
 
 OUT = os.path.join(HERE, "out")
 WS = "/home/bianbu/racecar"
@@ -715,11 +716,22 @@ def step_install():
     """把控制台/循迹要用的脚本装到车上（换场地/重装后跑一次）。"""
     hr("装工具脚本到车上")
     target = WS + "/src/racecar/scripts"
-    for f in ("path_follower.py", "pursuit_geom.py", "map_localizer.py", "scan_match.py"):
+    for f in ("path_follower.py", "pursuit_geom.py", "map_localizer.py",
+              "scan_match.py", "ackermann.py", "waypoint_follower.py",
+              "steer_probe.py", "car_params.json"):
         rc, out = up(os.path.join(HERE, f), "%s/%s" % (target, f))
         if rc != 0 and not DRY:
             die("传 %s 失败: %s" % (f, out.strip()[-200:]))
         log("  %s ✔" % f)
+    # 圆弧化路线 → 控制台/节点默认的 out_smooth.csv
+    smooth_local = os.path.join(OUT, "test_map_run_smooth.csv")
+    if os.path.isfile(smooth_local):
+        rc, out = up(smooth_local, "%s/out_smooth.csv" % target)
+        if rc != 0 and not DRY:
+            die("传 out_smooth.csv 失败: %s" % out.strip()[-200:])
+        log("  out_smooth.csv ✔（圆弧化路线）")
+    else:
+        log("  ⚠ 缺 %s；先跑 python route_smooth.py test_map_run" % smooth_local)
     rc, out = up(os.path.join(HERE, "map_static.sh"), WS + "/map_static.sh")
     if rc != 0 and not DRY:
         die("传 map_static.sh 失败")
@@ -1229,39 +1241,56 @@ exec ros2 run racecar go.py
 
 
 def step_follow(extra=""):
-    """自己的循迹：path_follower.py 直接发 /car_cmd_vel（不用 nav2）。
+    """自己的循迹：waypoint_follower.py 直接发 /car_cmd_vel（不用 nav2）。
 
     extra 是原样传给路径节点的参数，例如：
       --follow="--dry"
-      --follow="--vcruise 0.12 --max-dist 0.30"
-      --follow="--vcruise 0.20"
+      --follow="--vcruise 0.12 --max-travel 0.30"
+      --follow="--vcruise 0.18"
     注意：不带 --dry 就是**真的会让车走**。
     """
-    hr("自己的循迹（path_follower，绕开 nav2）")
+    hr("自己的循迹（阿克曼 waypoint_follower，绕开 nav2）")
     ensure_fastdds()
     if "--log-csv" not in extra:
         extra = (extra + " --log-csv /tmp/follow.csv").strip()
+    if "--status-file" not in extra:
+        extra = (extra + " --status-file /tmp/follow_status.json").strip()
     if "--dry" not in extra:
         log("  ⚠ 这次是**真发速度**：车会按航点走。手放急停，确认场地没人。")
-    for f in ("path_follower.py", "pursuit_geom.py"):
+
+    # 新节点 + 控制核心 + 参数 + 路线，都先传到 /tmp，避免车端旧文件混用
+    route_local = os.path.join(OUT, "test_map_run_smooth.csv")
+    if not os.path.isfile(route_local):
+        die("缺 %s；先在 PC 上跑 python route_smooth.py test_map_run" % route_local)
+    for f in ("waypoint_follower.py", "ackermann.py", "car_params.json"):
         rc, out = up(os.path.join(HERE, f), "/tmp/" + f)
         if rc != 0 and not DRY:
             die("传 %s 失败: %s" % (f, out.strip()[-200:]))
-    csv_path = go_csv_path()
+    rc, out = up(route_local, "/tmp/racecar_route.csv")
+    if rc != 0 and not DRY:
+        die("传路线失败: %s" % out.strip()[-200:])
+    try:
+        route_len = AK.Route(AK.load_route_csv(route_local)).total
+    except Exception:  # noqa: BLE001
+        route_len = 0.0
+    log("  路线 /tmp/racecar_route.csv（smooth，%.2f m）" % route_len)
+
     script = """#!/bin/bash
 cd %s || exit 3
 . /opt/ros/humble/setup.bash 2>/dev/null
 . install/setup.bash 2>/dev/null || . install/local_setup.bash 2>/dev/null
 export FASTRTPS_DEFAULT_PROFILES_FILE=/tmp/fastdds_udp.xml
-exec python3 -u /tmp/path_follower.py --route %s %s
-""" % (WS, csv_path, extra)
+exec python3 -u /tmp/waypoint_follower.py \
+  --route /tmp/racecar_route.csv --params /tmp/car_params.json %s
+""" % (WS, extra)
     local = os.path.join(OUT, "run_follow.sh")
     with open(local, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(script)
     rc, out = up(local, "/tmp/run_follow.sh")
     if rc != 0 and not DRY:
         die("传 run_follow.sh 失败: %s" % out.strip()[-200:])
-    rc, out = sh("pkill -f '[p]ath_follower.py'; sleep 1; chmod +x /tmp/run_follow.sh; "
+    rc, out = sh("pkill -f '[w]aypoint_follower.py'; pkill -f '[p]ath_follower.py'; sleep 1; "
+                 "chmod +x /tmp/run_follow.sh; "
                  "cd %s && rm -f follow.log && (nohup bash /tmp/run_follow.sh > follow.log 2>&1 "
                  "< /dev/null & echo FOLLOW_$!)" % WS, timeout=40)
     log("  " + (out or "").strip())
@@ -1273,6 +1302,33 @@ exec python3 -u /tmp/path_follower.py --route %s %s
     log("  已经在后台跑。盯日志:  python run_task1.py --status")
     log("  轨迹在车上 /tmp/follow.csv，跑完用 --pull 取回来")
     log("  要停:            python run_task1.py --stop")
+
+
+def step_steer(extra=""):
+    """静态打舵标定：linear.x 恒为 0，只发 angular.z。
+
+    extra 原样传给 steer_probe.py，例如：
+      --steer="--values=0.77"
+      --steer="--values=-0.77 --seconds 2"
+      --steer="--values=0.30,0.55,0.77"
+    """
+    hr("静态打舵标定（车不会平移，手放急停）")
+    ensure_fastdds()
+    rc, out = sh("pgrep -af '[w]aypoint_follower.py|[p]ath_follower.py|[g]o.py' || true",
+                 timeout=20)
+    if (out or "").strip():
+        die("还有循迹/导航在跑，会抢 /car_cmd_vel：\n    %s\n  先 python run_task1.py --stop"
+            % (out or "").strip())
+    rc, out = up(os.path.join(HERE, "steer_probe.py"), "/tmp/steer_probe.py")
+    if rc != 0 and not DRY:
+        die("传 steer_probe.py 失败: %s" % out.strip()[-200:])
+    log("  提醒：全车通电、底盘在跑；车不会前进，但中位偏差可能让它轻微动。")
+    log("  看前轮：正 angular.z 朝左 = steer_sign 1；朝右 = steer_sign -1。")
+    rc, out = sh_ros("python3 -u /tmp/steer_probe.py %s" % extra, timeout=600)
+    log("  " + "\n  ".join((out or "").strip().splitlines()))
+    log("")
+    log("  量完把 δmax（取左右较小值）和 steer_sign 填进 car_params.json，")
+    log("  再跑 python test_ackermann_unit.py 和 test_ackermann.py --route smooth")
 
 
 def step_pull():
@@ -1293,7 +1349,7 @@ def step_pull():
 # ------------------------------------------------------------------ 状态 / 急停
 def step_status():
     hr("状态")
-    rc, out = sh("cd %s && echo '--- 进程 ---'; pgrep -af '[n]av.sh|[g]o.py|[p]ath_follower.py|[R]un_nav|[R]un_car'; "
+    rc, out = sh("cd %s && echo '--- 进程 ---'; pgrep -af '[n]av.sh|[g]o.py|[p]ath_follower.py|[w]aypoint_follower.py|[R]un_nav|[R]un_car'; "
                  "echo '--- follow.log ---'; tail -n 12 follow.log 2>/dev/null; "
                  "echo '--- nav.log ---'; tail -n 12 nav.log 2>/dev/null; "
                  "echo '--- go.log ---'; tail -n 20 go.log 2>/dev/null" % WS, timeout=60)
@@ -1308,7 +1364,8 @@ def step_status():
 def step_stop(keep_nav=False):
     hr("急停")
     log("  0) 先停自己的循迹（它直接往 /car_cmd_vel 发速度）")
-    sh("pkill -f '[p]ath_follower.py'; sleep 1; pgrep -af '[p]ath_follower.py' || echo FOLLOW_STOPPED",
+    sh("pkill -f '[w]aypoint_follower.py'; pkill -f '[p]ath_follower.py'; sleep 1; "
+       "pgrep -af '[w]aypoint_follower.py|[p]ath_follower.py' || echo FOLLOW_STOPPED",
        timeout=20)
     log("  1) 先让 go.py 转发零速（它在 /cmd_vel → /car_cmd_vel 之间）")
     sh_ros("timeout 8 ros2 topic pub -r 10 --times 12 /cmd_vel geometry_msgs/msg/Twist "
@@ -1367,6 +1424,8 @@ def main():
     ap.add_argument("--go", action="store_true")
     ap.add_argument("--follow", nargs="?", const="", default=None,
                     help="自己的循迹（绕开 nav2）；值原样传给节点，例如 --follow=\"--dry\"")
+    ap.add_argument("--steer", nargs="?", const="", default=None,
+                    help="静态打舵标定（车不动）；例如 --steer=\"--values=0.30,0.55,0.77\"")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--pull", action="store_true", help="取回 /tmp/follow.csv 和 follow.log")
     ap.add_argument("--stop", action="store_true")
@@ -1451,6 +1510,9 @@ def main():
         if a.go:
             step_go()
             done = True
+        if a.steer is not None:
+            step_steer(a.steer)
+            done = True
         if a.follow is not None:
             step_follow(a.follow)
             done = True
@@ -1460,6 +1522,7 @@ def main():
             log("    --check 看车上环境 / --push 推图 / --speed 0.30 改速度 / --nav 起导航")
             log("    --loc 自带扫描匹配定位（推荐）/ --slam slam_toolbox / --pose 给 AMCL 发位姿")
             log("    --test 1.5 小目标 / --go 全程")
+            log("    --steer=\"--values=0.30,0.55,0.77\" 静态打舵标定（车不动）")
             log("    或者一条 --all（会停三次等你确认）")
             log("")
             log("  这条图导出: python export_csv.py %s --stdout" % a.map)
