@@ -1,0 +1,20 @@
+{
+  "model_parameters": {
+    "onnx_model": "best.onnx",
+    "working_dir": "quant_out",
+    "skip_onnxsim": false
+  },
+  "calibration_parameters": {
+    "input_parameters": [
+      {
+        "mean_value": [0, 0, 0],
+        "std_value": [255, 255, 255],
+        "color_format": "rgb",
+        "data_list_path": "data/calib_list.txt"
+      }
+    ]
+  },
+  "quantization_parameters": {
+    "truncate_var_names": []
+  }
+}

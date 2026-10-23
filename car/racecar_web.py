@@ -1,0 +1,3646 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+racecar_web.py —— 无人车车端 Web 控制台（零第三方依赖）
+
+浏览器打开 http://<车IP>:8088 即可：
+  * 一键启停 car.sh / nav.sh / nav_one.sh / gmapping.sh / cartographer.sh / explorer.sh
+  * 地图建图 Web 可视化（订阅 /map + /scan + /plan，服务端渲染成图片）
+  * 实时查看摄像头画面（MJPEG）
+  * 网页方向盘 + 键盘遥控（发布 /teleop_cmd_vel）
+  * 触发 save.sh 保存地图、ros go.py / go_one.py
+  * 查看每个进程的实时日志
+  * UDP 广播自身 IP，配合 racecar_find.py 在 PC 上自动发现设备
+
+UI 在 racecar_ui.html（与脚本同目录，可单独改，不用重启服务）。
+除 OpenCV / rclpy / numpy 外不依赖任何第三方库；缺哪个就自动禁用对应功能。
+
+用法（在车上）：
+    source /opt/ros/humble/setup.bash
+    source ~/racecar/install/setup.bash
+    python3 racecar_web.py --workspace ~/racecar
+"""
+
+import argparse
+import glob
+import json
+import math
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# ---------------------------------------------------------------------------
+# 全局配置（main 里填充）
+# ---------------------------------------------------------------------------
+CONFIG = {
+    "workspace": os.path.expanduser("~/racecar"),
+    "camera_index": 20,
+    "camera_width": 640,
+    "camera_height": 480,
+    "camera_enabled": True,
+    "jpeg_quality": 70,
+    "display_fps": 15.0,
+    "display_scale": 0.6,
+    "teleop_topic": "/teleop_cmd_vel",
+    "discovery_port": 45678,
+    "ssh_port": 22,
+    "http_port": 8088,
+    "map_max_px": 1000,
+    "max_move_seconds": 1.5,
+    # 看门狗：这么久没收到新指令就自动回中值。这个值就是"松手后车还会多走多久"，
+    # 越小越跟手；但要比前端下发间隔（0.1s）大几倍，否则网络抖一下就会一顿一顿。
+    "cmd_timeout": 0.3,
+    "safety_idle_rearm": 300.0,   # 安全锁被关掉后，闲置超过这个秒数就自动重新锁上
+    "guard_hard_dist": 0.4,       # 正前/正后方只要有 1 个回波点进到这么近，就直接拦（细目标兜底）
+    # ---- 主动刹车（避障拦下前进时补一段反向点动，见 RosBridge 注释）----
+    "brake_enable": True,         # 总开关（网页上也能关）
+    "brake_pwm": 150.0,           # 反向力度：输出 1500-这个值
+    "brake_seconds": 0.30,        # 点动时长
+    "brake_min_cmd": 100.0,       # 指令速度门槛：没超过 1500+这个值就不刹（慢走不顿）
+    "brake_cooldown": 0.8,        # 两次刹车之间的最小间隔
+    "reverse_boost": 80.0,
+    "reverse_boost_seconds": 0.3,
+    "ui_file": "",
+    "started_at": time.time(),
+}
+
+IS_POSIX = hasattr(os, "setsid")
+
+
+def _wrap180(x):
+    """把角度折到 (-180, 180]。"""
+    return (x + 180.0) % 360.0 - 180.0
+
+
+def local_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except OSError:
+        return "127.0.0.1"
+
+
+def resolve_camera_device(explicit, index):
+    """优先用 /dev/v4l/by-id 稳定路径，避免 USB 重新枚举后编号变化。"""
+    if explicit:
+        return explicit
+    candidates = sorted(glob.glob("/dev/v4l/by-id/*video-index0"))
+    for path in candidates:
+        if "icspring" in path.lower():
+            return path
+    if candidates:
+        return candidates[0]
+    return index
+
+
+# ---------------------------------------------------------------------------
+# 摄像头：只保留最新帧；空闲低频保活；USB 拔插自动重连
+# ---------------------------------------------------------------------------
+class NearField:
+    """视觉近障：比对"画面下缘中央那条带"和"空场地面基线"。
+
+    为什么需要它：雷达 range_min=0.2m，**贴在车头 0.2m 以内的东西一个回波都没有**
+    （物理盲区），车会一直推着它走。摄像头往下看着地面，一旦那片地面被东西占住
+    （箱子/人/墙贴着车头），这一路的分数就会跳起来 —— 用它可以拦下前进。
+
+    抗光照：两边都先做"零均值+单位方差"归一化，再比图案差异；所以开灯关灯、
+    阴影变化不会误报，只有"地面的花纹被换成了别的东西"才会跳。
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.w = 32
+        self.h = 12
+        self.band_rows = 0.30     # 关注画面这一段高度（比例）：从下往上
+        self.band_top = 0.42      # 上边线（0=画面顶）
+        self.band_cols = 0.70     # 中间这么宽
+        self.band = None          # 基线（归一化后的小图）
+        self.learn_left = 0       # >0 表示正在学习：还要采这么多帧
+        self.score = None
+        self.raw = None           # 未归一化的平均亮度（仅参考）
+        self.hits = 0             # 连续"异常"帧数
+        self.misss = 0            # 连续"正常"帧数
+        self.blocked = False
+        self.enable = False       # 是否用它拦前进（默认关：先验证再开）
+        self.thr = 0.85
+        self.last_t = 0.0
+        self.events = deque(maxlen=40)
+        self.available = False
+
+    def _file(self):
+        return os.path.join(CONFIG.get("workspace", "."), "nearfield.json")
+
+    def load(self):
+        try:
+            with open(self._file(), "r", encoding="utf-8") as f:
+                d = json.load(f)
+            self.enable = bool(d.get("enable", False))
+            self.thr = max(0.2, min(2.0, float(d.get("thr", self.thr))))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def save(self):
+        try:
+            with open(self._file(), "w", encoding="utf-8") as f:
+                json.dump({"enable": self.enable, "thr": self.thr}, f)
+        except Exception as e:  # noqa: BLE001
+            print(f"[near] 参数保存失败: {e}", flush=True)
+
+    def set_cfg(self, enable=None, thr=None):
+        with self.lock:
+            if enable is not None:
+                self.enable = bool(enable)
+            if thr is not None:
+                self.thr = max(0.2, min(2.0, float(thr)))
+        self.save()
+        print(f"[near] 视觉近障 enable={self.enable} thr={self.thr:.2f}", flush=True)
+        return self.status()
+
+    # -- 内部：把一帧转成归一化小图 --
+    def _band_img(self, frame, cv2):
+        """关注区 = 画面中下部一条横带（摄像头俯视时，这里正好是车头前 0.3~2m 的地面）。
+        物体一进来，这条带子的花纹就"不再是地砖"，分数跳起来。"""
+        H, W = frame.shape[:2]
+        r0 = int(H * self.band_top)
+        r1 = int(H * min(0.99, self.band_top + self.band_rows))
+        c0 = int(W * (0.5 - self.band_cols / 2.0))
+        c1 = int(W * (0.5 + self.band_cols / 2.0))
+        sub = frame[r0:r1, c0:c1]
+        g = cv2.cvtColor(sub, cv2.COLOR_BGR2GRAY)
+        g = cv2.resize(g, (self.w, self.h), interpolation=cv2.INTER_AREA)
+        g = g.astype("float32")
+        self.raw = float(g.mean())
+        return (g - g.mean()) / (g.std() + 1e-3)
+
+    def process(self, frame, cv2):
+        try:
+            cur = self._band_img(frame, cv2)
+        except Exception:  # noqa: BLE001
+            return
+        with self.lock:
+            self.last_t = time.time()
+            self.available = True
+            if self.learn_left > 0:
+                if self.band is None:
+                    self.band = cur.copy()
+                else:
+                    self.band = 0.7 * self.band + 0.3 * cur
+                self.learn_left -= 1
+                return
+            if self.band is None:
+                self.band = cur.copy()          # 第一帧先当基线
+                return
+            score = float(abs(cur - self.band).mean())
+            self.score = score
+            bad = score > self.thr
+            if bad:
+                self.hits += 1
+                self.misss = 0
+            else:
+                self.misss += 1
+                self.hits = 0
+            if not self.blocked and self.hits >= 2:
+                self.blocked = True
+                self.events.append({"t": time.time(), "ev": "near",
+                                    "score": round(score, 2)})
+                print(f"[near] 视觉近障：score={score:.2f} > {self.thr:.2f}"
+                      f"（画面下缘被东西占住）", flush=True)
+            elif self.blocked and self.misss >= 3:
+                self.blocked = False
+                self.events.append({"t": time.time(), "ev": "clear",
+                                    "score": round(score, 2)})
+                print(f"[near] 视觉近障解除：score={score:.2f}", flush=True)
+            # 没被挡住时慢慢跟一下基线（0.5%/帧），适应地面脏了/光照缓变
+            if not self.blocked:
+                self.band = 0.995 * self.band + 0.005 * cur
+
+    def learn(self, frames=12):
+        with self.lock:
+            self.learn_left = max(1, min(60, int(frames)))
+            self.hits = 0
+            self.misss = 0
+        return self.learn_left
+
+    def blocks(self):
+        """该不该拦前进：开了开关 + 真判到近障 + 数据是新鲜的（1.5s 内）"""
+        with self.lock:
+            if not self.enable or not self.blocked:
+                return False
+            return (time.time() - self.last_t) < 1.5
+
+    def status(self):
+        with self.lock:
+            age = round(time.time() - self.last_t, 1) if self.last_t else None
+            return {
+                "available": self.available,
+                "score": round(self.score, 3) if self.score is not None else None,
+                "raw": round(self.raw, 1) if self.raw is not None else None,
+                "blocked": bool(self.blocked),
+                "enable": bool(self.enable),
+                "thr": self.thr,
+                "learned": self.band is not None,
+                "learning": self.learn_left > 0,
+                "age": age,
+                "events": [dict(e) for e in list(self.events)[-6:]],
+            }
+
+
+NEARFIELD = None
+
+
+class CameraStream:
+    def __init__(self, device, width, height):
+        self.cv2 = None
+        try:
+            import cv2
+            self.cv2 = cv2
+        except Exception as exc:  # noqa: BLE001
+            print(f"[camera] 未安装 OpenCV，摄像头功能关闭: {exc}")
+        self.device = device
+        self.width = width
+        self.height = height
+        self.enabled = self.cv2 is not None
+        self.available = False
+        self.cap = None
+        self.lock = threading.Lock()
+        self.frame = None
+        self.sequence = 0
+        self.stop_event = threading.Event()
+        self.thread = None
+        self._clients = 0
+        self._clients_lock = threading.Lock()
+        self.paused = False          # 视觉脚本要独占摄像头时，网页这里先让出来
+        if self.enabled:
+            self.thread = threading.Thread(target=self._run, daemon=True)
+            self.thread.start()
+
+    def _open(self):
+        cv2 = self.cv2
+        cap = cv2.VideoCapture(self.device, cv2.CAP_V4L2)
+        if not cap.isOpened():
+            cap.release()
+            cap = cv2.VideoCapture(self.device)
+        if not cap.isOpened():
+            cap.release()
+            return None
+        try:
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        except Exception:  # noqa: BLE001
+            pass
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        cap.set(cv2.CAP_PROP_FPS, 30)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        return cap
+
+    def acquire(self):
+        with self._clients_lock:
+            self._clients += 1
+
+    def release(self):
+        with self._clients_lock:
+            self._clients = max(0, self._clients - 1)
+
+    def has_clients(self):
+        with self._clients_lock:
+            return self._clients > 0
+
+    def pause(self):
+        """让出摄像头（视觉脚本要自己开摄像头时用），等设备真的关掉再返回。"""
+        self.paused = True
+        for _ in range(24):
+            if self.cap is None:
+                break
+            time.sleep(0.05)
+        return self.cap is None
+
+    def resume(self):
+        self.paused = False
+        return True
+
+    def _run(self):
+        min_period = 1.0 / 30.0
+        idle_period = 0.4
+        while not self.stop_event.is_set():
+            if self.paused:
+                if self.cap is not None:
+                    try:
+                        self.cap.release()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    self.cap = None
+                    self.available = False
+                time.sleep(0.3)
+                continue
+            if self.cap is None:
+                self.cap = self._open()
+                if self.cap is None:
+                    self.available = False
+                    time.sleep(2.0)
+                    continue
+                self.available = True
+                print(f"[camera] 已打开 {self.device}")
+
+            t0 = time.monotonic()
+            ok, frame = self.cap.read()
+            if not ok or frame is None:
+                try:
+                    self.cap.release()
+                except Exception:  # noqa: BLE001
+                    pass
+                self.cap = None
+                self.available = False
+                time.sleep(0.5)
+                continue
+
+            with self.lock:
+                self.frame = frame
+                self.sequence += 1
+            if NEARFIELD is not None:
+                try:
+                    NEARFIELD.process(frame, self.cv2)
+                except Exception:  # noqa: BLE001
+                    pass
+
+            period = min_period if self.has_clients() else idle_period
+            dt = period - (time.monotonic() - t0)
+            if dt > 0:
+                time.sleep(dt)
+
+    def latest(self):
+        with self.lock:
+            return self.sequence, self.frame
+
+    def jpeg(self):
+        _, frame = self.latest()
+        if frame is None:
+            return None
+        scale = CONFIG["display_scale"]
+        if scale != 1.0:
+            frame = self.cv2.resize(frame, None, fx=scale, fy=scale,
+                                    interpolation=self.cv2.INTER_AREA)
+        ok, buf = self.cv2.imencode(
+            ".jpg", frame,
+            [self.cv2.IMWRITE_JPEG_QUALITY, CONFIG["jpeg_quality"]],
+        )
+        return buf.tobytes() if ok else None
+
+    def stop(self):
+        self.stop_event.set()
+        if self.thread:
+            self.thread.join(timeout=1.0)
+        if self.cap:
+            self.cap.release()
+
+
+# ---------------------------------------------------------------------------
+# 道路感知（红绿灯 + 人行道）
+#   按出厂 traffic_light_detector.py 的算法在网页端重写一遍，好处：
+#     1) 摄像头只被"网页"一个程序占用，不会和识别脚本抢设备
+#     2) 调 ROI / HSV / 白纸阈值所见即所得，不用 SSH + X11 看 OpenCV 窗口
+#     3) 结果可以直接发到 /road_perception 给 go.py 用（和出厂脚本二选一）
+#   参数名与出厂脚本保持一致，方便互相对照。
+# ---------------------------------------------------------------------------
+class RoadPerception:
+    DEFAULTS = {
+        # —— 红绿灯 ——
+        "roi_top": 0.30, "roi_bottom": 0.78, "roi_left": 0.05, "roi_right": 0.95,
+        "min_component_area": 40, "score_value_floor": 150,
+        "min_active_score": 45.0, "confirm_frames": 2,
+        "red_h_lo1": 0, "red_h_hi1": 15, "red_h_lo2": 163, "red_h_hi2": 179,
+        "red_s": 45, "red_v": 70,
+        "green_h_lo": 32, "green_h_hi": 105, "green_s": 25, "green_v": 70,
+        # —— 人行道（白纸条）——
+        "cw_top": 0.55, "cw_bottom": 1.00, "cw_left": 0.02, "cw_right": 0.98,
+        "cw_white_min_value": 190, "cw_white_max_saturation": 70,
+        "cw_min_white_area_ratio": 0.08, "cw_min_valid_area_ratio": 0.055,
+        "cw_min_blob_area_ratio": 0.012, "cw_min_blob_fill_ratio": 0.62,
+        "cw_min_hw_ratio": 0.70, "cw_max_hw_ratio": 4.50,
+        "cw_min_blobs": 2, "cw_min_center_span_ratio": 0.16,
+        "cw_confirm_frames": 1,
+        "cw_lock": 1,          # 1=一次触发即锁定（出厂行为）；0=每次经过都触发（跑多圈时用）
+        # —— 运行 ——
+        "rate": 10.0,
+    }
+
+    def __init__(self, bridge=None, camera=None):
+        self.bridge = bridge
+        self.camera = camera
+        self.cv2 = getattr(camera, "cv2", None)
+        self.np = None
+        try:
+            import numpy as np
+            self.np = np
+        except Exception as exc:  # noqa: BLE001
+            print(f"[perception] 未安装 numpy，感知功能关闭: {exc}")
+        self.params = dict(self.DEFAULTS)
+        self.lock = threading.Lock()
+        self.road = {"traffic_light": "UNKNOWN", "crosswalk": False}
+        self.metrics = {"state": "UNKNOWN", "raw": "UNKNOWN", "crosswalk": False,
+                        "raw_crosswalk": False, "white": 0.0, "valid": 0.0,
+                        "papers": 0, "locked": False}
+        self.publish_on = False
+        self.locked = False          # 人行道"一次触发即锁定"，与出厂脚本一致
+        self.annot = None
+        self.annot_time = 0.0
+        self._light_hist = deque(maxlen=16)
+        self._cw_hist = deque(maxlen=16)
+        self.enabled = (self.np is not None and self.cv2 is not None
+                        and camera is not None and getattr(camera, "enabled", False))
+        self.watchers = 0            # 正在看"带识别叠加"画面的客户端数
+        self._watch_lock = threading.Lock()
+        self.last_error = None
+        self.stop_event = threading.Event()
+        self.thread = None
+        if self.enabled:
+            self.thread = threading.Thread(target=self._run, daemon=True)
+            self.thread.start()
+
+    # ---- 参数 / 状态 ----
+    def get_params(self):
+        with self.lock:
+            return dict(self.params)
+
+    def set_params(self, updates):
+        with self.lock:
+            for k, v in updates.items():
+                if k not in self.params:
+                    continue
+                cur = self.params[k]
+                try:
+                    nv = float(v) if isinstance(cur, float) else int(round(float(v)))
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(cur, float):
+                    nv = max(0.0, nv)
+                self.params[k] = nv
+            return dict(self.params)
+
+    def reset_latch(self):
+        self.locked = False
+        self._cw_hist.clear()
+        return True
+
+    def set_publish(self, on):
+        on = bool(on)
+        if self.camera is not None:
+            try:
+                if on and not self.publish_on:
+                    self.camera.acquire()      # 让摄像头跑满帧率
+                elif not on and self.publish_on:
+                    self.camera.release()
+            except Exception:  # noqa: BLE001
+                pass
+        self.publish_on = on
+        return on
+
+    def watch(self, delta):
+        """有人/没人看带识别的画面。没人看且没在发布时，识别就歇着，省 CPU。"""
+        with self._watch_lock:
+            self.watchers = max(0, self.watchers + delta)
+            return self.watchers
+
+    @property
+    def active(self):
+        return bool(self.publish_on) or self.watchers > 0
+
+    def status(self):
+        with self.lock:
+            return {
+                "enabled": self.enabled,
+                "active": self.active,
+                "watchers": self.watchers,
+                "publish": bool(self.publish_on),
+                "road": dict(self.road),
+                "metrics": {k: v for k, v in self.metrics.items()
+                            if k not in ("light_roi", "cw_roi")},
+                "params": dict(self.params),
+                "age": (round(time.time() - self.annot_time, 2)
+                        if self.annot_time else None),
+                "error": self.last_error,
+            }
+
+    def jpeg(self):
+        with self.lock:
+            ann = self.annot
+        if ann is None or self.cv2 is None:
+            return None
+        ok, buf = self.cv2.imencode(
+            ".jpg", ann, [self.cv2.IMWRITE_JPEG_QUALITY, CONFIG["jpeg_quality"]])
+        return buf.tobytes() if ok else None
+
+    # ---- 识别 ----
+    @staticmethod
+    def _roi_box(w, h, top, bottom, left, right):
+        y0 = max(0, min(int(h * top), h - 1))
+        y1 = max(y0 + 1, min(int(h * bottom), h))
+        x0 = max(0, min(int(w * left), w - 1))
+        x1 = max(x0 + 1, min(int(w * right), w))
+        return x0, y0, x1, y1
+
+    def _light(self, hsv, w, h, p):
+        x0, y0, x1, y1 = self._roi_box(w, h, p["roi_top"], p["roi_bottom"],
+                                       p["roi_left"], p["roi_right"])
+        roi = hsv[y0:y1, x0:x1]
+        v = roi[:, :, 2]
+        scores, areas = {}, {}
+        for name in ("red", "green"):
+            if name == "red":
+                m1 = self.cv2.inRange(
+                    roi, (p["red_h_lo1"], p["red_s"], p["red_v"]), (p["red_h_hi1"], 255, 255))
+                m2 = self.cv2.inRange(
+                    roi, (p["red_h_lo2"], p["red_s"], p["red_v"]), (p["red_h_hi2"], 255, 255))
+                mask = self.cv2.bitwise_or(m1, m2)
+            else:
+                mask = self.cv2.inRange(
+                    roi, (p["green_h_lo"], p["green_s"], p["green_v"]), (p["green_h_hi"], 255, 255))
+            sel = (mask > 0) & (v >= p["score_value_floor"])
+            n = int(sel.sum())
+            areas[name] = n
+            scores[name] = (n * float(v[sel].mean()) / 255.0) if n else 0.0
+        raw = "UNKNOWN"
+        best = "red" if scores["red"] >= scores["green"] else "green"
+        if scores[best] >= p["min_active_score"] and areas[best] >= p["min_component_area"]:
+            raw = "RED" if best == "red" else "GREEN"
+        return raw, scores, areas, (x0, y0, x1, y1)
+
+    def _crosswalk(self, hsv, w, h, p):
+        x0, y0, x1, y1 = self._roi_box(w, h, p["cw_top"], p["cw_bottom"],
+                                       p["cw_left"], p["cw_right"])
+        roi = hsv[y0:y1, x0:x1]
+        total = max(1, roi.shape[0] * roi.shape[1])
+        white = ((roi[:, :, 2] >= p["cw_white_min_value"])
+                 & (roi[:, :, 1] <= p["cw_white_max_saturation"])).astype(self.np.uint8)
+        white_ratio = float(white.sum()) / total
+        _, _, stats, cents = self.cv2.connectedComponentsWithStats(white, 8)
+        min_blob_area = p["cw_min_blob_area_ratio"] * total
+        blobs, valid_area = 0, 0
+        cx_min = cx_max = None
+        for i in range(1, len(stats)):
+            area = int(stats[i, self.cv2.CC_STAT_AREA])
+            if area < min_blob_area:
+                continue
+            bw = int(stats[i, self.cv2.CC_STAT_WIDTH])
+            bh = int(stats[i, self.cv2.CC_STAT_HEIGHT])
+            if bw <= 0 or bh <= 0:
+                continue
+            if area / float(bw * bh) < p["cw_min_blob_fill_ratio"]:
+                continue
+            hw = bh / float(bw)
+            if not (p["cw_min_hw_ratio"] <= hw <= p["cw_max_hw_ratio"]):
+                continue
+            blobs += 1
+            valid_area += area
+            cx = float(cents[i][0])
+            cx_min = cx if cx_min is None else min(cx_min, cx)
+            cx_max = cx if cx_max is None else max(cx_max, cx)
+        valid_ratio = valid_area / total
+        span = 0.0 if cx_min is None else (cx_max - cx_min) / float(roi.shape[1])
+        ok = (blobs >= p["cw_min_blobs"]
+              and white_ratio >= p["cw_min_white_area_ratio"]
+              and valid_ratio >= p["cw_min_valid_area_ratio"]
+              and span >= p["cw_min_center_span_ratio"])
+        return ok, {"white": white_ratio, "valid": valid_ratio, "papers": blobs,
+                    "span": span, "roi": (x0, y0, x1, y1)}
+
+    @staticmethod
+    def _stable(hist, raw, need, prev):
+        hist.append(raw)
+        need = max(1, int(need))
+        if need <= 1:
+            return raw
+        recent = list(hist)[-need:]
+        if len(recent) >= need and len(set(recent)) == 1:
+            return recent[-1]
+        return prev
+
+    def _process(self, frame):
+        p = self.get_params()
+        h, w = frame.shape[:2]
+        hsv = self.cv2.cvtColor(frame, self.cv2.COLOR_BGR2HSV)
+        raw_light, scores, areas, lroi = self._light(hsv, w, h, p)
+        raw_cw, cwm = self._crosswalk(hsv, w, h, p)
+
+        # 红绿灯：UNKNOWN 不覆盖已确认状态（go.py 只认 GREEN 才会解锁红灯停车）
+        prev_light = self.metrics.get("state", "UNKNOWN")
+        confirmed = self._stable(self._light_hist, raw_light, p["confirm_frames"], prev_light)
+        state = confirmed if confirmed in ("RED", "GREEN") else prev_light
+
+        if self.locked:
+            cw = True
+        else:
+            cw = self._stable(self._cw_hist, raw_cw, p["cw_confirm_frames"],
+                              self.metrics.get("crosswalk", False))
+            if cw and p.get("cw_lock", 1):
+                self.locked = True
+
+        self.metrics = {
+            "state": state, "raw": raw_light,
+            "red_score": round(scores["red"], 1), "green_score": round(scores["green"], 1),
+            "red_area": areas["red"], "green_area": areas["green"],
+            "crosswalk": bool(cw), "raw_crosswalk": bool(raw_cw),
+            "white": round(cwm["white"], 3), "valid": round(cwm["valid"], 3),
+            "papers": cwm["papers"], "span": round(cwm["span"], 3),
+            "locked": bool(self.locked), "light_roi": lroi, "cw_roi": cwm["roi"],
+        }
+        self.road = {"traffic_light": state, "crosswalk": bool(cw)}
+
+        ann = frame.copy()
+        self.cv2.rectangle(ann, (lroi[0], lroi[1]), (lroi[2], lroi[3]), (255, 200, 0), 1)
+        self.cv2.rectangle(ann, (cwm["roi"][0], cwm["roi"][1]), (cwm["roi"][2], cwm["roi"][3]),
+                           (0, 200, 255), 1)
+        lcolor = (0, 0, 255) if state == "RED" else ((0, 200, 0) if state == "GREEN" else (150, 150, 150))
+        self.cv2.putText(ann, f"LIGHT={state} raw={raw_light} red={scores['red']:.0f} green={scores['green']:.0f}",
+                         (8, 22), self.cv2.FONT_HERSHEY_SIMPLEX, 0.55, lcolor, 2)
+        ccolor = (0, 215, 255) if cw else (140, 140, 140)
+        self.cv2.putText(ann, f"CROSSWALK={'True' if cw else 'False'} raw={raw_cw} papers={cwm['papers']} "
+                              f"white={cwm['white']:.2f} valid={cwm['valid']:.2f} span={cwm['span']:.2f}",
+                         (8, 46), self.cv2.FONT_HERSHEY_SIMPLEX, 0.45, ccolor, 1)
+
+        with self.lock:
+            self.annot = ann
+            self.annot_time = time.time()
+        if self.publish_on and self.bridge is not None:
+            self.bridge.publish_road(json.dumps(self.road))
+
+    def _run(self):
+        last_seq = -1
+        while not self.stop_event.is_set():
+            if not self.enabled:
+                time.sleep(1.0)
+                continue
+            if not self.active:
+                time.sleep(0.3)
+                continue
+            seq, frame = self.camera.latest()
+            if frame is None or seq == last_seq:
+                time.sleep(0.02)
+                continue
+            last_seq = seq
+            t0 = time.monotonic()
+            try:
+                self._process(frame)
+                self.last_error = None
+            except Exception as exc:  # noqa: BLE001
+                self.last_error = str(exc)
+                print(f"[perception] 处理失败: {exc}")
+                time.sleep(0.5)
+            dt = 1.0 / max(1.0, self.get_params()["rate"]) - (time.monotonic() - t0)
+            if dt > 0:
+                time.sleep(dt)
+
+    def stop(self):
+        self.stop_event.set()
+        if self.thread:
+            self.thread.join(timeout=1.0)
+
+
+# ---------------------------------------------------------------------------
+# ROS 桥：遥控发布 + 地图/激光/路径订阅 + TF
+# ---------------------------------------------------------------------------
+class RosBridge:
+    def __init__(self, teleop_topic):
+        self.available = False
+        self.node = None
+        self.topic = teleop_topic
+        self._lin = 1500.0
+        self._ang = 90.0
+        self._last_cmd = 0.0
+        self._move_start = 0.0       # 连续非中值指令的起始时刻（安全限时用）
+        self._capped = False
+        self._latched = False        # 安全锁触发后保持停车，直到收到中值
+        self.safety = True           # 安全锁：前端可关
+        self._safety_off_t = 0.0     # 安全锁被关闭的时刻（0 = 现在是开着的）
+        self._safety_src = None      # 是谁关的（IP），方便事后追
+        self._lock = threading.Lock()
+        self._map = None       # dict
+        self._scan = None      # dict
+        self._plan = None      # list[(x,y)]
+        self._map_time = 0.0
+        self._scan_time = 0.0
+        self._road = None      # dict: 道路感知 {"traffic_light":..,"crosswalk":..}
+        self._road_time = 0.0
+        # 前方避障（雷达兜底）：正前/正后方近距有障碍就强制回中值
+        self.guard = True
+        self.guard_dist = 0.8
+        self.guard_angle = 35.0
+        self.guard_min_points = 2      # 扇区内至少这么多"近距离回波"才算真障碍（抗单点噪声）
+        # 舵机中位微调（单位：度）：出厂/机械中位未必正，前进跑偏时用它找回来。
+        # 只影响"发出去的舵机角度"，不影响中值判定（所以不会把停车判成运动）。
+        self.steer_trim = self._load_trim()
+        # 雷达朝向（0°/90°/180°/270°）：雷达 0° 对应车的哪个方向。
+        # 实测发现"前进却按车尾判断"就是雷达装反（0°=车尾）→ 设 180° 即可。
+        self.guard_yaw_offset = self._load_yaw()
+        # 安装偏置（米）：雷达到"车体外壳"的距离。雷达装在车体内部，原始距离是
+        # "雷达到障碍"；减掉偏置才是"车壳到障碍"的净距 —— 前端显示与避障判据都用净距。
+        # 默认 0（不校准就是原始距离，行为不变），用界面上"贴住校准"按钮一键标定。
+        self.off = {"front": 0.0, "rear": 0.0, "left": 0.0, "right": 0.0}
+        self.off_cal = {}              # 校准时读到的原始值（供事后核对）
+        self._load_offsets()
+        self._guard = None
+        self._guard_state = None       # 上一次的拦截状态（只在状态变化时记一条事件）
+        # ---- 主动刹车（2026-10-15 撞墙事故后加）----
+        # 这车没有刹车：回中位只是断动力，靠滑行停。事故实测："避障在 0.8m 内才
+        # 发现 + 当时速度 → 只剩 0.6 秒，滑行距离 > 阈值"，所以避障拦下前进时
+        # 补一个**很短的反向点动**把动量吃掉，把停止距离压下来。
+        # brake_on/pwm/sec 可以用 /api/guard 或网页调；brake_min_cmd 是"速度门槛"：
+        # 指令没超过 1500+这个值（车慢）就不刹车，免得慢慢走时突然往后顿一下。
+        self.brake_on = bool(CONFIG.get("brake_enable", True))
+        self.brake_pwm = float(CONFIG.get("brake_pwm", 150.0))
+        self.brake_sec = float(CONFIG.get("brake_seconds", 0.30))
+        self.brake_min_cmd = float(CONFIG.get("brake_min_cmd", 100.0))
+        self.brake_cooldown = float(CONFIG.get("brake_cooldown", 0.8))
+        self._brake_until = 0.0
+        self._brake_last = 0.0
+        self._brake_count = 0
+        # ---- 直行自测（你开，机器量）----
+        # 目的：不靠人眼看前轮、也不靠自动驾驶。用户照常手动直行，后台用 IMU 量
+        # "这段直行里航向变了多少 / 用了多久" = 偏航速率(°/s)（同一速度下可比较）。
+        # 样本累积起来后线性拟合出"°/s = 0"的微调值。
+        self._imu_yaw = None
+        self._imu_t = 0.0
+        self._odom_yaw = None
+        self._front_rule = None      # 正前方 ±8° 中位数距离（"尺子"）
+        self._front_rule_t = 0.0
+        self._m_on = False
+        self._m_t0 = 0.0
+        self._m_yaw0 = None
+        self._m_oyaw0 = None
+        self._m_trim = 0.0
+        self._m_pwm = 0.0
+        self._m_bad = False
+        self._m_end = 0.0
+        self._m_yaw_end = None
+        self._m_oyaw_end = None
+        self._m_d0 = None
+        self._scan_geom = None
+        self._scan_ang = None
+        self._data_lock = threading.Lock()
+        self.last_error = None
+
+        try:
+            import rclpy
+            from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
+            from nav_msgs.msg import OccupancyGrid, Path, Odometry
+            from sensor_msgs.msg import LaserScan, Imu
+            from std_msgs.msg import String
+            from rclpy.executors import SingleThreadedExecutor
+            from rclpy.qos import DurabilityPolicy, QoSProfile
+            import tf2_ros
+        except Exception as exc:  # noqa: BLE001
+            self.last_error = str(exc)
+            print(f"[ros] 无法导入 ROS 库，遥控/地图功能关闭(请先 source ROS 环境): {exc}")
+            return
+
+        try:
+            if not rclpy.ok():
+                rclpy.init(args=None)
+            self.rclpy = rclpy
+            self.Twist = Twist
+            self.node = rclpy.create_node("racecar_web")
+            self.pub = self.node.create_publisher(Twist, teleop_topic, 10)
+            # 导航语义的零速（停车用；linear.x=0 → 底盘 PWM 1500）
+            self.cmd_pub = self.node.create_publisher(Twist, "/car_cmd_vel", 10)
+            # 在地图上点位置/朝向 → /initialpose（自带定位在听；AMCL 已静音）
+            self.pose_pub = self.node.create_publisher(
+                PoseWithCovarianceStamped, "/initialpose", 10)
+            self.String = String
+            # 道路感知：既能读别人发的 /road_perception，也能自己发（网页端识别时）
+            self.road_pub = self.node.create_publisher(String, "/road_perception", 10)
+            # /map 同时挂 volatile 和 transient_local 两个订阅，兼容所有地图发布者
+            qos_map = QoSProfile(depth=1)
+            qos_map_tl = QoSProfile(depth=1)
+            qos_map_tl.durability = DurabilityPolicy.TRANSIENT_LOCAL
+            self.node.create_subscription(OccupancyGrid, "/map", self._on_map, qos_map)
+            self.node.create_subscription(OccupancyGrid, "/map", self._on_map, qos_map_tl)
+            self.node.create_subscription(LaserScan, "/scan", self._on_scan, 5)
+            self.node.create_subscription(Path, "/plan", self._on_plan, 1)
+            self.node.create_subscription(String, "/road_perception", self._on_road, 10)
+            # 直行自测用：IMU 航向（主）+ 激光里程计航向（交叉核对）
+            self.node.create_subscription(Imu, "/imu_data", self._on_imu, 20)
+            self.node.create_subscription(Odometry, "/odom_rf2o", self._on_odom, 10)
+            self.buffer = tf2_ros.Buffer()
+            self.listener = tf2_ros.TransformListener(self.buffer, self.node)
+            self.node.create_timer(0.05, self._tick)
+            self.executor = SingleThreadedExecutor()
+            self.executor.add_node(self.node)
+            self.thread = threading.Thread(target=self.executor.spin, daemon=True)
+            self.thread.start()
+            self.available = True
+            print(f"[ros] 节点就绪：遥控 -> {teleop_topic}，地图 -> /map")
+        except Exception as exc:  # noqa: BLE001
+            self.last_error = str(exc)
+            print(f"[ros] 初始化失败: {exc}")
+
+    # ---- 回调 ----
+    def _on_map(self, msg):
+        info = msg.info
+        origin = info.origin
+        with self._data_lock:
+            self._map = {
+                "width": info.width,
+                "height": info.height,
+                "resolution": info.resolution,
+                "origin_x": origin.position.x,
+                "origin_y": origin.position.y,
+                "data": bytes(msg.data),
+            }
+            self._map_time = time.time()
+
+    def _on_scan(self, msg):
+        # 顺便算一个"正前方 ±8° 的中位数距离"当尺子：直行自测要用它证明
+        # "这一趟车真的往前走了"（否则车没动也会被当成"走得很直"）。
+        vals = []
+        for i, r in enumerate(msg.ranges):
+            if not (msg.range_min <= r <= msg.range_max):
+                continue
+            a = math.degrees(msg.angle_min + i * msg.angle_increment)
+            a = (a + 180.0) % 360.0 - 180.0
+            if abs(a) <= 8.0:
+                vals.append(r)
+        med = None
+        if vals:
+            vals.sort()
+            med = vals[len(vals) // 2]
+        with self._data_lock:
+            self._scan = {
+                "angle_min": msg.angle_min,
+                "angle_increment": msg.angle_increment,
+                "range_min": msg.range_min,
+                "range_max": msg.range_max,
+                "ranges": tuple(msg.ranges),
+            }
+            self._front_rule = med          # 正前方尺子读数（米），None=没有效点
+            self._front_rule_t = time.time()
+            self._scan_time = self._front_rule_t
+
+    def _on_plan(self, msg):
+        pts = [(p.pose.position.x, p.pose.position.y) for p in msg.poses]
+        with self._data_lock:
+            self._plan = pts
+
+    def _on_road(self, msg):
+        try:
+            payload = json.loads(msg.data)
+        except Exception:  # noqa: BLE001
+            return
+        if not isinstance(payload, dict):
+            return
+        with self._data_lock:
+            self._road = payload
+            self._road_time = time.time()
+
+    def road_status(self):
+        with self._data_lock:
+            return (dict(self._road) if self._road else None), self._road_time
+
+    # ---- 直行自测用的两个回调 ----
+    @staticmethod
+    def _yaw_of(q):
+        return math.degrees(math.atan2(2.0 * (q.w * q.z + q.x * q.y),
+                                       1.0 - 2.0 * (q.y * q.y + q.z * q.z)))
+
+    def _on_imu(self, msg):
+        with self._data_lock:
+            self._imu_yaw = self._yaw_of(msg.orientation)
+            self._imu_t = time.time()
+
+    def _on_odom(self, msg):
+        with self._data_lock:
+            self._odom_yaw = self._yaw_of(msg.pose.pose.orientation)
+
+    def publish_road(self, payload_json):
+        if not self.available or getattr(self, "road_pub", None) is None:
+            return False
+        msg = self.String()
+        msg.data = payload_json
+        self.road_pub.publish(msg)
+        return True
+
+    def pub_count(self, topic):
+        try:
+            return int(self.node.count_publishers(topic)) if self.node else -1
+        except Exception:  # noqa: BLE001
+            return -1
+
+    # ---- 前方避障：直接用雷达兜底，正前/正后方近了就把前进指令按回中值 ----
+    def set_guard(self, on=None, dist=None, angle=None, brake=None,
+                  brake_pwm=None, brake_sec=None):
+        if on is not None:
+            self.guard = bool(on)
+        if dist is not None:
+            # 下限跟着雷达盲区走：默认 range_min=0.2，所以 0.25 是原来的下限；
+            # 把驱动 min_range 调小后（fix_min_range.sh），这里允许到 0.1
+            self.guard_dist = max(0.1, min(3.0, float(dist)))
+        if angle is not None:
+            self.guard_angle = max(5.0, min(90.0, float(angle)))
+        # 主动刹车参数（网页上可直接调）
+        if brake is not None:
+            self.brake_on = bool(brake)
+        if brake_pwm is not None:
+            self.brake_pwm = max(0.0, min(400.0, float(brake_pwm)))
+        if brake_sec is not None:
+            self.brake_sec = max(0.0, min(1.5, float(brake_sec)))
+        return {"on": self.guard, "dist": self.guard_dist,
+                "angle": self.guard_angle, "brake": self.brake_on,
+                "brake_pwm": self.brake_pwm, "brake_sec": self.brake_sec}
+
+    def brake_now(self, sec=None, pwm=None):
+        """手动刹车：立刻给一段反向点动（不管车速门槛）。"""
+        now = time.monotonic()
+        with self._lock:
+            self._brake_until = now + (self.brake_sec if sec is None else sec)
+            if pwm is not None:
+                self.brake_pwm = max(0.0, min(400.0, float(pwm)))
+            self._brake_count += 1
+            s = self._brake_until - now
+            p = self.brake_pwm
+        print(f"[brake] 手动刹车 {s:.2f}s / PWM {1500 - p:.0f}", flush=True)
+        GUARD_EVENTS.append({"t": time.time(), "ev": "brake_manual",
+                             "sec": s, "pwm": round(1500 - p, 1)})
+        return {"sec": round(s, 2), "pwm": round(1500 - p, 1)}
+
+    def drift_status(self):
+        """直行自测状态：正在量的那趟 + 历史样本 + 拟合出的建议微调。"""
+        with self._data_lock:
+            yaw = self._imu_yaw
+            t = self._imu_t
+        age = (round(time.time() - t, 1) if t else None)
+        return {
+            "active": bool(self._m_on),
+            "trim": self.steer_trim,
+            "imu_yaw": (round(yaw, 2) if yaw is not None else None),
+            "imu_age": age,
+            "count": len(DRIFT_SAMPLES),
+            "samples": [dict(s, age=round(time.time() - s["t"], 1))
+                        for s in list(DRIFT_SAMPLES)[-12:]],
+            "fit": drift_fit(),
+        }
+
+    def clear_drift(self):
+        DRIFT_SAMPLES.clear()
+        return {"ok": True, "count": 0}
+
+    def _angles(self, n, inc, a0):
+        key = (n, round(inc, 9), round(a0, 9))
+        if self._scan_geom != key:
+            self._scan_geom = key
+            self._scan_ang = [((math.degrees(a0 + i * inc) + 180.0) % 360.0) - 180.0
+                              for i in range(n)]
+        return self._scan_ang
+
+    def _snap(self):
+        with self._data_lock:
+            return self._scan
+
+    def _sector_min(self, center_deg, half_deg, snap=None):
+        scan = snap if snap is not None else self._snap()
+        if not scan:
+            return None
+        rng = scan["ranges"]
+        angs = self._angles(len(rng), scan["angle_increment"], scan["angle_min"])
+        rmin = scan["range_min"]
+        rmax = min(scan["range_max"], 6.0)
+        best = None
+        for i, r in enumerate(rng):
+            try:
+                r = float(r)
+            except (TypeError, ValueError):
+                continue
+            if not (rmin <= r <= rmax):
+                continue
+            d = abs(((angs[i] - center_deg + 180.0) % 360.0) - 180.0)
+            if d <= half_deg and (best is None or r < best[0]):
+                best = (r, angs[i])
+        return best
+
+    def _sector_hits(self, center_deg, half_deg, dist, snap=None):
+        """扇区内"距离小于 dist"的有效回波点数，以及最近距离。
+        用点数而不是单点最小值，避免一个噪声点就把前进拦死。"""
+        scan = snap if snap is not None else self._snap()
+        if not scan:
+            return 0, None
+        rng = scan["ranges"]
+        angs = self._angles(len(rng), scan["angle_increment"], scan["angle_min"])
+        rmin = scan["range_min"]
+        rmax = min(scan["range_max"], 6.0)
+        cnt = 0
+        nearest = None
+        for i, r in enumerate(rng):
+            try:
+                r = float(r)
+            except (TypeError, ValueError):
+                continue
+            if not (rmin <= r <= rmax):
+                continue
+            d = abs(((angs[i] - center_deg + 180.0) % 360.0) - 180.0)
+            if d > half_deg:
+                continue
+            if nearest is None or r < nearest:
+                nearest = r
+            if r < dist:
+                cnt += 1
+        return cnt, nearest
+
+    # ---- 安装偏置：把"雷达到障碍"换成"车壳到障碍"的净距 ----
+    @staticmethod
+    def _side_of(car_deg):
+        """车体角度 -> 属于哪一侧（0=车头，逆时针为正，90=左侧）。"""
+        a = float(car_deg) % 360.0
+        if a <= 45.0 or a >= 315.0:
+            return "front"
+        if a < 135.0:
+            return "left"
+        if a < 225.0:
+            return "rear"
+        return "right"
+
+    def _net(self, raw, car_deg):
+        """原始距离 -> 净距（不减到负数）。"""
+        if raw is None:
+            return None
+        return max(0.0, float(raw) - self.off[self._side_of(car_deg)])
+
+    def _sector_net(self, center_deg, half_deg, dist, snap=None):
+        """扇区内按"净距"统计：返回 (净距<dist 的点数, 最近净距)。
+        净距 = 原始距离 - 该侧安装偏置，所以 dist 说的是"车壳到障碍的余量"。"""
+        scan = snap if snap is not None else self._snap()
+        if not scan:
+            return 0, None
+        off = self.off[self._side_of(center_deg)]
+        rng = scan["ranges"]
+        angs = self._angles(len(rng), scan["angle_increment"], scan["angle_min"])
+        rmin = scan["range_min"]
+        rmax = min(scan["range_max"], 6.0)
+        cnt = 0
+        nearest = None
+        for i, r in enumerate(rng):
+            try:
+                r = float(r)
+            except (TypeError, ValueError):
+                continue
+            if not (rmin <= r <= rmax):
+                continue
+            d = abs(((angs[i] - center_deg + 180.0) % 360.0) - 180.0)
+            if d > half_deg:
+                continue
+            net = r - off
+            if net < 0.0:
+                net = 0.0
+            if nearest is None or net < nearest:
+                nearest = net
+            if net < dist:
+                cnt += 1
+        return cnt, nearest
+
+    def _nearest_return(self, snap=None):
+        """全车最近的那一个有效回波：距离 + 角度（雷达系/车体系）。
+        用来精确标定"雷达 0° 到底对着车的哪边"（比 45° 分格准得多）。"""
+        scan = snap if snap is not None else self._snap()
+        if not scan:
+            return None
+        rng = scan["ranges"]
+        angs = self._angles(len(rng), scan["angle_increment"], scan["angle_min"])
+        rmin = scan["range_min"]
+        rmax = min(scan["range_max"], 6.0)
+        best = None
+        for i, r in enumerate(rng):
+            try:
+                r = float(r)
+            except (TypeError, ValueError):
+                continue
+            if not (rmin <= r <= rmax):
+                continue
+            if best is None or r < best[0]:
+                best = (r, angs[i])
+        if best is None:
+            return None
+        d, a_radar = best
+        car_deg = (a_radar - self.guard_yaw_offset) % 360.0
+        return {"dist": round(d, 2),
+                "radar_deg": round(a_radar % 360.0, 1),
+                "car_deg": round(car_deg, 1),
+                "side": self._side_of(car_deg),
+                "net": round(self._net(d, car_deg), 2)}
+
+    def guard_status(self):
+        # 全部用"车体角度"表达（0=车头），内部按雷达朝向换算 —— 这样界面看到的就是
+        # 车头/车尾，而不是雷达自己的 0°/180°
+        # 关键：整段只取**一个**扫描快照，避免不同字段读到不同帧、数字互相打架
+        snap = self._snap()
+        # 原始（雷达到障碍）与净距（车壳到障碍，已减安装偏置）都算出来：
+        # 显示用净距，调试时还能看到原始值，方便核对校准。
+        f_raw = self._sector_min(self._car_ang(0.0), self.guard_angle, snap)
+        b_raw = self._sector_min(self._car_ang(180.0), self.guard_angle, snap)
+        f = self._net(f_raw[0], 0.0) if f_raw else None
+        b = self._net(b_raw[0], 180.0) if b_raw else None
+        fcnt, _ = self._sector_net(self._car_ang(0.0), self.guard_angle,
+                                   self.guard_dist, snap)
+        rcnt, _ = self._sector_net(self._car_ang(180.0), self.guard_angle,
+                                   self.guard_dist, snap)
+        sec8 = {}
+        sec8_raw = {}
+        for a in (0, 45, 90, 135, 180, 225, 270, 315):
+            m = self._sector_min(self._car_ang(a), 22.5, snap)
+            sec8_raw[str(a)] = round(m[0], 2) if m else None
+            sec8[str(a)] = round(self._net(m[0], a), 2) if m else None
+        now = time.time()
+        if not GUARD_LOG or now - GUARD_LOG[-1]["t"] > 0.5:
+            GUARD_LOG.append({
+                "t": now, "dist": self.guard_dist,
+                "front": round(f, 2) if f is not None else None,
+                "rear": round(b, 2) if b is not None else None,
+                "fh": fcnt, "rh": rcnt, "blocked": bool(self._guard),
+                "cmd": self._lin, "sec": sec8,
+            })
+        return {
+            "on": bool(self.guard),
+            "dist": self.guard_dist,
+            "angle": self.guard_angle,
+            "min_points": self.guard_min_points,
+            "yaw": self.guard_yaw_offset,
+            "hard": CONFIG.get("guard_hard_dist", 0.4),
+            "brake": bool(self.brake_on),
+            "brake_pwm": self.brake_pwm,
+            "brake_sec": self.brake_sec,
+            "brake_min_cmd": self.brake_min_cmd,
+            "brake_active": time.monotonic() < self._brake_until,
+            "brake_count": self._brake_count,
+            "blocked": self._guard,
+            "front": round(f, 2) if f is not None else None,
+            "rear": round(b, 2) if b is not None else None,
+            "front_raw": round(f_raw[0], 2) if f_raw else None,
+            "front_rule": (round(self._front_rule, 2)
+                           if self._front_rule is not None else None),
+            "rear_raw": round(b_raw[0], 2) if b_raw else None,
+            "front_hits": fcnt,
+            "rear_hits": rcnt,
+            "sectors": sec8,
+            "sectors_raw": sec8_raw,
+            "off": dict(self.off),
+            "off_cal": dict(self.off_cal),
+            "nearest": self._nearest_return(snap),
+            "scan": bool(self._scan),
+        }
+
+    # ---- 雷达朝向（0° 对应车的哪个方向） ----
+    def _yaw_file(self):
+        return os.path.join(CONFIG.get("workspace", "."), "guard_yaw.json")
+
+    def _load_yaw(self):
+        try:
+            with open(self._yaw_file(), "r", encoding="utf-8") as f:
+                return float(json.load(f).get("deg", 0.0)) % 360.0
+        except Exception:  # noqa: BLE001
+            return 0.0
+
+    def set_guard_yaw(self, deg):
+        try:
+            deg = float(deg) % 360.0
+        except (TypeError, ValueError):
+            return self.guard_yaw_offset
+        with self._lock:
+            self.guard_yaw_offset = deg
+        try:
+            with open(self._yaw_file(), "w", encoding="utf-8") as f:
+                json.dump({"deg": deg}, f)
+        except Exception as e:  # noqa: BLE001
+            print(f"[guard] 雷达朝向保存失败: {e}", flush=True)
+        print(f"[guard] 雷达朝向 -> {deg:g}°（0=0° 朝车头）", flush=True)
+        return deg
+
+    def _car_ang(self, car_deg):
+        """车体角度 -> 雷达角度（叠加朝向偏移）。"""
+        return (float(car_deg) + float(self.guard_yaw_offset)) % 360.0
+
+    # ---- 舵机中位微调（前进跑偏时用来找回直线） ----
+    def _trim_file(self):
+        return os.path.join(CONFIG.get("workspace", "."), "steer_trim.json")
+
+    def _load_trim(self):
+        try:
+            with open(self._trim_file(), "r", encoding="utf-8") as f:
+                return max(-15.0, min(15.0, float(json.load(f).get("deg", 0.0))))
+        except Exception:  # noqa: BLE001
+            return 0.0
+
+    def set_trim(self, deg):
+        try:
+            deg = max(-15.0, min(15.0, float(deg)))
+        except (TypeError, ValueError):
+            return self.steer_trim
+        with self._lock:
+            self.steer_trim = deg
+        try:
+            with open(self._trim_file(), "w", encoding="utf-8") as f:
+                json.dump({"deg": deg}, f)
+        except Exception as e:  # noqa: BLE001
+            print(f"[trim] 中位微调保存失败: {e}", flush=True)
+        print(f"[trim] 舵机中位微调 -> {deg:+.1f}°", flush=True)
+        return deg
+
+    # ---- 安装偏置（净距校准）：offsets.json ----
+    def _off_file(self):
+        return os.path.join(CONFIG.get("workspace", "."), "offsets.json")
+
+    def _load_offsets(self):
+        try:
+            with open(self._off_file(), "r", encoding="utf-8") as f:
+                d = json.load(f)
+        except Exception:  # noqa: BLE001
+            return
+        if not isinstance(d, dict):
+            return
+        for k in ("front", "rear", "left", "right"):
+            try:
+                self.off[k] = max(0.0, min(2.0, float(d.get(k, 0.0))))
+            except (TypeError, ValueError):
+                pass
+        cal = d.get("cal")
+        if isinstance(cal, dict):
+            self.off_cal = cal
+
+    def _save_offsets(self):
+        try:
+            with open(self._off_file(), "w", encoding="utf-8") as f:
+                json.dump({"front": self.off["front"], "rear": self.off["rear"],
+                           "left": self.off["left"], "right": self.off["right"],
+                           "cal": self.off_cal}, f)
+        except Exception as e:  # noqa: BLE001
+            print(f"[cal] 安装偏置保存失败: {e}", flush=True)
+
+    def set_offsets(self, vals):
+        for k, v in (vals or {}).items():
+            if k in self.off and v is not None and v != "":
+                try:
+                    self.off[k] = max(0.0, min(2.0, float(v)))
+                except (TypeError, ValueError):
+                    pass
+        self._save_offsets()
+        print(f"[cal] 安装偏置 -> {self.off} m", flush=True)
+        return dict(self.off)
+
+    def cal_offset(self, side, actual=0.0):
+        """校准某一侧的安装偏置。
+        actual = 障碍物到**车壳**的实际间距（米）：
+          - 贴住该侧 → 0
+          - 或量一个已知间距（如拿尺子摆在正前 0.5m）→ 0.5，更准（不受雷达盲区影响）
+        偏置 = 本侧当前最近回波 - actual。
+        """
+        center = {"front": 0.0, "rear": 180.0,
+                  "left": 90.0, "right": 270.0}.get(side)
+        if center is None:
+            return None, "side 只能是 front/rear/left/right"
+        try:
+            actual = max(0.0, min(5.0, float(actual)))
+        except (TypeError, ValueError):
+            actual = 0.0
+        snap = self._snap()
+        if not snap:
+            return None, "雷达数据还没到"
+        m = self._sector_min(self._car_ang(center), 45.0, snap)
+        if not m:
+            return None, (f"{side} 这一侧现在没有有效回波 —— 障碍贴太近（进了雷达盲区 0.2m）？"
+                          f"还是超出了量程？把障碍挪远一点再点一次，或用「已知间距」方式校准")
+        val = max(0.0, min(2.0, float(m[0]) - actual))
+        self.off[side] = val
+        self.off_cal[side] = {"raw": round(float(m[0]), 2), "actual": round(actual, 2)}
+        self._save_offsets()
+        print(f"[cal] {side} 安装偏置 -> {val:.2f} m"
+              f"（原始读数 {m[0]:.2f} m - 实际间距 {actual:.2f} m）", flush=True)
+        return val, None
+
+    def lock_state(self):
+        """安全锁内部状态（排查"指令发了但车不理"用）。"""
+        with self._lock:
+            return {
+                "latched": bool(self._latched),
+                "capped": bool(self._capped),
+                "safety": bool(self.safety),
+                "off_for": (round(time.monotonic() - self._safety_off_t, 1)
+                            if self._safety_off_t else 0.0),
+                "off_src": self._safety_src,
+                "lin": self._lin,
+                "ang": self._ang,
+                "since_last_cmd": round(time.monotonic() - self._last_cmd, 3),
+                "move_seconds": (round(time.monotonic() - self._move_start, 3)
+                                 if self._move_start else 0.0),
+            }
+
+    def _tick(self):
+        now = time.monotonic()
+        with self._lock:
+            if now - self._last_cmd > CONFIG.get("cmd_timeout", 0.6):
+                self._lin, self._ang = 1500.0, 90.0
+                self._move_start = 0.0
+            # 安全限时：开着安全锁时，连续非中值超过上限就强制回中值，防止一直前进撞车
+            cap = CONFIG.get("max_move_seconds", 0) if self.safety else 0
+            if cap > 0 and self._move_start and now - self._move_start > cap:
+                self._lin, self._ang = 1500.0, 90.0
+                self._move_start = 0.0
+                self._latched = True
+                self._m_bad = True      # 被安全限时掐断的趟，不做直行自测样本
+                if not self._capped:
+                    self._capped = True
+                    print(f"[safety] 连续运动超过 {cap}s，已自动停车（松手后才能再动）")
+            lin, ang = self._lin, self._ang
+            start = self._move_start
+            # 安全网：安全锁被人为关掉后（例如体检脚本中途被打断），只要"关着的
+            # 时间够久"且"最近没人操作"，就自动重新锁上，不让它悄悄一直关着。
+            if (not self.safety and self._safety_off_t
+                    and now - self._safety_off_t > CONFIG.get("safety_idle_rearm", 300.0)
+                    and now - self._last_cmd > 60.0):
+                self.safety = True
+                self._safety_off_t = 0.0
+                self._safety_src = None
+                self._capped = False
+                self._latched = False
+                print("[safety] 安全锁被关闭后长时间无人操作，已自动重新锁上")
+        # 前方避障：正前（或正后）方太近就回中值，宁可不动。这是"雷达兜底"，
+        # 不管是谁在下发速度（网页遥控 / 键盘 / 点动），都从这里过一道。
+        self._guard = None
+        if self.guard and abs(lin - 1500.0) > 1.0 and now >= self._brake_until:
+            fwd = lin > 1500.0
+            # 前进看"车头"、后退看"车尾"（车体坐标，内部按 guard_yaw_offset 换算到雷达角度）
+            # 判据用"净距"（原始距离 - 该侧安装偏置），所以阈值说的是"车壳到障碍还有多远"
+            cnt, near = self._sector_net(self._car_ang(0.0 if fwd else 180.0),
+                                         self.guard_angle, self.guard_dist)
+            # 两条判据：
+            #   ① 阈值内回波点 ≥ guard_min_points（抗单点噪声）
+            #   ② 只要有 1 个点进了"硬停圈"（默认 0.4m）也直接停 ——
+            #      细目标（人的腿、锥桶边缘）常常只回 1-2 个点，凑不够点数会漏拦
+            hard = CONFIG.get("guard_hard_dist", 0.4) or 0.0
+            hard_hit = bool(hard) and near is not None and near <= hard
+            blocked = None
+            if cnt >= self.guard_min_points or hard_hit:
+                if hard_hit and cnt < self.guard_min_points:
+                    why = (f"最近净距 {near:.2f}m 进了 {hard:.2f}m 硬停圈"
+                           f"（雷达只回了 {cnt} 个点，也按障碍算）")
+                else:
+                    why = f"{self.guard_dist}m 阈值内 {cnt} 个回波点（净距）"
+                blocked = {"dir": "前" if fwd else "后",
+                           "dist": round(near, 2) if near is not None else None,
+                           "points": cnt,
+                           "angle": self.guard_angle,
+                           "net": True,
+                           "why": why}
+            # ② 视觉近障（补雷达的"矮障碍"盲区：雷达只在一个水平面上扫，
+            #    矮箱子/锥桶/鞋它天生看不见；摄像头俯视可以）
+            if blocked is None and fwd and NEARFIELD is not None and NEARFIELD.blocks():
+                st = NEARFIELD.status()
+                blocked = {"dir": "前", "dist": None, "points": 0,
+                           "angle": self.guard_angle, "visual": True,
+                           "score": st.get("score"), "thr": st.get("thr"),
+                           "why": (f"视觉近障：正前下方有近距离物体"
+                                   f"（score {st.get('score')} > {st.get('thr')}，"
+                                   f"雷达平面看不到的矮障碍）")}
+            if blocked:
+                self._guard = blocked
+                lin = 1500.0
+                if self._guard_state != "blocked":
+                    self._guard_state = "blocked"
+                    GUARD_EVENTS.append({
+                        "t": time.time(), "ev": "block",
+                        "dir": blocked["dir"], "dist": blocked["dist"],
+                        "points": blocked["points"], "thr": self.guard_dist,
+                        "visual": blocked.get("visual", False),
+                        "why": blocked["why"], "cmd": self._lin})
+                    print(f"[guard] 拦下{'前' if fwd else '后'}进：{blocked['why']}"
+                          f"（指令 lin={self._lin:g}）", flush=True)
+                # ---- 主动刹车：真拦下「前进」时，补一个很短的反向点动 ----
+                # 只在"指令速度够快"时刹（慢走不顿），并且有冷却，避免连续点。
+                if (fwd and self.brake_on and self.brake_pwm > 0
+                        and self.brake_sec > 0
+                        and (self._lin - 1500.0) >= self.brake_min_cmd
+                        and now - self._brake_last >= self.brake_cooldown):
+                    self._brake_until = now + self.brake_sec
+                    self._brake_last = now
+                    self._brake_count += 1
+                    print(f"[brake] 反向点动刹车：{self.brake_sec:.2f}s / "
+                          f"PWM {1500 - self.brake_pwm:.0f}"
+                          f"（拦下时指令 {self._lin:g}）", flush=True)
+                    GUARD_EVENTS.append({
+                        "t": time.time(), "ev": "brake",
+                        "sec": self.brake_sec,
+                        "pwm": round(1500 - self.brake_pwm, 1),
+                        "cmd": self._lin})
+            elif self._guard_state == "blocked":
+                self._guard_state = "clear"
+                GUARD_EVENTS.append({"t": time.time(), "ev": "clear", "cmd": self._lin})
+        # 倒车起步补偿：原厂驱动写着「当前不对倒车进行起步补偿」，倒车容易卡在
+        # 静摩擦上起不来；这里在倒车刚起步的 0.3 秒内给一个更低的 PWM 帮它起步。
+        rb = CONFIG.get("reverse_boost", 0.0) or 0.0
+        if rb > 0 and lin < 1499.0 and start and \
+                (now - start) < CONFIG.get("reverse_boost_seconds", 0.3):
+            lin = min(lin, 1500.0 - rb)
+        # 刹车脉冲：覆盖成反向（放最后，避免被倒车起步补偿削掉力度）
+        if now < self._brake_until:
+            lin = 1500.0 - self.brake_pwm
+
+        # ---- 直行自测：指令是"前进 + 方向正"时，量这趟的航向变化 ----
+        # 不靠人眼看前轮、也不靠自动驾驶：用户照常手动直行，这里用 IMU 量
+        # "这趟直行航向变了多少、用了多久"= 偏航速率(°/s)。同一速度下可横向比较，
+        # 样本攒够就线性拟合出"°/s=0"的微调值。
+        cmd_lin, cmd_ang = self._lin, self._ang
+        want = (cmd_lin - 1500.0) >= 60.0 and abs(cmd_ang - 90.0) <= 4.0
+        if want and not self._m_on:
+            self._m_on = True
+            self._m_t0 = now
+            with self._data_lock:
+                self._m_yaw0 = self._imu_yaw
+                self._m_oyaw0 = self._odom_yaw
+                self._m_d0 = self._front_rule
+            self._m_trim = self.steer_trim
+            self._m_pwm = cmd_lin - 1500.0
+            self._m_end = 0.0
+            self._m_bad = False
+        elif not want and self._m_on:
+            self._m_on = False
+            end_t = self._m_end or now
+            dur = end_t - self._m_t0
+            with self._data_lock:
+                if self._m_end:
+                    y1, oy1 = self._m_yaw_end, self._m_oyaw_end
+                else:
+                    y1, oy1 = self._imu_yaw, self._odom_yaw
+                d1 = self._front_rule
+            travel = (self._m_d0 - d1
+                      if (self._m_d0 is not None and d1 is not None) else None)
+            if (dur >= 0.7 and not self._m_bad
+                    and self._m_yaw0 is not None and y1 is not None):
+                dy = _wrap180(y1 - self._m_yaw0)
+                rate = dy / dur
+                doy = (_wrap180(oy1 - self._m_oyaw0)
+                       if (oy1 is not None and self._m_oyaw0 is not None)
+                       else None)
+                # 关键：证明"车真的动了"。位移太小（<10cm）说明多半没走动或被挡住，
+                # 这种"很直"是假的，不记样本。
+                if travel is None:
+                    print("[drift] 这趟没有雷达尺子读数，跳过", flush=True)
+                elif travel < 0.10:
+                    print(f"[drift] 这趟只走了 {travel*100:.0f} cm —— 多半没走动"
+                          f"（PWM+{self._m_pwm:.0f} 不够/被挡住），不记样本",
+                          flush=True)
+                else:
+                    DRIFT_SAMPLES.append({
+                        "t": time.time(), "trim": self._m_trim,
+                        "pwm": round(self._m_pwm), "dur": round(dur, 2),
+                        "dyaw": round(dy, 2), "rate": round(rate, 2),
+                        "travel": round(travel, 3),
+                        "per_m": round(dy / travel, 1),
+                        "odom_rate": (round(doy / dur, 2) if doy is not None
+                                      else None)})
+                    print(f"[drift] 直行自测：微调 {self._m_trim:+.1f}° / "
+                          f"PWM+{self._m_pwm:.0f} {dur:.1f}s 走了 {travel:.2f}m，"
+                          f"航向 {dy:+.2f}° → {rate:+.2f} °/s / "
+                          f"{dy/travel:+.1f} °/m"
+                          f"（里程计 "
+                          f"{('%.2f' % (doy / dur)) if doy is not None else 'n/a'}"
+                          f" °/s）", flush=True)
+        if self._m_on and self._guard is not None and not self._m_end:
+            # 这一趟中途被避障拦下：把测量窗口**截到拦下那一刻**（而不是整趟作废），
+            # 这样紧凑房间里"快到墙边才被拦"的趟也能用。
+            self._m_end = now
+            with self._data_lock:
+                self._m_yaw_end = self._imu_yaw
+                self._m_oyaw_end = self._odom_yaw
+
+        m = self.Twist()
+        m.linear.x = float(lin)
+        m.angular.z = float(ang + self.steer_trim)
+        self.pub.publish(m)
+
+    @staticmethod
+    def _is_neutral(lin, ang):
+        return abs(lin - 1500.0) <= 1.0 and abs(ang - 90.0) <= 1.0
+
+    # ---- 外部接口 ----
+    def set_command(self, lin, ang):
+        neutral = self._is_neutral(lin, ang)
+        now = time.monotonic()
+        with self._lock:
+            if neutral:
+                self._latched = False
+                self._move_start = 0.0
+                self._capped = False
+                self._lin, self._ang = float(lin), float(ang)
+                self._last_cmd = now
+                return
+            if self._latched:
+                # 安全锁已触发：必须松手（发一次中值）后才能再动
+                self._last_cmd = now
+                return
+            if self._move_start == 0.0:
+                self._move_start = now
+            self._lin, self._ang = float(lin), float(ang)
+            self._last_cmd = now
+
+    def stop_command(self):
+        self.set_command(1500.0, 90.0)
+
+    def set_safety(self, on, src=None):
+        with self._lock:
+            self.safety = bool(on)
+            self._capped = False
+            self._latched = False
+            if on:
+                self._safety_off_t = 0.0
+                self._safety_src = None
+                self._move_start = 0.0
+            elif not self._safety_off_t:
+                # 记住"从什么时刻起被关掉"，用于前端提示 + 空闲自动回锁
+                self._safety_off_t = time.monotonic()
+                self._safety_src = src
+
+    def subscribers(self):
+        try:
+            return self.node.count_subscribers(self.topic)
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def has_map(self):
+        return self._map is not None
+
+    def map_snapshot(self):
+        with self._data_lock:
+            return dict(self._map) if self._map else None
+
+    def scan_snapshot(self):
+        with self._data_lock:
+            return dict(self._scan) if self._scan else None
+
+    def plan_snapshot(self):
+        with self._data_lock:
+            return list(self._plan) if self._plan else None
+
+    def lookup_2d(self, parent, child):
+        if not self.available:
+            return None
+        try:
+            from rclpy.duration import Duration
+            from rclpy.time import Time
+            t = self.buffer.lookup_transform(
+                parent, child, Time(), Duration(seconds=0.1))
+            tr = t.transform.translation
+            q = t.transform.rotation
+            siny = 2.0 * (q.w * q.z + q.x * q.y)
+            cosy = 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
+            return (tr.x, tr.y, math.atan2(siny, cosy))
+        except Exception:  # noqa: BLE001
+            return None
+
+    # ---- 给「地图页定位置 / 跑车」用的几个小工具 ----
+    def tf_age(self, parent, child):
+        """parent→child 最新 TF 的时间戳离现在多久（秒）；查不到返回 None。"""
+        if not self.available:
+            return None
+        try:
+            from rclpy.time import Time
+            t = self.buffer.lookup_transform(parent, child, Time())
+            st = t.header.stamp.sec + t.header.stamp.nanosec * 1e-9
+            return max(0.0, time.time() - st)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def pose_subscribers(self):
+        try:
+            return int(self.node.count_subscribers("/initialpose"))
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def publish_initial_pose(self, x, y, yaw, times=3):
+        """把位姿发给 /initialpose（自带定位在听）。返回成功发了几次。"""
+        if not self.available:
+            return 0
+        from geometry_msgs.msg import PoseWithCovarianceStamped
+        n = 0
+        for _ in range(max(1, times)):
+            try:
+                msg = PoseWithCovarianceStamped()
+                msg.header.frame_id = "map"
+                msg.header.stamp = self.node.get_clock().now().to_msg()
+                msg.pose.pose.position.x = float(x)
+                msg.pose.pose.position.y = float(y)
+                msg.pose.pose.orientation.z = math.sin(yaw / 2.0)
+                msg.pose.pose.orientation.w = math.cos(yaw / 2.0)
+                cov = [0.0] * 36
+                cov[0] = cov[7] = 0.25       # 0.5 m 标准差
+                cov[35] = 0.0685             # ≈15°
+                msg.pose.covariance = cov
+                self.pose_pub.publish(msg)
+                n += 1
+            except Exception as exc:  # noqa: BLE001
+                print("[pose] 发布 /initialpose 失败：%s" % exc, flush=True)
+                break
+            time.sleep(0.15)
+        return n
+
+    def stop_cmd(self, times=12):
+        """按导航语义连发零速（linear.x=0/angular.z=0 → PWM 1500 / 舵机回正）。"""
+        if not self.available:
+            return 0
+        from geometry_msgs.msg import Twist
+        n = 0
+        for _ in range(max(1, times)):
+            try:
+                self.cmd_pub.publish(Twist())
+                n += 1
+            except Exception as exc:  # noqa: BLE001
+                print("[stop] 发零速失败：%s" % exc, flush=True)
+                break
+            time.sleep(0.05)
+        return n
+
+
+# ---------------------------------------------------------------------------
+# 地图渲染（服务端把 /map 画成 PNG）
+# ---------------------------------------------------------------------------
+def render_scan(bridge, view_m=3.0, size=620):
+    """把 /scan 画成俯视图（雷达系：0°=正前，+90°=左）。
+    专门用来看"近处到底有没有点"：红圈 = range_min 盲区圈，红点 = 最近的。
+    不依赖地图/SLAM，只要有 /scan 就能看。
+    """
+    snap = bridge.scan_snapshot()
+    if not snap:
+        return None, {"ok": False, "reason": "还没有雷达数据（底盘/雷达没跑？）"}
+
+    import numpy as np
+    import cv2
+
+    view_m = max(0.5, min(20.0, float(view_m)))
+    img = np.full((size, size, 3), (24, 22, 20), np.uint8)
+    cx = cy = size // 2
+    ppm = (size / 2.0 - 10.0) / view_m          # 像素/米
+
+    def px(ang_deg, r_m):
+        """雷达角度+距离 -> 屏幕像素。**车头朝上**（像地图那样看）：
+        0°=上 / +90°(左)=左 / 180°=下 / 270°(右)=右"""
+        return (int(cx - math.sin(math.radians(ang_deg)) * r_m * ppm),
+                int(cy - math.cos(math.radians(ang_deg)) * r_m * ppm))
+
+    # 距离圈 + 30° 辐条
+    r = 0.5
+    while r <= view_m + 1e-6:
+        cv2.circle(img, (cx, cy), int(r * ppm), (56, 58, 62), 1, cv2.LINE_AA)
+        r += 0.5
+    for a in range(0, 360, 30):
+        cv2.line(img, (cx, cy), px(a, view_m), (48, 50, 54), 1, cv2.LINE_AA)
+
+    # 避障扇区（车体 0°±angle，按「雷达朝向」换算到雷达系）
+    try:
+        yaw = bridge.guard_yaw_offset
+        ang = bridge.guard_angle
+        for csign in (yaw - ang, yaw + ang):
+            cv2.line(img, (cx, cy), px(csign, view_m), (110, 90, 30), 1, cv2.LINE_AA)
+    except Exception:  # noqa: BLE001
+        pass
+
+    # 盲区圈 range_min
+    rmin = float(snap["range_min"])
+    cv2.circle(img, (cx, cy), max(2, int(rmin * ppm)), (70, 70, 235), 2, cv2.LINE_AA)
+
+    # 车体轮廓（TF: laser_link 在 base_footprint 前 0.07m；车约 0.4 宽 × 0.5 长）
+    cv2.rectangle(img,
+                  px(-90.0, 0.07 + 0.25), px(90.0, 0.07 - 0.25),
+                  (95, 95, 95), 1, cv2.LINE_AA)
+    cv2.line(img, (cx, cy), px(0.0, 0.07 + 0.32), (150, 150, 150), 1)
+
+    rngs = snap["ranges"]
+    a0 = snap["angle_min"]
+    inc = snap["angle_increment"]
+    hard_max = min(float(snap["range_max"]), 6.0)
+    n_ok = 0
+    n_far = 0
+    nearest = None
+    for i, rv in enumerate(rngs):
+        try:
+            rv = float(rv)
+        except (TypeError, ValueError):
+            continue
+        if rv != rv or rv == float("inf") or rv < rmin or rv > hard_max:
+            continue
+        n_ok += 1
+        a = math.degrees(a0 + i * inc)
+        if nearest is None or rv < nearest[0]:
+            nearest = (rv, a % 360.0)
+        if rv > view_m:
+            n_far += 1
+            x, y = px(a, view_m)          # 超出视场：贴在最外圈，暗灰
+            img[max(0, min(size - 1, y)), max(0, min(size - 1, x))] = (72, 72, 72)
+            continue
+        x, y = px(a, rv)
+        if rv < 0.5:
+            col = (60, 60, 255)      # 近：红
+        elif rv < 1.0:
+            col = (60, 165, 255)     # 橙
+        elif rv < 2.0:
+            col = (90, 220, 170)     # 黄绿
+        else:
+            col = (200, 200, 120)    # 远：青灰
+        cv2.circle(img, (x, y), 2, col, -1, cv2.LINE_AA)
+
+    txt = "rmin=%.2f  n=%d  far=%d  view=%.1fm" % (rmin, n_ok, n_far, view_m)
+    cv2.putText(img, txt, (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.42,
+                (200, 200, 200), 1, cv2.LINE_AA)
+    if nearest:
+        cv2.putText(img, "nearest %.2fm @ %.1fdeg" % nearest, (8, size - 10),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (80, 80, 255), 1, cv2.LINE_AA)
+    cv2.putText(img, "0 FRONT", (cx - 30, 14),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.40, (120, 220, 120), 1, cv2.LINE_AA)
+    cv2.putText(img, "90 LEFT", (6, cy + 4),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.40, (150, 150, 150), 1, cv2.LINE_AA)
+    cv2.putText(img, "270 RIGHT", (size - 86, cy + 4),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.40, (150, 150, 150), 1, cv2.LINE_AA)
+    cv2.putText(img, "180 REAR", (cx - 30, size - 24),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.40, (150, 150, 150), 1, cv2.LINE_AA)
+    if bridge._guard:
+        cv2.putText(img, "GUARD BLOCK: %s" % str(bridge._guard.get("why", ""))[:46],
+                    (8, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (60, 60, 255), 1,
+                    cv2.LINE_AA)
+
+    ok, buf = cv2.imencode(".png", img)
+    if not ok:
+        return None, {"ok": False, "reason": "编码失败"}
+    return buf.tobytes(), {"ok": True, "n": n_ok, "far": n_far,
+                           "rmin": rmin, "view": view_m,
+                           "nearest": (round(nearest[0], 2),
+                                       round(nearest[1], 1)) if nearest else None}
+
+
+def render_map(bridge, want_laser=True, want_plan=True, want_robot=True):
+    snap = bridge.map_snapshot()
+    if not snap:
+        return None, {"ok": False, "reason": "还没有地图数据"}
+
+    import numpy as np
+    import cv2
+
+    h, w = snap["height"], snap["width"]
+    res = snap["resolution"]
+    ox, oy = snap["origin_x"], snap["origin_y"]
+    if h <= 0 or w <= 0 or res <= 0:
+        return None, {"ok": False, "reason": "地图尺寸异常"}
+
+    arr = np.frombuffer(snap["data"], dtype=np.int8)
+    if arr.size != h * w:
+        return None, {"ok": False, "reason": "地图数据长度异常"}
+    grid = arr.reshape(h, w)
+
+    img = np.empty((h, w, 3), np.uint8)
+    img[:] = (231, 226, 223)          # 未知（BGR）
+    img[grid == 0] = (255, 255, 255)  # 可通行
+    img[grid >= 50] = (21, 17, 15)    # 障碍（#0f1115 -> BGR）
+    img = np.ascontiguousarray(np.flipud(img))  # OccupancyGrid 原点在左下
+
+    scale = min(1.0, CONFIG["map_max_px"] / float(max(h, w)))
+    if scale < 1.0:
+        img = cv2.resize(img, (max(1, int(w * scale)), max(1, int(h * scale))),
+                         interpolation=cv2.INTER_NEAREST)
+
+    def to_px(x, y):
+        px = (x - ox) / res * scale
+        py = (h - 1 - (y - oy) / res) * scale
+        return int(round(px)), int(round(py))
+
+    info = {
+        "ok": True, "width": w, "height": h, "resolution": res,
+        "size_x": round(w * res, 2), "size_y": round(h * res, 2),
+        "scale": round(scale, 3), "laser_points": 0,
+        "robot_x": None, "robot_y": None, "robot_yaw": None,
+        "age": round(time.time() - bridge._map_time, 1),
+    }
+
+    # 规划路径
+    if want_plan:
+        plan = bridge.plan_snapshot()
+        if plan and len(plan) > 1:
+            pts = [to_px(x, y) for x, y in plan]
+            for i in range(1, len(pts)):
+                cv2.line(img, pts[i - 1], pts[i], (94, 197, 34), 2, cv2.LINE_AA)
+
+    # 激光点（map <- laser_link 变换后叠加）
+    if want_laser:
+        scan = bridge.scan_snapshot()
+        tf = bridge.lookup_2d("map", "laser_link")
+        if scan and tf:
+            dx, dy, yaw = tf
+            amin = scan["angle_min"]
+            ainc = scan["angle_increment"]
+            rmin, rmax = scan["range_min"], scan["range_max"]
+            n = 0
+            step = max(1, len(scan["ranges"]) // 720)
+            for i in range(0, len(scan["ranges"]), step):
+                r = scan["ranges"][i]
+                if not (r == r) or r < rmin or r > rmax:  # NaN 判断
+                    continue
+                a = amin + i * ainc + yaw
+                x = r * math.cos(a) + dx
+                y = r * math.sin(a) + dy
+                px, py = to_px(x, y)
+                if 0 <= px < img.shape[1] and 0 <= py < img.shape[0]:
+                    cv2.circle(img, (px, py), 1, (68, 68, 239), -1)  # #ef4444
+                    n += 1
+            info["laser_points"] = n
+
+    # 车辆位姿
+    if want_robot:
+        pose = bridge.lookup_2d("map", "base_footprint")
+        if pose:
+            dx, dy, yaw = pose
+            info["robot_x"] = round(dx, 2)
+            info["robot_y"] = round(dy, 2)
+            info["robot_yaw"] = round(math.degrees(yaw), 1)
+            cx, cy = to_px(dx, dy)
+            L = max(10, int(0.35 / res * scale))
+            tip = (int(cx + L * math.cos(yaw)), int(cy - L * math.sin(yaw)))
+            bl = (int(cx + L * 0.6 * math.cos(yaw + 2.6)),
+                  int(cy - L * 0.6 * math.sin(yaw + 2.6)))
+            br = (int(cx + L * 0.6 * math.cos(yaw - 2.6)),
+                  int(cy - L * 0.6 * math.sin(yaw - 2.6)))
+            cv2.fillPoly(img, [np.array([tip, bl, br])], (254, 100, 57))  # #3964fe
+            cv2.polylines(img, [np.array([tip, bl, br])], True, (255, 255, 255), 1)
+
+    ok, buf = cv2.imencode(".png", img)
+    if not ok:
+        return None, {"ok": False, "reason": "编码失败"}
+    return buf.tobytes(), info
+
+
+# ---------------------------------------------------------------------------
+# 航点表 + 循迹（地图页「离路线多远」和「跑车」用）
+# ---------------------------------------------------------------------------
+FOLLOW = None                        # main() 里创建；命令由 /api/follow/start 拼
+FOLLOW_STATUS_FILE = "/tmp/follow_status.json"
+FOLLOW_LOG_CSV = "/tmp/follow.csv"
+
+
+def scripts_dir():
+    return os.path.join(CONFIG["workspace"], "src", "racecar", "scripts")
+
+
+def default_route():
+    return os.path.join(scripts_dir(), "out_test.csv")
+
+
+def list_routes():
+    out = []
+    try:
+        for name in sorted(os.listdir(scripts_dir())):
+            if name.lower().endswith(".csv"):
+                p = os.path.join(scripts_dir(), name)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                out.append({"name": name, "size": st.st_size, "mtime": int(st.st_mtime)})
+    except OSError:
+        pass
+    return out
+
+
+_ROUTE_CACHE = {"key": None, "pts": None, "total": 0.0, "mod": None}
+
+
+def load_route_info(path):
+    """读航点 CSV，返回 (pts, total, pursuit_geom 模块)；按 mtime 缓存。"""
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        raise RuntimeError("没有航点表 %s" % os.path.basename(path))
+    key = (os.path.abspath(path), mt)
+    c = _ROUTE_CACHE
+    if c["key"] == key and c["mod"] is not None:
+        return c["pts"], c["total"], c["mod"]
+    d = scripts_dir()
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import importlib
+    import pursuit_geom as PF
+    importlib.reload(PF)             # 航点表换了不算，模块也可能刚更新
+    pts = PF.load_route(path)
+    if len(pts) < 2:
+        raise RuntimeError("航点太少：%s" % os.path.basename(path))
+    total = PF.route_len(pts)
+    c.update({"key": key, "pts": pts, "total": total, "mod": PF})
+    return pts, total, PF
+
+
+def route_projection(x, y, path=None):
+    """车离路线多远（全局最近，不按单调段走）。"""
+    if path and not os.path.isabs(path) and os.sep not in path:
+        path = os.path.join(scripts_dir(), path)
+    path = path or default_route()
+    pts, total, PF = load_route_info(path)
+    d, seg, s = PF.nearest(pts, x, y)
+    return {"route": os.path.basename(path), "off": round(d, 3),
+            "s": round(s, 3), "seg": int(seg), "total": round(total, 2)}
+
+
+def scan_front_min(bridge, half_deg=25.0, rmin=0.12, rmax=6.0):
+    """正前方 ±half_deg 内最近的激光回波（米）；没数据返回 None。"""
+    snap = bridge.scan_snapshot() if bridge else None
+    if not snap:
+        return None
+    best = 9.9
+    a0, inc = snap["angle_min"], snap["angle_increment"]
+    lim = math.radians(half_deg)
+    for i, r in enumerate(snap["ranges"]):
+        try:
+            r = float(r)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(r) or r < rmin or r > rmax:
+            continue
+        a = (a0 + i * inc + math.pi) % (2.0 * math.pi) - math.pi
+        if abs(a) <= lim and r < best:
+            best = r
+    return None if best > 8.0 else round(best, 2)
+
+
+def follow_cmd(q):
+    """按网页上的参数拼 path_follower 的命令行。"""
+    csv_q = os.path.basename(q.get("csv") or os.path.basename(default_route()))
+    csv_path = os.path.join(scripts_dir(), csv_q)
+    try:
+        vc = float(q.get("vcruise") or 0.15)
+    except ValueError:
+        vc = 0.15
+    vc = max(0.10, min(0.40, vc))
+    try:
+        maxd = float(q.get("max_dist") or 0.0)
+    except ValueError:
+        maxd = 0.0
+    cmd = [sys.executable, "-u", os.path.join(scripts_dir(), "path_follower.py"),
+           "--route", csv_path, "--vcruise", "%.2f" % vc,
+           "--status-file", FOLLOW_STATUS_FILE, "--log-csv", FOLLOW_LOG_CSV]
+    if maxd > 0:
+        cmd += ["--max-dist", "%.2f" % maxd]
+    if q.get("dry", "0") == "1":
+        cmd.append("--dry")
+    return cmd
+
+
+def follow_preflight(q, br):
+    """发车前检查：返回 (ok, 给人看的一句话, 明细 dict)。"""
+    info = {}
+    if br is None or not br.available:
+        return False, "ROS 不可用（控制台没连上）", info
+    if not br.subscribers():
+        return False, "底盘驱动没在跑（/car_cmd_vel 没有订阅者）—— 先起「底盘+传感器」", info
+    scan_age = (time.time() - br._scan_time) if br._scan_time else None
+    info["scan_age"] = round(scan_age, 2) if scan_age is not None else None
+    if scan_age is None or scan_age > 1.0:
+        return False, "激光数据不新鲜（%s）" % (
+            "还没收到" if scan_age is None else "%.1f s 没更新" % scan_age), info
+    tf_age = br.tf_age("map", "base_footprint")
+    info["tf_age"] = round(tf_age, 2) if tf_age is not None else None
+    if tf_age is None or tf_age > 1.0:
+        return False, "定位没建立（map→base_footprint %s）—— 先点「启动定位」再定位置" % (
+            "查不到" if tf_age is None else "%.1f s 没更新"), info
+    pose = br.lookup_2d("map", "base_footprint")
+    if not pose:
+        return False, "读不到车位姿", info
+    info["pose"] = {"x": round(pose[0], 2), "y": round(pose[1], 2),
+                    "yaw": round(math.degrees(pose[2]), 1)}
+    csv_q = os.path.basename(q.get("csv") or os.path.basename(default_route()))
+    csv_path = os.path.join(scripts_dir(), csv_q)
+    if not os.path.isfile(csv_path):
+        return False, "航点表不存在：%s" % csv_q, info
+    try:
+        proj = route_projection(pose[0], pose[1], csv_path)
+    except Exception as exc:  # noqa: BLE001
+        return False, "航点表读不了：%s" % exc, info
+    info.update(proj)
+    if proj["off"] > 0.50:
+        return False, "车离路线 %.2f m（>0.5 m）—— 在地图上把位置点准一点" % proj["off"], info
+    try:
+        maxd = float(q.get("max_dist") or 0.0)
+    except ValueError:
+        maxd = 0.0
+    info["max_dist"] = maxd
+    info["remaining"] = round(max(0.0, proj["total"] - proj["s"]), 2)
+    info["front"] = scan_front_min(br)
+    if info["front"] is not None and info["front"] < 0.45:
+        return False, "正前方 %.2f m 有东西（<0.45 m）—— 先把车挪开或换个方向" % info["front"], info
+    return True, "可以发车", info
+
+
+def read_loc_status():
+    """自带定位写的 /tmp/loc_status.json（1 Hz）+ 进程在不在。"""
+    out = {"stale": True, "running": False}
+    p = PROCESSES.get("loc")
+    if p is not None:
+        try:
+            out["running"] = bool(p.running() or p.external_running())
+        except Exception:  # noqa: BLE001
+            out["running"] = False
+    try:
+        with open("/tmp/loc_status.json", "r", encoding="utf-8") as fh:
+            d = json.load(fh)
+        if isinstance(d, dict):
+            out.update(d)
+            out["stale"] = (time.time() - float(d.get("t", 0.0))) > 4.0
+    except (OSError, ValueError):
+        pass
+    if not out["running"]:
+        out["stale"] = True
+    return out
+
+
+def read_follow_status():
+    alive = bool(FOLLOW is not None and FOLLOW.running())
+    out = {"running": alive, "pid": (FOLLOW.proc.pid if alive else None), "stale": True}
+    try:
+        with open(FOLLOW_STATUS_FILE, "r", encoding="utf-8") as fh:
+            d = json.load(fh)
+        if isinstance(d, dict):
+            out.update(d)
+            out["stale"] = (time.time() - float(d.get("t", 0.0))) > 3.0
+    except (OSError, ValueError):
+        pass
+    # 进程才是真相：文件里写着 running、进程早没了 → 别显示"运行中"
+    out["running"] = bool(alive and not out.get("done"))
+    if not out["running"]:
+        out["pid"] = None
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 进程管理
+# ---------------------------------------------------------------------------
+class ManagedProcess:
+    def __init__(self, key, label, cmd, desc="", sig=None):
+        self.key = key
+        self.label = label
+        self.cmd = cmd
+        self.desc = desc
+        self.sig = sig
+        self.proc = None
+        self.started_at = 0.0
+        self.exit_code = None
+        self.logs = deque(maxlen=400)
+        self.lock = threading.Lock()
+
+    def _reader(self, proc):
+        for line in iter(proc.stdout.readline, ""):
+            self.logs.append(line.rstrip("\n"))
+        try:
+            proc.stdout.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def start(self):
+        with self.lock:
+            if self.proc and self.proc.poll() is None:
+                return False, "已在运行"
+            self.exit_code = None
+            self.logs.clear()
+            try:
+                kwargs = dict(
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL, text=True, bufsize=1,
+                    cwd=CONFIG["workspace"],
+                )
+                if IS_POSIX:
+                    kwargs["preexec_fn"] = os.setsid
+                self.proc = subprocess.Popen(self.cmd, **kwargs)
+            except Exception as exc:  # noqa: BLE001
+                return False, f"启动失败: {exc}"
+            self.started_at = time.time()
+            threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
+            return True, f"已启动 pid={self.proc.pid}"
+
+    def stop(self):
+        with self.lock:
+            proc = self.proc
+        if not proc or proc.poll() is not None:
+            return False, "未在运行"
+        try:
+            if IS_POSIX:
+                os.killpg(os.getpgid(proc.pid), signal.SIGINT)
+            else:
+                proc.send_signal(signal.CTRL_BREAK_EVENT)
+        except Exception:  # noqa: BLE001
+            proc.terminate()
+        for _ in range(50):
+            if proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        if proc.poll() is None:
+            try:
+                if IS_POSIX:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                else:
+                    proc.terminate()
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(1.0)
+        if proc.poll() is None:
+            try:
+                if IS_POSIX:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                else:
+                    proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        return True, "已停止"
+
+    def running(self):
+        return bool(self.proc and self.proc.poll() is None)
+
+    def external_running(self):
+        """控制台没在管，但进程确实在跑（多半是重启网页服务之前启动的）。"""
+        if self.running():
+            return False
+        return bool(self.sig) and proc_running(self.sig)
+
+    def stop_external(self):
+        """按进程名把"控制台管不到的"实例连同子进程一起杀掉。"""
+        if not self.sig:
+            return False, "没有识别特征，杀不了"
+        me = os.getpid()
+        targets = []
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit() or int(entry) == me:
+                continue
+            try:
+                with open(f"/proc/{entry}/cmdline", "rb") as fh:
+                    cmd = fh.read().replace(b"\x00", b" ").decode("utf-8", "replace")
+            except OSError:
+                continue
+            if self.sig in cmd and "racecar_web" not in cmd:
+                targets.append(int(entry))
+        if not targets:
+            return False, "没找到在跑的外部进程"
+        killed = 0
+        for pid in targets:
+            killed += len(kill_tree(pid))
+        return True, f"已停止 {killed} 个进程（{self.sig}）"
+
+    def status(self):
+        running = self.running()
+        if self.proc and not running and self.exit_code is None:
+            self.exit_code = self.proc.returncode
+        ext = self.external_running()
+        return {
+            "key": self.key, "label": self.label, "desc": self.desc,
+            "running": running, "external": ext,
+            "pid": self.proc.pid if running else None,
+            "uptime": round(time.time() - self.started_at, 1) if running else 0,
+            "exit_code": self.exit_code, "cmd": " ".join(self.cmd),
+        }
+
+    def tail(self, n=200):
+        return list(self.logs)[-n:]
+
+
+def action_signature(cmd):
+    """从命令行里挑一个能识别这个动作的"特征串"（用来认领重启前启动的进程）。
+
+    注意：`ros(...)` 的 cmd 是 ["bash","-lc","source ...; exec python3 -u /x/y.py --a b"]，
+    整条 shell 串是一个 token。不能直接 basename 整串（会得到 "--status-file
+    /tmp/loc_status.json" 的尾巴），要把串拆成词再找 .py/.sh。
+    """
+    words = []
+    for tok in cmd:
+        words.extend(str(tok).split())
+    for ext in (".py", ".launch.py", ".sh"):
+        for w in reversed(words):
+            w = w.strip("'\"")
+            if w.startswith("-") or not w.endswith(ext):
+                continue
+            base = os.path.basename(w)
+            if base in ("bash", "sh", "python3", "python"):
+                continue
+            return base
+    return None
+
+
+def build_actions(ws):
+    def sh(name, *args):
+        return ["bash", os.path.join(ws, name), *args]
+
+    def ros(inner):
+        return ["bash", "-lc",
+                "source /opt/ros/humble/setup.bash 2>/dev/null; "
+                f'source "{ws}/install/setup.bash" 2>/dev/null; {inner}']
+
+    entries = [
+        ("car", "底盘+传感器 (car.sh)", sh("car.sh"), "启动底盘驱动、雷达、IMU、RF2O，供遥控使用"),
+        ("nav", "RF2O 导航 (nav.sh)", sh("nav.sh"), "Run_car + Nav2，加载静态地图"),
+        ("mapstatic", "加载静态地图 (map_server)", sh("map_static.sh"),
+         "只把 test_map.yaml 发到 /map，给地图页画图用（不导航）"),
+        ("loc", "自带定位 (map_localizer)", ros(
+            "exec python3 -u " + os.path.join(ws, "src/racecar/scripts/map_localizer.py") +
+            " --map " + os.path.join(ws, "src/racecar/map/test_map.yaml") +
+            " --start=none --rate 3.0 --status-file /tmp/loc_status.json"),
+         "扫描匹配定位；启动后等地图页点位置（/initialpose）"),
+        ("nav_one", "单点导航 (nav_one.sh)", sh("nav_one.sh"), "Cartographer 里程计 + Nav2"),
+        ("gmapping", "GMapping 建图", sh("gmapping.sh"), "RF2O + GMapping"),
+        ("gmapping_rviz", "GMapping 建图 + RViz", sh("gmapping.sh", "--rviz"), "同上，带 rviz"),
+        ("cartographer", "Cartographer 建图", sh("cartographer.sh"), "Cartographer 纯建图"),
+        ("cartographer_rviz", "Cartographer 建图 + RViz", sh("cartographer.sh", "--rviz"), "同上，带 rviz"),
+        ("explorer", "自主探索 (explorer.sh)", sh("explorer.sh", "--no-rviz"), "Cartographer + Nav2 一体化"),
+        ("explorer_save", "自主探索 + 存图", sh("explorer.sh", "--save-map", "--no-rviz"), "退出时自动保存地图"),
+        ("save_map", "保存地图 (save.sh)", sh("save.sh"), "把当前 /map 存到 src/racecar/map/test_map"),
+        ("go", "多点导航 go.py", ros("exec python3 -u " + os.path.join(ws, "src/racecar/scripts/go.py")),
+         "按 out_test.csv 多点导航，含红绿灯停车"),
+        ("go_one", "单点导航 go_one.py", ros("exec python3 -u " + os.path.join(ws, "src/racecar/scripts/go_one.py")),
+         "按 out_test.csv 逐点导航"),
+        ("traffic", "红绿灯识别", ros("exec python3 -u " + os.path.join(ws, "src/racecar/scripts/traffic_light_detector.py")),
+         "发布 /road_perception（会占用摄像头；用网页「感知」页更省事）"),
+        ("line_follow", "视觉巡线 (dual_color)", ros("exec python3 -u " + os.path.join(ws, "src/racecar/scripts/dual_color_line_follower.py")),
+         "黄线双边巡线，任务二/三用；会占用摄像头"),
+        ("crosswalk", "人行道识别 (person.py)", ros("exec python3 -u " + os.path.join(ws, "src/racecar/scripts/person.py")),
+         "白色 A4 纸人行道检测；会占用摄像头"),
+    ]
+    return {e[0]: ManagedProcess(*e, sig=action_signature(e[2])) for e in entries}
+
+
+PROCESSES = {}
+
+
+# ---------------------------------------------------------------------------
+# 传感器自愈：USB 重新枚举后，IMU 节点常常在 /dev/imu 出现前就退出了，
+# 结果 Cartographer 一直等 IMU（日志刷 "Queue waiting for data: (0, imu)"），
+# 地图永远出不来。这里做个小看门狗，自动把 IMU 节点拉起来。
+# ---------------------------------------------------------------------------
+SENSOR_PROCS = {}
+PERCEPTION = None      # RoadPerception 实例（main() 里创建）
+CAMERA = None          # CameraStream 实例（main() 里创建，供比赛流程让出摄像头）
+
+
+# ---------------------------------------------------------------------------
+# 比赛模式
+#   一键按顺序拉起比赛用到的节点（只启动 + 等就绪，绝不碰底盘），
+#   并在发车后锁死网页遥控——规则里"发车后手动遥控/切换程序"每次加罚 100s。
+# ---------------------------------------------------------------------------
+RACE = {
+    "mode": False,        # 比赛模式：锁遥控
+    "running": False,     # 流程是否在跑
+    "task": None,
+    "step": 0,
+    "stop": False,
+    "started_at": 0.0,
+    "log": deque(maxlen=300),
+}
+
+# 服务端最近一次收到的遥控指令（排查"点了没反应"用：能立刻看出到底有没有发到服务端）
+LAST_TELEOP = {"t": 0.0, "lin": None, "ang": None, "src": None, "kind": None}
+TELEOP_LOG = deque(maxlen=40)      # 最近若干条遥控记录（带时间，方便看序列）
+GUARD_LOG = deque(maxlen=200)      # 最近若干次"前方避障"采样（看雷达有没有看到你放的东西）
+GUARD_EVENTS = deque(maxlen=80)    # 避障"拦下 / 放行"的状态变化事件（带当时的前方距离和点数）
+DRIFT_SAMPLES = deque(maxlen=40)   # 直行自测样本：每次"手动直行一趟"记一条（微调值 → 偏航速率）
+
+# ---------------------------------------------------------------------------
+# 远程动作闸门 + 提醒弹窗（2026-10-15 撞墙/顶箱事故后加）
+#   1) REMOTE_LOCK：凡是"会让车动"的指令，如果来自本机 127.0.0.1（也就是 ssh 进来
+#      的助手），默认**一律拒绝**。必须在遥控页点「允许远程动作」才放行，而且：
+#        · 只有非本机客户端（人在浏览器上）能点这个开关 —— 助手自己点不了；
+#        · N 秒后自动失效，不会一直开着。
+#   2) NOTICE：助手可以发一条"提醒"，网页会弹窗 + 响一声，用来叫醒人。
+# ---------------------------------------------------------------------------
+REMOTE_LOCK = {"allow": False, "until": 0.0, "sec": 300.0,
+               "lock": threading.Lock()}
+NOTICE = {"id": 0, "t": 0.0, "msg": "", "level": "info", "acked": True,
+          "lock": threading.Lock()}
+
+
+def remote_allowed():
+    with REMOTE_LOCK["lock"]:
+        return bool(REMOTE_LOCK["allow"]) and time.time() < REMOTE_LOCK["until"]
+
+
+def remote_state():
+    with REMOTE_LOCK["lock"]:
+        left = max(0.0, REMOTE_LOCK["until"] - time.time()) if REMOTE_LOCK["allow"] else 0.0
+        return {"allow": bool(REMOTE_LOCK["allow"]) and left > 0,
+                "left": round(left, 1), "sec": REMOTE_LOCK["sec"]}
+
+
+def set_remote(allow, sec=None):
+    with REMOTE_LOCK["lock"]:
+        if sec:
+            REMOTE_LOCK["sec"] = float(sec)
+        REMOTE_LOCK["allow"] = bool(allow)
+        REMOTE_LOCK["until"] = (time.time() + REMOTE_LOCK["sec"]) if allow else 0.0
+        left = max(0.0, REMOTE_LOCK["until"] - time.time())
+        print(f"[remote] 远程动作 -> {'允许' if allow else '禁止'}（{left:.0f}s）",
+              flush=True)
+        return {"allow": bool(allow), "left": round(left, 1),
+                "sec": REMOTE_LOCK["sec"]}
+
+
+def push_notice(msg, level="info"):
+    with NOTICE["lock"]:
+        NOTICE["id"] += 1
+        NOTICE["t"] = time.time()
+        NOTICE["msg"] = str(msg)[:400]
+        NOTICE["level"] = level
+        NOTICE["acked"] = False
+        print(f"[notice] #{NOTICE['id']} {NOTICE['msg']}", flush=True)
+        return {"id": NOTICE["id"]}
+
+
+def notice_state():
+    with NOTICE["lock"]:
+        return {"id": NOTICE["id"], "msg": NOTICE["msg"],
+                "level": NOTICE["level"], "acked": NOTICE["acked"],
+                "age": (round(time.time() - NOTICE["t"], 1) if NOTICE["t"] else None)}
+
+
+def ack_notice():
+    with NOTICE["lock"]:
+        NOTICE["acked"] = True
+        return {"ok": True, "id": NOTICE["id"]}
+
+
+GUI_BUSY_UNTIL = 0.0
+
+
+def _systemctl():
+    for p in ("/usr/bin/systemctl", "/bin/systemctl"):
+        if os.path.exists(p):
+            return p
+    return "systemctl"
+
+
+def gui_state():
+    """桌面图形界面在不在跑。active=None 表示查不到（不能当成"关着"）。"""
+    try:
+        r = subprocess.run([_systemctl(), "is-active", "graphical.target"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=4)
+        txt = (r.stdout or b"").decode("utf-8", "replace").strip()
+    except (OSError, subprocess.SubprocessError):
+        txt = ""
+    return {"active": (txt == "active") if txt else None,
+            "busy": time.time() < GUI_BUSY_UNTIL}
+
+
+def set_gui(on):
+    """开关桌面：isolate graphical.target / multi-user.target。
+
+    需要免密 sudo 规则（/etc/sudoers.d/racecar-gui，只放行这两条 isolate），
+    否则 -n 会直接报 "a password is required"，这里把提示原样带回去。
+    """
+    global GUI_BUSY_UNTIL
+    target = "graphical.target" if on else "multi-user.target"
+    GUI_BUSY_UNTIL = time.time() + 10.0
+    try:
+        r = subprocess.run(["sudo", "-n", _systemctl(), "isolate", target],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=45)
+    except subprocess.TimeoutExpired:
+        return False, "切换超时（可能正在切换，几秒后刷新看状态）"
+    except OSError as exc:
+        return False, "调用 systemctl 失败：%s" % exc
+    if r.returncode != 0:
+        err = (r.stderr or b"").decode("utf-8", "replace").strip()
+        low = err.lower()
+        if "password" in low or "no tty" in low or "not allowed" in low:
+            return False, ("没有免密权限：先在车上放 sudoers 规则"
+                           "（map_anno/racecar_gui.sudoers）")
+        return False, ("切换失败：" + err[:160]) if err else "切换失败"
+    print("[gui] isolate %s ok" % target)
+    return True, ("桌面已开启（会重新吃 CPU）" if on else "桌面已关闭，省出 CPU/内存")
+
+
+def drift_fit():
+    """按微调值分组聚合（同组的 Δ航向求和 / Δ时长求和，等效于"多趟合并成一大趟"），
+    再对聚合点做线性拟合，返回让偏航速率=0 的微调值。
+
+    为什么要合并：安全锁限制单趟 ≤1.5s，单趟只有零点几度，噪声占比大；
+    同一个微调值开 3~5 趟，把角度和时间都加起来，信噪比就好很多。
+    """
+    if not DRIFT_SAMPLES:
+        return None
+    groups = {}
+    for s in DRIFT_SAMPLES:
+        key = round(s["trim"] * 2.0) / 2.0      # 按 0.5° 归并
+        g = groups.setdefault(key, {"trim": key, "dyaw": 0.0, "dur": 0.0,
+                                    "travel": 0.0, "n": 0, "pwm": []})
+        g["dyaw"] += s.get("dyaw", 0.0)
+        g["dur"] += s.get("dur", 0.0)
+        g["travel"] += s.get("travel", 0.0) or 0.0
+        g["n"] += 1
+        g["pwm"].append(s.get("pwm", 0))
+    pts = []
+    for k, g in sorted(groups.items()):
+        if g["dur"] > 0.4:
+            pts.append({"trim": k, "rate": g["dyaw"] / g["dur"],
+                        "per_m": (round(g["dyaw"] / g["travel"], 1)
+                                  if g["travel"] > 0.2 else None),
+                        "travel": round(g["travel"], 2),
+                        "n": g["n"], "dur": round(g["dur"], 1),
+                        "pwm": (round(sum(g["pwm"]) / len(g["pwm"]))
+                                if g["pwm"] else None)})
+    base = {"n": len(DRIFT_SAMPLES), "groups": pts}
+    if len(pts) < 2:
+        base["msg"] = ("还需要「另一个微调值」的样本：把滑条拖到别的值"
+                       "（比如 +2°）再开几趟，一共两个值就能算")
+        return base
+    xs = [p["trim"] for p in pts]
+    spread = max(xs) - min(xs)
+    base["spread"] = round(spread, 2)
+    if spread < 0.4:
+        base["msg"] = "两组样本的微调值差 <0.4° —— 请把微调拉开一点（例如 0° 和 +2°）"
+        return base
+    n = len(pts)
+    sx = sum(xs)
+    sy = sum(p["rate"] for p in pts)
+    sxx = sum(x * x for x in xs)
+    sxy = sum(p["trim"] * p["rate"] for p in pts)
+    den = n * sxx - sx * sx
+    if abs(den) < 1e-9:
+        return base
+    s = (n * sxy - sx * sy) / den
+    k0 = (sy - s * sx) / n
+    base.update({"k0": round(k0, 2), "s": round(s, 3)})
+    if abs(s) < 0.05:
+        base["msg"] = ("微调几乎不影响偏航速率 —— 更像机械问题"
+                       "（左右轮不对称/后轴不正），改舵机中位救不回来")
+        return base
+    base["suggest"] = round(max(-8.0, min(8.0, -k0 / s)), 2)
+    return base
+
+
+def note_teleop(lin, ang, src, kind):
+    rec = {"t": time.time(), "lin": lin, "ang": ang, "src": src, "kind": kind}
+    LAST_TELEOP.update(rec)
+    TELEOP_LOG.append(rec)
+    return rec
+
+RACE_SEQS = {
+    "1": {
+        "label": "任务一 · 雷达避障",
+        "note": "先建好地图（或加载赛方给的静态图）再一键拉起；nav.sh 自带底盘+雷达",
+        "steps": [
+            ("action", "nav", 20, "RF2O + Nav2，加载静态地图做定位（自带底盘/雷达/IMU）"),
+            ("perc_pub", None, 3, "网页端开始发布 /road_perception（红绿灯/人行道）"),
+            ("action", "go", None, 3, "按 out_test.csv 跑点位（含红灯停 + 人行道停 3s）"),
+        ],
+    },
+    "2": {
+        "label": "任务二 · 视觉导航",
+        "note": "巡线为主；需提前录数据集训模型 + 现场调巡线阈值",
+        "steps": [
+            ("action", "car", 10, "底盘 + 雷达 + IMU"),
+            ("camera_off", None, 2, "让出摄像头给巡线脚本（一个设备只能被一个程序打开）"),
+            ("action", "line_follow", None, 3, "黄线巡线：2 圈 + 人行道停 3s + 避挡板"),
+        ],
+    },
+    "3": {
+        "label": "任务三 · 灵动越障",
+        "note": "⚠ 5–10cm 台阶是硬件门槛，没爬上去直接判失败，未改装不建议报名",
+        "steps": [
+            ("action", "car", 10, "底盘 + 雷达 + IMU"),
+            ("warn", None, 0, "先确认车能上台阶；巡线 + 环岛逆时针逻辑与任务二相同"),
+            ("camera_off", None, 2, "让出摄像头给巡线脚本"),
+            ("action", "line_follow", None, 3, "巡线两圈"),
+        ],
+    },
+}
+
+
+# 这些动作的 launch 里都"自带底盘"（racecar_driver + lslidar + imu + 静态 TF），
+# 彼此之间、以及与 car 之间都互斥：同时开会出现两套驱动抢 /scan、/car_cmd_vel。
+CHASSIS_ACTIONS = ("nav", "nav_one", "gmapping", "gmapping_rviz",
+                   "cartographer", "cartographer_rviz", "explorer", "explorer_save")
+
+# 用进程名反查"底盘/建图 是不是已经在跑"——重启网页服务后控制台会忘记自己起过什么，
+# 只靠 PROCESSES 会误判成"没在跑"，于是又叠一套。
+EXTERNAL_COMPONENTS = (
+    ("底盘驱动", "racecar_driver_node"),
+    ("雷达驱动", "lslidar_driver_node"),
+    ("IMU 节点", "publisher_imu_node"),
+    ("RF2O 里程计", "rf2o_laser_odometry"),
+    ("Cartographer", "cartographer_node"),
+    ("GMapping", "slam_gmapping"),
+    ("底盘启动脚本", "car.sh"),
+    ("建图启动脚本", "cartographer.sh"),
+    ("GMapping 启动脚本", "gmapping.sh"),
+    ("导航启动脚本", "nav.sh"),
+    ("探索启动脚本", "explorer.sh"),
+)
+
+
+def external_components(snap=None):
+    """回报"现在真的在跑的组件"（含控制台管不到的）。"""
+    snap = proc_snapshot() if snap is None else snap
+    return [{"label": label, "pattern": pat}
+            for label, pat in EXTERNAL_COMPONENTS
+            if any(pat in cmd for _, cmd in snap)]
+
+
+def _busy(p):
+    return p is not None and (p.running() or p.external_running())
+
+
+def action_conflict(key):
+    """返回阻止启动的原因；None 表示可以启动。"""
+    if key in CHASSIS_ACTIONS:
+        for other in CHASSIS_ACTIONS:
+            if other == key:
+                continue
+            p = PROCESSES.get(other)
+            if _busy(p):
+                return (f"「{p.label}」正在运行。这些动作都自带底盘，同时开会有两套驱动抢 "
+                        f"/scan 和 /car_cmd_vel，先停掉它再启动本动作。")
+        p = PROCESSES.get("car")
+        if _busy(p):
+            return "「底盘+传感器 (car.sh)」正在运行，而本动作自带底盘，会重复。先停掉 car。"
+    elif key == "car":
+        for other in CHASSIS_ACTIONS:
+            p = PROCESSES.get(other)
+            if _busy(p):
+                return f"「{p.label}」正在运行（它自带底盘）。先停掉它，再单独启动 car。"
+    return None
+
+
+# 清理重复进程：不看谁先起的，一律清掉，随后只启动一套
+CLEAN_PATTERNS = (
+    "cartographer", "slam_gmapping", "gmapping", "slam_toolbox",
+    "racecar_driver_node", "lslidar_driver_node", "publisher_imu_node",
+    "rf2o_laser_odometry",
+    "Run_cartographer_mapping", "Run_car.launch", "Run_nav", "Run_explorer",
+    "car.sh", "cartographer.sh", "gmapping.sh", "nav.sh", "explorer.sh",
+)
+
+
+def cleanup_duplicates(dry=False):
+    me = os.getpid()
+    killed = []
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return killed
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        if pid == me:
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                cmdline = fh.read().replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+        except OSError:
+            continue
+        if not cmdline or "racecar_web" in cmdline:
+            continue
+        if any(pat in cmdline for pat in CLEAN_PATTERNS):
+            killed.append({"pid": pid, "cmd": cmdline[:140]})
+            if not dry:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+    return killed
+
+
+def race_log(msg):
+    line = f"[{time.strftime('%H:%M:%S')}] {msg}"
+    RACE["log"].append(line)
+    print(f"[race] {msg}")
+
+
+def race_run(task, dry=False):
+    seq = RACE_SEQS.get(task)
+    if not seq:
+        race_log(f"未知任务 {task}")
+        RACE["running"] = False
+        return
+    RACE.update({"running": True, "task": task, "step": 0, "stop": False,
+                 "started_at": time.time()})
+    race_log(f"开始{'（预演，不真的启动）' if dry else ''}：{seq['label']} —— {seq['note']}")
+    steps = seq["steps"]
+    try:
+        for i, (kind, key, wait, desc) in enumerate(steps, start=1):
+            if RACE["stop"]:
+                break
+            RACE["step"] = i
+            race_log(f"步骤 {i}/{len(steps)}：{desc}")
+            if dry and kind in ("action", "perc_pub", "camera_off", "camera_on"):
+                race_log("  （预演）只记录，不真的动手")
+            elif kind == "action":
+                proc = PROCESSES.get(key)
+                if proc is None:
+                    race_log(f"  没有这个动作：{key}")
+                elif proc.running():
+                    race_log(f"  {key} 已在运行，跳过")
+                else:
+                    ok, msg = proc.start()
+                    race_log(f"  {key}：{msg}")
+            elif kind == "perc_pub":
+                if PERCEPTION is not None:
+                    tp = PROCESSES.get("traffic")
+                    if tp is not None and tp.running():
+                        tp.stop()
+                        race_log("  已停掉出厂的「红绿灯识别」，避免两路发布者")
+                    PERCEPTION.set_publish(True)
+                    race_log("  网页端开始发布 /road_perception")
+                else:
+                    race_log("  感知不可用，跳过")
+            elif kind == "camera_off":
+                if CAMERA is not None:
+                    race_log(f"  摄像头让出：{CAMERA.pause()}")
+            elif kind == "camera_on":
+                if CAMERA is not None:
+                    CAMERA.resume()
+                    race_log("  摄像头已恢复")
+            elif kind == "warn":
+                race_log(f"  ⚠ {desc}")
+            for _ in range(int(max(0, wait) * 10)):
+                if RACE["stop"]:
+                    break
+                time.sleep(0.1)
+    except Exception as exc:  # noqa: BLE001
+        race_log(f"出错：{exc}")
+    race_log("流程结束" + ("（被中止）" if RACE["stop"] else "，可以发车了"))
+    RACE["running"] = False
+
+
+def kill_tree(pid):
+    """杀一个进程连同它的所有子进程（外部进程没有进程组信息时用）。"""
+    pids = [pid]
+    try:
+        out = subprocess.run(["ps", "-o", "pid=", "--ppid", str(pid)],
+                             capture_output=True, text=True, timeout=5).stdout
+        for line in out.split():
+            if line.strip().isdigit():
+                pids.extend(kill_tree(int(line)))
+    except Exception:  # noqa: BLE001
+        pass
+    for p in pids:
+        try:
+            os.kill(p, signal.SIGKILL)
+        except OSError:
+            pass
+    return pids
+
+
+_PROC_CACHE = {"t": 0.0, "snap": None}
+_PROC_LOCK = threading.Lock()
+_KV_CACHE = {}
+_KV_LOCK = threading.Lock()
+
+
+def cached(key, ttl, fn):
+    """很短的缓存：UI 每 2 秒问一次状态，没必要每次都把 /proc 和 DDS 图查一遍。"""
+    now = time.time()
+    with _KV_LOCK:
+        hit = _KV_CACHE.get(key)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+    val = fn()
+    with _KV_LOCK:
+        _KV_CACHE[key] = (time.time(), val)
+    return val
+
+
+def proc_snapshot(ttl=1.5):
+    """一次扫完 /proc，缓存 1.5 秒。
+    （之前每个状态请求要扫十几遍 /proc，一次 /api/status 要 6.5 秒，UI 直接卡死。）
+    锁必须盖住整个扫描：否则并发来的 /api/status 会各自把 /proc 扫一遍，
+    几十个线程一起抢 GIL（每个 open/read 都要放/抢一次），/api/status 会被拖到超时。
+    现在同一时刻只有一个线程在扫，其余在锁上排队，扫完就能命中刚写的缓存。"""
+    now = time.time()
+    if _PROC_CACHE["snap"] is not None and now - _PROC_CACHE["t"] < ttl:
+        return _PROC_CACHE["snap"]
+    with _PROC_LOCK:
+        now = time.time()
+        if _PROC_CACHE["snap"] is not None and now - _PROC_CACHE["t"] < ttl:
+            return _PROC_CACHE["snap"]
+        me = os.getpid()
+        snap = []
+        try:
+            entries = os.listdir("/proc")
+        except OSError:
+            entries = []
+        for entry in entries:
+            if not entry.isdigit() or int(entry) == me:
+                continue
+            try:
+                with open(f"/proc/{entry}/cmdline", "rb") as fh:
+                    cmd = fh.read().replace(b"\x00", b" ").decode("utf-8", "replace")
+            except OSError:
+                continue
+            if cmd and "racecar_web" not in cmd:
+                snap.append((int(entry), cmd))
+        snap = tuple(snap)
+        _PROC_CACHE["t"] = time.time()
+        _PROC_CACHE["snap"] = snap
+        return snap
+
+
+def count_proc(pattern, snap=None):
+    snap = proc_snapshot() if snap is None else snap
+    return sum(1 for _, cmd in snap if pattern in cmd)
+
+
+def proc_running(pattern, snap=None):
+    return count_proc(pattern, snap) > 0
+
+
+def duplicate_report(sensors, running_keys, snap=None):
+    """只报"真的重复"；控制台不记得的情况归到 info，不当成重复。"""
+    snap = proc_snapshot() if snap is None else snap
+    warn, info = [], []
+    if sensors.get("scan", 0) > 1:
+        warn.append(f"/scan 有 {sensors['scan']} 个发布者（雷达驱动重复，数据会被交错读坏）")
+    if sensors.get("map", 0) > 1:
+        warn.append(f"/map 有 {sensors['map']} 个发布者（建图程序重复）")
+    if sensors.get("imu", 0) > 1:
+        warn.append(f"/IMU_data 有 {sensors['imu']} 个发布者（IMU 节点重复）")
+    if proc_running("cartographer_node", snap) and proc_running("slam_gmapping", snap):
+        warn.append("Cartographer 和 GMapping 同时在跑，两个都在发 /map")
+    for label, pat in EXTERNAL_COMPONENTS:
+        if pat.endswith(".sh"):
+            c = count_proc(pat, snap)
+            if c > 1:
+                warn.append(f"{label} 跑了 {c} 个（{pat}）")
+    if not running_keys:
+        scripts = [label for label, pat in EXTERNAL_COMPONENTS
+                   if pat.endswith(".sh") and proc_running(pat, snap)]
+        if scripts:
+            info.append("这些脚本正在跑，但控制台不记得（多半是重启网页之前启动的）："
+                        + "、".join(scripts)
+                        + "。对应卡片会显示「运行中（外部启动）」，可以直接用；"
+                          "要重开就先点那张卡片的「停止」（会连子进程一起停）。")
+    return {"warn": warn, "info": info}
+
+
+def spawn_imu_node():
+    p = SENSOR_PROCS.get("imu")
+    if p and p.poll() is None:
+        return False, "IMU 节点已在运行"
+    if proc_running("publisher_imu_node"):
+        return False, "已经有 IMU 节点进程在跑了（不用再起）"
+    try:
+        log = open("/tmp/imu_node.log", "ab")
+        proc = subprocess.Popen(
+            ["ros2", "run", "imu_get", "publisher_imu_node"],
+            stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            start_new_session=True, cwd=CONFIG["workspace"])
+        SENSOR_PROCS["imu"] = proc
+        return True, f"已启动 IMU 节点 pid={proc.pid}"
+    except Exception as exc:  # noqa: BLE001
+        return False, f"启动失败: {exc}"
+
+
+def sensor_watchdog(bridge, interval=15.0):
+    time.sleep(8)
+    last_spawn = 0.0
+    while True:
+        try:
+            node = getattr(bridge, "node", None)
+            if node is not None and os.path.exists("/dev/imu"):
+                if (node.count_publishers("/IMU_data") == 0
+                        and not proc_running("publisher_imu_node")
+                        and (time.time() - last_spawn) > 30):
+                    # 再确认一次，避开"底盘正在启动、IMU 节点还没起来"的窗口，
+                    # 否则会和 car.sh 自己起的 IMU 节点撞成两个
+                    time.sleep(10)
+                    if (node.count_publishers("/IMU_data") == 0
+                            and not proc_running("publisher_imu_node")):
+                        ok, msg = spawn_imu_node()
+                        last_spawn = time.time()
+                        print(f"[watchdog] /dev/imu 在但 /IMU_data 没有发布者 → {msg}")
+                        time.sleep(5)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[watchdog] 检查失败: {exc}")
+        time.sleep(interval)
+
+
+# ---------------------------------------------------------------------------
+# 局域网发现
+# ---------------------------------------------------------------------------
+def beacon_payload():
+    return {
+        "type": "racecar", "name": socket.gethostname(), "ip": local_ip(),
+        "web_port": CONFIG["http_port"], "ssh_port": CONFIG["ssh_port"],
+        "ts": int(time.time()),
+    }
+
+
+def discovery_responder(port):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    try:
+        sock.bind(("", port))
+    except OSError as exc:
+        print(f"[discovery] 绑定 UDP {port} 失败: {exc}")
+        return
+    while True:
+        try:
+            data, addr = sock.recvfrom(1024)
+        except OSError:
+            break
+        if data.startswith(b"RACECAR_DISCOVER"):
+            try:
+                sock.sendto(json.dumps(beacon_payload()).encode(), addr)
+            except OSError:
+                pass
+
+
+def discovery_broadcaster(port):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    while True:
+        try:
+            sock.sendto(json.dumps(beacon_payload()).encode(), ("255.255.255.255", port))
+        except OSError:
+            pass
+        time.sleep(2.0)
+
+
+# ---------------------------------------------------------------------------
+# HTTP
+# ---------------------------------------------------------------------------
+FALLBACK_HTML = "<!doctype html><meta charset=utf-8><body style='font-family:system-ui;padding:40px'>" \
+    "<h2>racecar_ui.html 未找到</h2><p>请把 racecar_ui.html 放到 racecar_web.py 同目录。</p>"
+
+
+def make_handler(camera, bridge):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            return
+
+        def _send(self, code, body, ctype="application/json; charset=utf-8"):
+            if isinstance(body, str):
+                body = body.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, obj, code=200):
+            self._send(code, json.dumps(obj, ensure_ascii=False))
+
+        def _gate(self, moving, what="动作"):
+            """会让车动的指令：来自本机(127.0.0.1 = ssh 进来的助手)且未获授权 → 拒绝。"""
+            if not moving:
+                return None
+            host = self.client_address[0]
+            if host not in ("127.0.0.1", "::1"):
+                return None              # 人在浏览器/遥控页上，放行
+            if remote_allowed():
+                return None
+            print(f"[remote] 拒绝远程{what}（来自 {host}，未授权）", flush=True)
+            return self._json(
+                {"ok": False, "remote_blocked": True,
+                 "msg": "远程动作未授权：请在遥控页点「允许远程动作」再让我动"
+                        "（只有你在浏览器上能开，且会自动失效）"}, 403)
+
+        def _q(self):
+            if "?" not in self.path:
+                return {}
+            out = {}
+            for kv in self.path.split("?", 1)[1].split("&"):
+                if "=" in kv:
+                    k, v = kv.split("=", 1)
+                    out[k] = v
+            return out
+
+        def _sensors(self):
+            node = getattr(bridge, "node", None)
+
+            def probe():
+                out = {"imu_device": os.path.exists("/dev/imu")}
+                for name, topic in (("imu", "/IMU_data"), ("scan", "/scan"), ("map", "/map")):
+                    try:
+                        out[name] = int(node.count_publishers(topic)) if node else -1
+                    except Exception:  # noqa: BLE001
+                        out[name] = -1
+                return out
+
+            if node is None:
+                return probe()
+            return cached("sensors", 1.5, probe)
+
+        def _status_obj(self):
+            sens = self._sensors()
+            running_keys = [p.key for p in PROCESSES.values() if p.running()]
+            snap = proc_snapshot()
+            return {
+                "hostname": socket.gethostname(),
+                "ip": local_ip(),
+                "web_port": CONFIG["http_port"],
+                "ssh_port": CONFIG["ssh_port"],
+                "workspace": CONFIG["workspace"],
+                "uptime": time.time() - CONFIG["started_at"],
+                "camera": bool(camera and camera.available),
+                "teleop": bool(bridge and bridge.available),
+                "driver_ready": bool(bridge and bridge.available and bridge.subscribers() > 0),
+                "map_ready": bool(bridge and bridge.has_map()),
+                "gui": cached("gui", 3.0, gui_state),
+                "follow": read_follow_status(),
+                "loc": read_loc_status(),
+                "sensors": sens,
+                "problems": duplicate_report(sens, running_keys, snap),
+                "external": external_components(snap),
+                "safety": bool(bridge and getattr(bridge, "safety", False)),
+                "max_move_seconds": CONFIG.get("max_move_seconds", 0),
+                "reverse_boost": CONFIG.get("reverse_boost", 0),
+                "guard": (bridge.guard_status() if bridge and bridge.available else None),
+        "drift": (bridge.drift_status() if bridge and bridge.available else None),
+        "remote": remote_state(),
+        "notice": notice_state(),
+                "lock": (bridge.lock_state() if bridge and bridge.available else None),
+                "steer_trim": (bridge.steer_trim if bridge and bridge.available else 0.0),
+                "guard_yaw": (bridge.guard_yaw_offset if bridge and bridge.available else 0.0),
+                "near": (NEARFIELD.status() if NEARFIELD is not None else None),
+                "guard_recent": [{**g, "age": round(time.time() - g["t"], 1)}
+                                 for g in list(GUARD_LOG)[-120:]],
+                "guard_events": [{**e, "age": round(time.time() - e["t"], 1)}
+                                 for e in list(GUARD_EVENTS)[-30:]],
+                "teleop_last": ({**LAST_TELEOP,
+                                 "age": round(time.time() - LAST_TELEOP["t"], 1)}
+                                if LAST_TELEOP["t"] else None),
+                "teleop_recent": [{**r, "age": round(time.time() - r["t"], 1)}
+                                  for r in list(TELEOP_LOG)[-12:]],
+                "teleop_topic": CONFIG["teleop_topic"],
+                "camera_paused": bool(camera and getattr(camera, "paused", False)),
+                "race": {
+                    "mode": bool(RACE["mode"]),
+                    "running": bool(RACE["running"]),
+                    "task": RACE["task"],
+                    "step": RACE["step"],
+                    "total": len(RACE_SEQS.get(RACE["task"] or "", {}).get("steps", []) or []),
+                    "elapsed": (round(time.time() - RACE["started_at"], 1)
+                                if RACE["started_at"] else 0),
+                    "log": list(RACE["log"])[-14:],
+                    "tasks": {k: {"label": v["label"], "note": v["note"]}
+                              for k, v in RACE_SEQS.items()},
+                },
+                "actions": [p.status() for p in PROCESSES.values()],
+            }
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+
+            if path in ("/", "/index.html"):
+                return self._send_ui()
+            if path == "/api/status":
+                return self._json(self._status_obj())
+            if path == "/api/logs":
+                p = PROCESSES.get(self._q().get("key", ""))
+                return self._json({"lines": p.tail() if p else []})
+            if path == "/api/routes":
+                return self._json({"ok": True, "routes": list_routes(),
+                                   "default": os.path.basename(default_route())})
+            if path == "/api/follow/preflight":
+                ok, msg, info = follow_preflight(self._q(), bridge)
+                return self._json({"ok": ok, "msg": msg, "preflight": info})
+            if path == "/api/route/project":
+                q = self._q()
+                try:
+                    x = float(q["x"])
+                    y = float(q["y"])
+                except (KeyError, ValueError):
+                    return self._json({"ok": False, "msg": "要 x,y"}, 400)
+                try:
+                    return self._json({"ok": True,
+                                       **route_projection(x, y, q.get("csv") or None)})
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": str(exc)}, 409)
+            if path == "/api/follow/status":
+                st = read_follow_status()
+                st["log"] = FOLLOW.tail(30) if FOLLOW else []
+                return self._json({"ok": True, **st})
+            if path == "/api/follow.csv":
+                try:
+                    with open(FOLLOW_LOG_CSV, "rb") as fh:
+                        data = fh.read()
+                except OSError:
+                    return self._send(404, b"no csv", "text/plain")
+                return self._send(200, data, "text/csv")
+            if path == "/api/trim":
+                return self._json({"ok": True,
+                                   "steer_trim": bridge.steer_trim if bridge else 0.0})
+            if path == "/api/offsets":
+                return self._json({"ok": True,
+                                   "off": (dict(bridge.off) if bridge else None),
+                                   "cal": (dict(bridge.off_cal) if bridge else None)})
+            if path == "/api/near":
+                return self._json({"ok": True,
+                                   "near": (NEARFIELD.status()
+                                            if NEARFIELD is not None else None)})
+            if path == "/api/teleop/stop":
+                note_teleop(1500.0, 90.0, self.client_address[0], "stop")
+                if bridge:
+                    bridge.stop_command()
+                return self._json({"ok": True})
+            if path == "/api/map_meta":
+                return self._json(self._map_meta())
+            if path == "/api/perception":
+                return self._json(self._perception_obj())
+            if path == "/api/map.png":
+                return self._map_png()
+            if path == "/api/scan.png":
+                return self._scan_png()
+            if path == "/stream.mjpg":
+                return self._stream()
+            return self._send(404, b"not found", "text/plain")
+
+        def _send_ui(self):
+            ui = CONFIG.get("ui_file")
+            try:
+                with open(ui, "r", encoding="utf-8") as fh:
+                    return self._send(200, fh.read(), "text/html; charset=utf-8")
+            except OSError:
+                return self._send(200, FALLBACK_HTML, "text/html; charset=utf-8")
+
+        def _perception_obj(self):
+            """感知状态：网页端识别结果 + 话题上实际在发的内容。"""
+            if PERCEPTION is None:
+                return {"ok": False, "reason": "感知不可用（缺少 cv2/numpy 或摄像头未开）"}
+            obj = PERCEPTION.status()
+            obj["ok"] = True
+            tp = PROCESSES.get("traffic")
+            obj["traffic_action"] = bool(tp and tp.running())
+            obj["road_publishers"] = bridge.pub_count("/road_perception") if bridge else -1
+            road, t = (bridge.road_status() if bridge else (None, 0.0))
+            obj["topic"] = road
+            obj["topic_age"] = round(time.time() - t, 2) if road else None
+            return obj
+
+        def _map_meta(self):
+            if not bridge or not bridge.available:
+                return {"ok": False, "reason": "ROS 不可用"}
+            snap = bridge.map_snapshot()
+            if not snap:
+                return {"ok": False, "reason": "还没有地图数据"}
+            info = {
+                "ok": True, "width": snap["width"], "height": snap["height"],
+                "resolution": snap["resolution"],
+                "origin_x": round(snap.get("origin_x", 0.0), 3),
+                "origin_y": round(snap.get("origin_y", 0.0), 3),
+                "size_x": round(snap["width"] * snap["resolution"], 2),
+                "size_y": round(snap["height"] * snap["resolution"], 2),
+                "age": round(time.time() - bridge._map_time, 1),
+            }
+            # 渲染用的缩放（render_map 里同一套公式）：前端点图换算要用
+            scale = min(1.0, CONFIG["map_max_px"] / float(max(snap["height"], snap["width"])))
+            info["scale"] = round(scale, 5)
+            info["px_w"] = max(1, int(snap["width"] * scale))
+            info["px_h"] = max(1, int(snap["height"] * scale))
+            try:
+                info["routes"] = list_routes()
+                info["route"] = os.path.basename(default_route())
+            except Exception:  # noqa: BLE001
+                pass
+            pose = bridge.lookup_2d("map", "base_footprint")
+            if pose:
+                info["robot_x"] = round(pose[0], 2)
+                info["robot_y"] = round(pose[1], 2)
+                info["robot_yaw"] = round(math.degrees(pose[2]), 1)
+                try:
+                    info["proj"] = route_projection(pose[0], pose[1])
+                except Exception:  # noqa: BLE001
+                    pass
+            return info
+
+        def _scan_png(self):
+            if not bridge or not bridge.available:
+                return self._send(503, b"ros unavailable", "text/plain")
+            q = self._q()
+            try:
+                view = float(q.get("m", "3") or 3)
+            except ValueError:
+                view = 3.0
+            try:
+                png, meta = render_scan(bridge, view)
+            except Exception as exc:  # noqa: BLE001
+                return self._send(500, f"render error: {exc}".encode(), "text/plain")
+            if png is None:
+                return self._send(404, str(meta).encode(), "text/plain")
+            return self._send(200, png, "image/png")
+
+        def _map_png(self):
+            if not bridge or not bridge.available:
+                return self._send(503, b"ros unavailable", "text/plain")
+            q = self._q()
+            try:
+                png, meta = render_map(
+                    bridge,
+                    want_laser=q.get("laser", "1") != "0",
+                    want_plan=q.get("plan", "1") != "0",
+                    want_robot=q.get("robot", "1") != "0",
+                )
+            except Exception as exc:  # noqa: BLE001
+                return self._send(500, f"render error: {exc}".encode(), "text/plain")
+            if png is None:
+                return self._send(404, b"no map", "text/plain")
+            return self._send(200, png, "image/png")
+
+        def _stream(self):
+            if not camera or not camera.enabled:
+                return self._send(503, b"camera unavailable", "text/plain")
+            want_perc = self._q().get("perc") == "1"
+            camera.acquire()
+            if want_perc and PERCEPTION is not None:
+                PERCEPTION.watch(1)
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            interval = 1.0 / CONFIG["display_fps"]
+            last_seq, next_t = -1, 0.0
+            try:
+                while True:
+                    seq, _ = camera.latest()
+                    now = time.monotonic()
+                    if seq == last_seq or now < next_t:
+                        time.sleep(0.005)
+                        continue
+                    data = None
+                    if want_perc and PERCEPTION is not None:
+                        data = PERCEPTION.jpeg()
+                    if data is None:
+                        data = camera.jpeg()
+                    if data is None:
+                        time.sleep(0.02)
+                        continue
+                    self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n")
+                    self.wfile.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii"))
+                    self.wfile.write(data)
+                    self.wfile.write(b"\r\n")
+                    self.wfile.flush()
+                    last_seq, next_t = seq, now + interval
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                if want_perc and PERCEPTION is not None:
+                    PERCEPTION.watch(-1)
+                camera.release()
+            return
+
+        def do_POST(self):
+            path = self.path.split("?", 1)[0]
+            # 比赛模式：发车后遥控=人为干预（每次 +100s），服务端直接锁死
+            if RACE["mode"] and path in ("/api/teleop", "/api/jog"):
+                return self._json(
+                    {"ok": False, "msg": "比赛模式已开启：遥控被锁死，防止被判人为干预"}, 403)
+            if path == "/api/race/mode":
+                RACE["mode"] = self._q().get("on", "1") not in ("0", "false", "off")
+                race_log("比赛模式 " + ("开启（遥控已锁）" if RACE["mode"] else "关闭（遥控恢复）"))
+                return self._json({"ok": True, "mode": RACE["mode"]})
+            if path == "/api/race/start":
+                q = self._q()
+                # 比赛流程会让车自己跑，所以同样要过"远程动作闸门"
+                r = self._gate(q.get("dry", "0") != "1", "比赛流程")
+                if r:
+                    return r
+                task = q.get("task", "1")
+                dry = q.get("dry", "0") == "1"
+                if RACE["running"]:
+                    return self._json({"ok": False, "msg": "流程正在跑"}, 409)
+                if task not in RACE_SEQS:
+                    return self._json({"ok": False, "msg": "未知任务"}, 404)
+                RACE["log"].clear()
+                threading.Thread(target=race_run, args=(task, dry), daemon=True).start()
+                return self._json({"ok": True, "task": task, "dry": dry})
+            if path == "/api/race/stop":
+                RACE["stop"] = True
+                race_log("收到中止指令，当前步骤跑完就停")
+                return self._json({"ok": True})
+            if path == "/api/camera":
+                if camera is None:
+                    return self._json({"ok": False, "msg": "摄像头未启用"}, 503)
+                on = self._q().get("on", "1") not in ("0", "false", "off")
+                if on:
+                    camera.resume()
+                    race_log("摄像头已恢复")
+                else:
+                    ok = camera.pause()
+                    race_log(f"摄像头已让出（设备关闭={ok}）")
+                return self._json({"ok": True, "camera_on": on, "released": (not on)})
+            if path == "/api/gui":
+                on = self._q().get("on", "1") not in ("0", "false", "off")
+                ok, msg = set_gui(on)
+                return self._json({"ok": ok, "msg": msg, "gui_on": on,
+                                   "gui": gui_state()})
+            if path == "/api/pose":
+                q = self._q()
+                try:
+                    x = float(q["x"])
+                    y = float(q["y"])
+                    yaw = math.radians(float(q["yaw"]))
+                except (KeyError, ValueError):
+                    return self._json({"ok": False, "msg": "要 x,y,yaw（度）"}, 400)
+                if not bridge or not bridge.available:
+                    return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+                if bridge.pose_subscribers() == 0:
+                    return self._json(
+                        {"ok": False,
+                         "msg": "定位没在跑（/initialpose 没有订阅者）—— 先点「启动定位」"}, 409)
+                n = bridge.publish_initial_pose(x, y, yaw)
+                time.sleep(1.6)
+                pose = bridge.lookup_2d("map", "base_footprint")
+                proj = None
+                if pose:
+                    try:
+                        proj = route_projection(pose[0], pose[1])
+                    except Exception:  # noqa: BLE001
+                        proj = None
+                return self._json(
+                    {"ok": n > 0, "sent": n,
+                     "pose": ({"x": round(pose[0], 3), "y": round(pose[1], 3),
+                               "yaw": round(math.degrees(pose[2]), 1)} if pose else None),
+                     "proj": proj})
+            if path == "/api/follow/start":
+                q = self._q()
+                dry = q.get("dry", "0") == "1"
+                r = self._gate(not dry, "循迹发车")
+                if r:
+                    return r
+                if FOLLOW is None:
+                    return self._json({"ok": False, "msg": "循迹没初始化"}, 503)
+                if FOLLOW.running():
+                    return self._json({"ok": False, "msg": "已经在跑，先停车"}, 409)
+                ok, msg, info = follow_preflight(q, bridge)
+                if not ok:
+                    return self._json({"ok": False, "msg": msg, "preflight": info}, 409)
+                try:
+                    os.remove(FOLLOW_STATUS_FILE)
+                except OSError:
+                    pass
+                FOLLOW.cmd = follow_cmd(q)
+                started, smsg = FOLLOW.start()
+                return self._json({"ok": started, "msg": smsg, "preflight": info,
+                                   "cmd": " ".join(FOLLOW.cmd)})
+            if path == "/api/follow/stop":
+                stopped, msg = (FOLLOW.stop() if FOLLOW is not None else (False, "没在跑"))
+                # 控制台管不到的实例（run_task1 / 手工跑的）也一起停
+                try:
+                    subprocess.run(["pkill", "-f", "path_follower.py"], timeout=5)
+                except Exception:  # noqa: BLE001
+                    pass
+                time.sleep(0.3)
+                n0 = bridge.stop_cmd(12) if bridge else 0
+                return self._json({"ok": True, "msg": msg, "zeros": n0,
+                                   "running": bool(FOLLOW and FOLLOW.running())})
+            if path.startswith("/api/start/"):
+                p = PROCESSES.get(path.rsplit("/", 1)[-1])
+                if not p:
+                    return self._json({"ok": False, "msg": "未知动作"}, 404)
+                if p.external_running():
+                    return self._json({"ok": False, "conflict": True, "msg":
+                                       f"「{p.label}」已经在跑（外部启动的，控制台不记得）。"
+                                       f"要重开先点这张卡片的「停止」，或点「清理重复进程」。"}, 409)
+                why = action_conflict(p.key)
+                if why and self._q().get("force") != "1":
+                    return self._json({"ok": False, "msg": why, "conflict": True}, 409)
+                ok, msg = p.start()
+                return self._json({"ok": ok, "msg": msg})
+            if path == "/api/cleanup":
+                dry = self._q().get("dry", "0") == "1"
+                killed = cleanup_duplicates(dry=dry)
+                for k in killed:
+                    print(f"[cleanup] kill pid={k['pid']} {k['cmd']}")
+                return self._json({"ok": True, "dry": dry,
+                                   "count": len(killed), "killed": killed})
+            if path.startswith("/api/stop/"):
+                p = PROCESSES.get(path.rsplit("/", 1)[-1])
+                if not p:
+                    return self._json({"ok": False, "msg": "未知动作"}, 404)
+                if p.external_running():
+                    ok, msg = p.stop_external()
+                    return self._json({"ok": ok, "msg": msg})
+                ok, msg = p.stop()
+                return self._json({"ok": ok, "msg": msg})
+            if path == "/api/fix_sensor":
+                name = self._q().get("name", "imu")
+                if name != "imu":
+                    return self._json({"ok": False, "msg": "未知传感器"}, 404)
+                ok, msg = spawn_imu_node()
+                return self._json({"ok": ok, "msg": msg})
+            if path == "/api/perception/params":
+                if PERCEPTION is None:
+                    return self._json({"ok": False, "msg": "感知不可用"}, 503)
+                q = self._q()
+                if q.get("reset") == "1":
+                    PERCEPTION.params = dict(RoadPerception.DEFAULTS)
+                    return self._json({"ok": True, "params": dict(PERCEPTION.params)})
+                return self._json({"ok": True, "params": PERCEPTION.set_params(q)})
+            if path == "/api/perception/pub":
+                if PERCEPTION is None:
+                    return self._json({"ok": False, "msg": "感知不可用"}, 503)
+                on = self._q().get("on", "1") not in ("0", "false", "off")
+                msg = ""
+                if on:
+                    tp = PROCESSES.get("traffic")
+                    if tp is not None and tp.running():
+                        tp.stop()
+                        msg = "已停掉出厂的「红绿灯识别」进程（避免两路发布者打架）。"
+                PERCEPTION.set_publish(on)
+                if not msg:
+                    msg = "网页端开始发布 /road_perception" if on else "已停止发布 /road_perception"
+                return self._json({"ok": True, "publish": on, "msg": msg})
+            if path == "/api/perception/reset":
+                if PERCEPTION is None:
+                    return self._json({"ok": False, "msg": "感知不可用"}, 503)
+                PERCEPTION.reset_latch()
+                return self._json({"ok": True, "msg": "人行道锁定已复位"})
+            if path == "/api/guard":
+                if not (bridge and bridge.available):
+                    return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+                q = self._q()
+                try:
+                    # 空值一律当"没传"（前端状态没回来时输入框可能是空的）
+                    dist = float(q["dist"]) if q.get("dist") else None
+                    angle = float(q["angle"]) if q.get("angle") else None
+                except ValueError:
+                    return self._json({"ok": False, "msg": "参数错误"}, 400)
+                on = None if "on" not in q else (q["on"] not in ("0", "false", "off"))
+                brake = None if "brake" not in q else (q["brake"] not in ("0", "false", "off"))
+                try:
+                    bpwm = float(q["brake_pwm"]) if q.get("brake_pwm") else None
+                    bsec = float(q["brake_sec"]) if q.get("brake_sec") else None
+                except ValueError:
+                    return self._json({"ok": False, "msg": "参数错误"}, 400)
+                return self._json({"ok": True, **bridge.set_guard(
+                    on=on, dist=dist, angle=angle,
+                    brake=brake, brake_pwm=bpwm, brake_sec=bsec)})
+            if path == "/api/brake":
+                r = self._gate(True, "刹车")
+                if r:
+                    return r
+                if not (bridge and bridge.available):
+                    return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+                q = self._q()
+                try:
+                    sec = float(q["sec"]) if "sec" in q else None
+                    pwm = float(q["pwm"]) if "pwm" in q else None
+                except ValueError:
+                    return self._json({"ok": False, "msg": "参数错误"}, 400)
+                return self._json({"ok": True, **bridge.brake_now(sec, pwm)})
+            if path == "/api/drift/clear":
+                if not (bridge and bridge.available):
+                    return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+                return self._json(bridge.clear_drift())
+            if path == "/api/guard_yaw":
+                deg = self._q().get("deg", "0")
+                if bridge and bridge.available:
+                    return self._json({"ok": True,
+                                       "guard_yaw": bridge.set_guard_yaw(deg)})
+                return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+            if path == "/api/trim":
+                deg = self._q().get("deg", "0")
+                if bridge and bridge.available:
+                    return self._json({"ok": True, "steer_trim": bridge.set_trim(deg)})
+                return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+            if path == "/api/safety":
+                on = self._q().get("on", "1") not in ("0", "false", "off")
+                if bridge and bridge.available:
+                    bridge.set_safety(on, self.client_address[0])
+                    print(f"[safety] 安全锁 -> {'开' if on else '关'}（来自 {self.client_address[0]}）",
+                          flush=True)
+                    return self._json({"ok": True, "safety": on})
+                return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+            if path == "/api/jog":
+                r = self._gate(True, "点动")
+                if r:
+                    return r
+                q = self._q()
+                if not (bridge and bridge.available):
+                    return self._json({"ok": False, "msg": "遥控不可用"}, 503)
+                try:
+                    ms = int(q.get("ms", 600))
+                    spd = float(q.get("spd", 40))
+                except ValueError:
+                    return self._json({"ok": False, "msg": "参数错误"}, 400)
+                ms = max(100, min(2000, ms))
+                lin = 1500.0 + (spd if q.get("dir", "fwd") == "fwd" else -spd)
+                note_teleop(lin, 90.0, self.client_address[0], "jog")
+                bridge.set_command(lin, 90.0)
+                threading.Timer(ms / 1000.0, bridge.stop_command).start()
+                return self._json({"ok": True, "ms": ms, "lin": lin})
+            if path == "/api/offsets":
+                q = self._q()
+                if not (bridge and bridge.available):
+                    return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+                vals = {
+                    "front": q.get("front", q.get("f")),
+                    "rear": q.get("rear", q.get("r")),
+                    "left": q.get("left", q.get("l")),
+                    "right": q.get("right", q.get("b")),
+                }
+                return self._json({"ok": True, "off": bridge.set_offsets(vals)})
+            if path == "/api/offsets/cal":
+                if not (bridge and bridge.available):
+                    return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+                side = self._q().get("side", "front")
+                actual = self._q().get("actual", "0")
+                val, err = bridge.cal_offset(side, actual)
+                if err:
+                    return self._json({"ok": False, "msg": err}, 400)
+                return self._json({"ok": True, "side": side, "off": val,
+                                   "off_all": dict(bridge.off)})
+            if path == "/api/near":
+                if NEARFIELD is None:
+                    return self._json({"ok": False, "msg": "摄像头不可用"}, 503)
+                q = self._q()
+                if q.get("learn") in ("1", "true"):
+                    n = NEARFIELD.learn()
+                    return self._json({"ok": True, "learning": n,
+                                       "near": NEARFIELD.status()})
+                en = q.get("enable")
+                thr = q.get("thr")
+                if en is not None or thr is not None:
+                    return self._json({"ok": True, "near": NEARFIELD.set_cfg(
+                        enable=(None if en is None
+                                else en not in ("0", "false", "off")),
+                        thr=(None if thr in (None, "") else thr))})
+                return self._json({"ok": True, "near": NEARFIELD.status()})
+            if path == "/api/notice":
+                q = self._q()
+                return self._json(push_notice(
+                    urllib.parse.unquote(q.get("msg", "")),
+                    q.get("level", "info")))
+            if path == "/api/notice/ack":
+                return self._json(ack_notice())
+            if path == "/api/remote":
+                # 只有"非本机客户端"（人在浏览器上）能开关；助手 ssh 进来是 127.0.0.1，改不了
+                host = self.client_address[0]
+                if host in ("127.0.0.1", "::1"):
+                    print(f"[remote] 拒绝来自 {host} 的开关请求（只有人能开）",
+                          flush=True)
+                    return self._json(
+                        {"ok": False,
+                         "msg": "这个开关只能人在浏览器上点（远程/本机 ssh 改不了）"},
+                        403)
+                q = self._q()
+                on = q.get("on", "0") not in ("0", "false", "off")
+                try:
+                    sec = float(q["sec"]) if "sec" in q else None
+                except ValueError:
+                    sec = None
+                return self._json({"ok": True, **set_remote(on, sec)})
+            if path == "/api/teleop/stop":
+                # POST 也要支持：脚本/curl 常用 POST，之前只有 GET 支持，
+                # 结果安全锁的 latch 清不掉，表现就是"指令发出去了但车不理"
+                note_teleop(1500.0, 90.0, self.client_address[0], "stop")
+                if bridge:
+                    bridge.stop_command()
+                return self._json({"ok": True})
+            if path == "/api/teleop":
+                q = self._q()
+                try:
+                    lin = float(q.get("lin", 1500))
+                    ang = float(q.get("ang", 90))
+                except ValueError:
+                    return self._json({"ok": False, "msg": "参数错误"}, 400)
+                # 中值(停车)永远放行；会让车动的才过闸门
+                moving = not (abs(lin - 1500.0) <= 1.0 and abs(ang - 90.0) <= 1.0)
+                r = self._gate(moving, "遥控")
+                if r:
+                    return r
+                note_teleop(lin, ang, self.client_address[0], "teleop")
+                if bridge and bridge.available:
+                    bridge.set_command(lin, ang)
+                    return self._json({"ok": True})
+                return self._json({"ok": False, "msg": "遥控不可用"}, 503)
+            return self._json({"ok": False, "msg": "not found"}, 404)
+
+    return Handler
+
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+def main():
+    ap = argparse.ArgumentParser(description="Racecar 车端 Web 控制台")
+    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--port", type=int, default=8088)
+    ap.add_argument("--workspace", default=os.path.expanduser("~/racecar"))
+    ap.add_argument("--camera", type=int, default=20)
+    ap.add_argument("--camera-device", default="",
+                    help="摄像头设备路径；留空则自动查找 icSpring 摄像头")
+    ap.add_argument("--camera-width", type=int, default=640)
+    ap.add_argument("--camera-height", type=int, default=480)
+    ap.add_argument("--no-camera", action="store_true")
+    ap.add_argument("--teleop-topic", default="/teleop_cmd_vel")
+    ap.add_argument("--map-max-px", type=int, default=1000)
+    ap.add_argument("--max-move-seconds", type=float, default=1.5,
+                    help="安全锁开启时，单次连续运动的最长秒数（默认 1.5）")
+    ap.add_argument("--cmd-timeout", type=float, default=0.3,
+                    help="看门狗：多久没收到新指令就回中值（默认 0.3 秒；越小越『松手即停』）")
+    ap.add_argument("--reverse-boost", type=float, default=80.0,
+                    help="倒车起步补偿幅度(PWM)，把刚起步的倒车再压低这么多帮它起步；0 关闭")
+    ap.add_argument("--reverse-boost-seconds", type=float, default=0.3,
+                    help="倒车起步补偿持续秒数")
+    ap.add_argument("--discovery-port", type=int, default=45678)
+    ap.add_argument("--ssh-port", type=int, default=22)
+    ap.add_argument("--no-discovery", action="store_true")
+    ap.add_argument("--kill-on-exit", action="store_true",
+                    help="退出时一并停掉由本服务启动的程序（默认不停，便于只重启界面）")
+    args = ap.parse_args()
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    CONFIG["workspace"] = os.path.abspath(os.path.expanduser(args.workspace))
+    CONFIG["http_port"] = args.port
+    CONFIG["camera_index"] = args.camera
+    CONFIG["camera_width"] = args.camera_width
+    CONFIG["camera_height"] = args.camera_height
+    CONFIG["camera_enabled"] = not args.no_camera
+    CONFIG["teleop_topic"] = args.teleop_topic
+    CONFIG["map_max_px"] = args.map_max_px
+    CONFIG["max_move_seconds"] = max(0.0, args.max_move_seconds)
+    CONFIG["cmd_timeout"] = max(0.05, args.cmd_timeout)
+    CONFIG["reverse_boost"] = max(0.0, args.reverse_boost)
+    CONFIG["reverse_boost_seconds"] = max(0.0, args.reverse_boost_seconds)
+    CONFIG["discovery_port"] = args.discovery_port
+    CONFIG["ssh_port"] = args.ssh_port
+    CONFIG["ui_file"] = os.path.join(here, "racecar_ui.html")
+
+    global PROCESSES, PERCEPTION, CAMERA, NEARFIELD, FOLLOW
+    PROCESSES = build_actions(CONFIG["workspace"])
+    FOLLOW = ManagedProcess(
+        "follow", "循迹跑车",
+        [sys.executable, "-u", os.path.join(scripts_dir(), "path_follower.py")],
+        "由地图页「跑车」卡片启动（这条只是占位命令）", sig="path_follower.py")
+    NEARFIELD = NearField()
+
+    camera = None
+    if CONFIG["camera_enabled"]:
+        device = resolve_camera_device(args.camera_device, args.camera)
+        CONFIG["camera_device"] = str(device)
+        camera = CameraStream(device, args.camera_width, args.camera_height)
+
+    bridge = RosBridge(CONFIG["teleop_topic"])
+
+    CAMERA = camera
+    PERCEPTION = RoadPerception(bridge=bridge, camera=camera)
+    # 视觉近障默认先别拦（要现场验证过再开），可在遥控页勾选
+    if NEARFIELD is not None:
+        NEARFIELD.load()
+
+    threading.Thread(target=sensor_watchdog, args=(bridge,), daemon=True).start()
+
+    if not args.no_discovery:
+        threading.Thread(target=discovery_responder,
+                         args=(CONFIG["discovery_port"],), daemon=True).start()
+        threading.Thread(target=discovery_broadcaster,
+                         args=(CONFIG["discovery_port"],), daemon=True).start()
+
+    ip = local_ip()
+    print("=" * 56)
+    print("  Racecar Web 控制台已启动")
+    print(f"  浏览器打开:  http://{ip}:{args.port}")
+    print(f"  工作空间:    {CONFIG['workspace']}")
+    print(f"  UI 文件:     {CONFIG['ui_file']}")
+    print(f"  摄像头:      {'开' if camera and camera.available else '关'}")
+    print(f"  道路感知:    {'开（网页端识别，可发 /road_perception）' if PERCEPTION and PERCEPTION.enabled else '关'}")
+    print(f"  遥控/地图:   {'可用' if bridge.available else '不可用(未 source ROS)'}")
+    print(f"  局域网发现:  {'开' if not args.no_discovery else '关'}  UDP {CONFIG['discovery_port']}")
+    print("=" * 56)
+
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(camera, bridge))
+    server.daemon_threads = True
+
+    def _on_signal(_signum, _frame):
+        raise KeyboardInterrupt
+
+    try:
+        signal.signal(signal.SIGINT, _on_signal)
+        signal.signal(signal.SIGTERM, _on_signal)
+    except (ValueError, OSError):
+        pass
+
+    try:
+        server.serve_forever(poll_interval=0.2)
+    except KeyboardInterrupt:
+        print("\n正在退出…")
+    finally:
+        if args.kill_on_exit:
+            targets = list(PROCESSES.values()) + ([FOLLOW] if FOLLOW else [])
+            for p in targets:
+                try:
+                    p.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+        if camera:
+            camera.stop()
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

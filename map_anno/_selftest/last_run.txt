@@ -1,0 +1,84 @@
+== 自测开始 2026/10/20 18:28:09 ==
+用户自己的图（自测前）: {"test_map":{"waypoints":28,"roadblocks":2,"baffles":2,"traffic_lights":1,"crosswalks":1,"free_paint":0},"test_map_fixed":{"waypoints":35,"roadblocks":0,"baffles":2,"traffic_lights":1,"crosswalks":1,"free_paint":0}}
+自测底图 = selftest_base（用副本，用户的图只读不动）
+页面就绪：底图 selftest_base，330x272
+  截图 01-初始.png
+  系统=深色 时页面主题 = dark（该是 dark），手动选择 = null（该是 null）
+  手动切一次 → light，记住了 = light
+  重载（系统深色 + 手动选了浅色）→ light（该是 light：手动优先）
+  再清掉手动选择重载 → dark（该是 dark：又跟着系统）
+  截图 01b-跟随系统的深色.png
+  自测在 selftest_base 上跑
+  放了 5 个路径点
+  放了 1 个路障
+  放了 1 个红绿灯
+  放了 1 条挡板
+  放了 1 条斑马线
+  截图 02-五种标注都放上.png
+  画布像素校验: {"路径点":1731,"路障":323,"挡板":2628,"红绿灯":404,"斑马线":1977}（每种都该 >0）
+  非底色像素 807836/807840（底图是否真的画上去了）
+  点第 3 个路径点后 S.sel = {"key":"waypoints","idx":2} ✔
+  截图 03-选中-路径点3.png
+  点空白后 S.sel = null（该是 null）
+  点挡板中点后 S.sel = {"key":"baffles","idx":0}
+  截图 04-选中-挡板线段.png
+  按 Esc 后 S.sel = null（该是 null）
+  删除工具点斑马线: 1 -> 0 ✔
+  截图 05-删掉斑马线.png
+  Ctrl+Z 撤销后斑马线: 1 ✔
+  截图 06-撤销后.png
+  切到拖动工具: {"l":140,"t":90,"pan":true,"cur":"grab"}
+  拖了 (-120,-70) → 滚动位置 {"l":260,"t":160}（该是 l≈260, t≈160，说明图跟着手走了）
+  截图 06b-拖动工具-放大6倍拖动后.png
+  拖动时不会误落标注：路径点仍 5 个
+  路线图层: {"len":18.32,"segs":4,"min":0,"chip":"路线 18.3 m · 5 点 · 最窄 0.00 m · 2 段太窄","cls":"badge warn"}
+  故意拉一条穿过路障的线 → {"bad":3,"min":0,"cls":"badge warn"}（bad 该 ≥1）
+  截图 06c-路线图层-红虚线=不达标段.png
+  收掉之后 bad=2
+  关掉路线图层 → S.route=false，徽标隐藏=true
+  涂一笔：条数=1，点数=13，选中={"key":"free_paint","idx":0}
+  截图 06d-涂可通行-画了一笔.png
+  写进地图：改了 4 格，未知格 66493 → 66489（该变少）
+  截图 06e-涂可通行-写进新图.png
+  收掉这一笔：条数=0
+  setScale(2.37) → S.scale=2.37，画布 782x645，倍率标签 2.37×（该是 2.37×，不是整数跳）
+  锚点缩放：指针下那个点缩放前 50.633 → 缩放后 50.667（该基本一样）· 现在 6×
+  模拟触摸板捏合一格（ctrl+wheel）：6× → 7.8128×（该是连续倍率）
+  适应窗口：{"scale":2.933,"label":"2.93×","fits":true}
+  截图 06f-自由比例缩放.png
+  关掉安全区底色后 S.tint=false
+  截图 07-关安全区底色.png
+  关掉网格后 S.grid=false
+  截图 08-关网格.png
+  再打开: tint=true grid=true
+  吸附：{"x":3.37,"y":-2.22,"clearance":0.31} -> {"x":3.32,"y":-2.27,"clearance":0.33}
+  开自动吸附后落点: {"x":-4.23,"y":1.18,"clearance":0.42}
+  拖动后: {"x":-3.23,"y":1.68,"clearance":0.24}
+  截图 09-拖动与吸附之后.png
+  服务端落盘: 路径点5 路障1 红绿灯1 挡板1 斑马线1
+  文件: "已保存标记=已保存 18:28"
+  截图 10-地图管理.png
+  地图表行数 = 10（1 表头 + N 张图）
+  导出 CSV 前两行: ["-6.8800,4.9800,-0.235342,0.971913","1.7700,0.5300,-0.507782,0.861486"]
+  截图 11-导出面板.png
+  截图 12-用法页.png
+  切到另一张空图 selftest_base_2：路径点:0 路障:0 挡板:0 红绿灯:0 斑马线:0 可通行涂抹:0（该都是 0 → 各图独立）
+  截图 13-切到另一张图-标注独立.png
+  切回来 selftest_base：路径点:5 路障:1 挡板:1 红绿灯:1 斑马线:1 可通行涂抹:0（该还在）
+  主题按钮点一下后 = light
+  截图 14-深色主题.png
+  补墙后底图 = selftest_wall
+  新图 selftest_wall: 330x272，障碍 1766 格（原 1646，多了 120），has_diff=true
+  截图 15-补墙后的差异高亮.png
+  截图 16-补墙后关掉差异高亮.png
+  清孤立未知点后底图 = selftest_clean，未知格 65981，自由格 22013
+  out/ 落盘: selftest_wps.csv ✔  selftest_anno.json ✔
+  截图 17-导出面板-落盘后.png
+  清掉自测图 selftest_base
+  清掉自测图 selftest_base_2
+  清掉自测图 selftest_base_free
+  清掉自测图 selftest_clean
+  清掉自测图 selftest_wall
+用户自己的图（自测后）: {"test_map":{"waypoints":28,"roadblocks":2,"baffles":2,"traffic_lights":1,"crosswalks":1,"free_paint":0},"test_map_fixed":{"waypoints":35,"roadblocks":0,"baffles":2,"traffic_lights":1,"crosswalks":1,"free_paint":0}}  ✔ 一个字节没动
+== JS 异常/报错：无 ✔
+== 报告写到 C:\Users\Bzsc\racecar\map_anno\_selftest\report.txt ==

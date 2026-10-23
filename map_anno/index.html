@@ -1,0 +1,1670 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>赛道标注 · 地图管理</title>
+<style>
+/* ===== 设计令牌：与 8088 控制台同一套 ===== */
+:root{
+  --font:"Inter","Inter var",system-ui,-apple-system,"Segoe UI",Roboto,
+    "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  --primary:#0f1115; --on-primary:#fff; --primary-hover:#43454a; --primary-soft:#ebeef2;
+  --business:#3964fe; --business-soft:#edf3fe; --business-ink:#2743c8;
+  --bg:#fff; --bg-side:#f9fafb; --bg-card:#f5f6f7; --bg-card-2:#f1f3f5; --bg-elev:#fff;
+  --hover:rgba(38,49,72,.06); --active:#ebeef2;
+  --ink:#0f1115; --ink-2:#61666b; --ink-3:#81858c; --ink-4:#979da6;
+  --line:rgba(0,0,0,.06); --line-2:rgba(0,0,0,.10);
+  --ok:#22c55e; --ok-bg:#e6faed; --ok-ink:#157a41;
+  --warn:#dd8629; --warn-bg:#fef5e7; --warn-ink:#8a5a13;
+  --danger:#ef4444; --danger-bg:#fef2f2; --danger-ink:#a11f1f;
+  --r-xs:8px; --r-sm:10px; --r-md:14px; --r-lg:16px; --r-pill:999px;
+  --sh1:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.05);
+  --sh2:0 4px 16px rgba(16,24,40,.07),0 1px 3px rgba(16,24,40,.05);
+  --shpop:0 0 1px rgba(0,0,0,.2),0 12px 32px rgba(0,0,0,.10);
+  --side-w:248px; --top-h:60px;
+  --m-wp:#22c55e; --m-rb:#dd8629; --m-bf:#ef4444; --m-tl:#7c3aed; --m-cw:#3964fe;
+}
+html[data-theme="dark"]{
+  --primary:#f9fafb; --on-primary:#151517; --primary-hover:#ebeef2; --primary-soft:#2c2c2e;
+  --business:#679efe; --business-soft:#1a2130; --business-ink:#a9c7ff;
+  --bg:#151517; --bg-side:#1b1b1c; --bg-card:#232324; --bg-card-2:#2c2c2e; --bg-elev:#232324;
+  --hover:rgba(255,255,255,.07); --active:#2c2c2e;
+  --ink:#f5f6f7; --ink-2:#cfd3d6; --ink-3:#a7acb3; --ink-4:#81858c;
+  --line:rgba(255,255,255,.07); --line-2:rgba(255,255,255,.13);
+  --ok:#4ed17e; --ok-bg:#16281d; --ok-ink:#8fe0ab;
+  --warn:#f7ad31; --warn-bg:#2a2318; --warn-ink:#f3c477;
+  --danger:#f25a5a; --danger-bg:#2a1a1a; --danger-ink:#f3a3a3;
+  --sh1:0 1px 2px rgba(0,0,0,.4); --sh2:0 6px 20px rgba(0,0,0,.45);
+  --shpop:0 0 1px rgba(0,0,0,.55),0 16px 40px rgba(0,0,0,.5);
+}
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none !important}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);
+  font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased}
+h1,h2,h3{margin:0;font-weight:600;letter-spacing:-.01em}
+code,pre,.mono{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+.num{font-variant-numeric:tabular-nums}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:99px;border:2px solid transparent;background-clip:content-box}
+button{font:inherit}
+input,select{font:inherit}
+
+/* ===== 骨架 ===== */
+.app{display:flex;min-height:100vh}
+.side{width:var(--side-w);flex:none;background:var(--bg-side);padding:12px;
+  position:sticky;top:0;height:100vh;overflow:auto;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:10px;padding:10px 12px 16px}
+.brand .logo{width:30px;height:30px;border-radius:9px;background:var(--primary);color:var(--on-primary);
+  display:grid;place-items:center;font-size:15px;font-weight:700}
+.brand b{font-size:15px;font-weight:600}
+.brand span{display:block;font-size:11.5px;color:var(--ink-3);font-weight:400;line-height:1.2}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{display:flex;align-items:center;gap:10px;height:42px;padding:0 16px;border:0;border-radius:var(--r-md);
+  background:none;color:var(--ink);font-size:14px;cursor:pointer;text-align:left;transition:background-color .15s ease}
+.nav button:hover{background:var(--hover)}
+.nav button.on{background:var(--active);font-weight:500}
+.nav button .ic{width:18px;height:18px;flex:none;opacity:.85}
+.nav .sep{height:1px;background:var(--line);margin:8px 12px}
+.sidefoot{margin-top:auto;padding:10px 12px;font-size:11.5px;color:var(--ink-3);line-height:1.7}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{height:var(--top-h);flex:none;display:flex;align-items:center;gap:10px;padding:0 18px;
+  border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:20}
+.top h2{font-size:16px;white-space:nowrap}
+.top .sp{flex:1}
+.badge{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:var(--r-pill);
+  background:var(--bg-card);color:var(--ink-2);font-size:12px;white-space:nowrap}
+.badge.good{background:var(--ok-bg);color:var(--ok-ink)}
+.badge.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.badge.bad{background:var(--danger-bg);color:var(--danger-ink)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--danger);flex:none}
+.dot.on{background:var(--ok)}
+.dot.idle{background:var(--ink-4)}
+.iconbtn{width:34px;height:34px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);
+  cursor:pointer;display:grid;place-items:center;transition:background-color .15s ease;font-size:15px}
+.iconbtn:hover{background:var(--hover)}
+.content{padding:16px 18px 60px;max-width:1560px;width:100%;margin:0 auto}
+.panel{display:none}
+.panel.on{display:block}
+.card{background:var(--bg-card);border-radius:var(--r-lg);padding:14px 16px}
+.card.tight{padding:12px 14px}
+.card h3{font-size:14.5px;margin-bottom:2px}
+.card p{margin:0;color:var(--ink-3);font-size:12.5px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.row.wrap{margin-top:10px}
+.sp{flex:1}
+.mut{color:var(--ink-3);font-size:12.5px}
+.stack{display:flex;flex-direction:column;gap:12px}
+
+/* 按钮 */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 14px;
+  border:0;border-radius:var(--r-pill);background:var(--primary);color:var(--on-primary);
+  font-size:14px;font-weight:500;cursor:pointer;transition:background-color .15s ease,opacity .15s ease}
+.btn:hover{background:var(--primary-hover)}
+.btn.ghost{background:var(--bg-card-2);color:var(--ink)}
+.btn.ghost:hover{background:var(--hover)}
+.btn.danger{background:var(--danger-bg);color:var(--danger-ink)}
+.btn.danger:hover{opacity:.85}
+.btn.sm{height:32px;padding:0 12px;font-size:13px}
+.btn.xs{height:26px;padding:0 9px;font-size:12px}
+.btn[disabled]{opacity:.4;cursor:default}
+.btn.block{width:100%}
+.tag{display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:5px;font-size:11.5px}
+.tag.ok{background:var(--ok-bg);color:var(--ok-ink)}
+.tag.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.tag.bad{background:var(--danger-bg);color:var(--danger-ink)}
+.tag.blue{background:var(--business-soft);color:var(--business-ink)}
+.tag.plain{background:var(--bg-card-2);color:var(--ink-3)}
+
+/* 输入 */
+select{height:34px;padding:0 10px;border:0;border-radius:var(--r-sm);background:var(--bg-card-2);
+  color:var(--ink);font-size:13px;cursor:pointer}
+input[type=text],input[type=number]{height:30px;padding:0 8px;border:1px solid var(--line-2);
+  border-radius:var(--r-xs);background:var(--bg-elev);color:var(--ink);font-size:12.5px;width:100%}
+input[type=checkbox]{appearance:none;-webkit-appearance:none;width:17px;height:17px;flex:none;
+  border:1.5px solid var(--line-2);border-radius:5px;background:var(--bg-elev);cursor:pointer;
+  position:relative;transition:background-color .15s ease,border-color .15s ease,box-shadow .15s ease}
+input[type=checkbox]:hover{border-color:var(--ink-4)}
+input[type=checkbox]:checked{background:var(--business);border-color:var(--business)}
+input[type=checkbox]:checked::after{content:'';position:absolute;left:5px;top:1.5px;width:4px;height:9px;
+  border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+input[type=checkbox]:focus-visible{outline:none;box-shadow:0 0 0 3px var(--business-soft)}
+input[type=checkbox]:disabled{opacity:.5;cursor:default}
+
+/* 勾选标签（比裸 checkbox 好点） */
+.chk{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 11px;border-radius:var(--r-pill);
+  cursor:pointer;font-size:13px;color:var(--ink-2);transition:background-color .15s ease,color .15s ease;
+  -webkit-user-select:none;user-select:none}
+.chk:hover{background:var(--hover);color:var(--ink)}
+.chk:has(input:checked){background:var(--active);color:var(--ink)}
+.chk span{white-space:nowrap}
+
+/* 图标 */
+.ic{width:17px;height:17px;flex:none;stroke-linecap:round;stroke-linejoin:round}
+.ic.sm{width:15px;height:15px}
+.seg button .ic{width:16px;height:16px}
+.iconbtn .ic{width:18px;height:18px}
+.brand svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8}
+
+/* 文件选择：藏掉原生控件，用同款按钮 + 文件名文字 */
+input[type=file]{display:none}
+.filelabel{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.filename{max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+pre.log{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-sm);padding:10px 12px;
+  max-height:300px;overflow:auto;font-size:12.5px;white-space:pre-wrap;word-break:break-all;margin:8px 0 0}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:5px 12px;font-size:12.5px}
+.kv .k{color:var(--ink-3)}
+
+/* 分段控件（工具切换） */
+.seg{display:inline-flex;gap:3px;background:var(--bg-card-2);padding:4px;border-radius:var(--r-pill);flex-wrap:wrap}
+.seg button{border:0;background:none;height:32px;padding:0 14px;border-radius:var(--r-pill);
+  font-size:13.5px;color:var(--ink-2);cursor:pointer;display:inline-flex;align-items:center;gap:7px;
+  transition:background-color .15s ease,color .15s ease}
+.seg button:hover{color:var(--ink)}
+.seg button .sw{width:10px;height:10px;border-radius:3px;background:currentColor;opacity:.55}
+.seg button.on{background:var(--bg-elev);color:var(--ink);font-weight:500;box-shadow:var(--sh1)}
+.seg button.on .sw{opacity:1}
+.seg .sep{width:1px;background:var(--line-2);margin:5px 4px}
+
+/* 地图区 */
+.work{display:grid;grid-template-columns:minmax(0,1fr) 396px;gap:14px;align-items:start;margin-top:12px}
+@media(max-width:1180px){.work{grid-template-columns:1fr}}
+.mapwrap{position:relative;background:var(--bg-card-2);border-radius:var(--r-md);overflow:auto;
+  max-height:calc(100vh - 268px);display:block;min-height:260px}
+.mapwrap canvas{display:block;cursor:crosshair}
+.mapwrap{touch-action:none}
+.mapwrap.pan{cursor:grab}
+.mapwrap.pan.grabbing{cursor:grabbing}
+.mapwrap.pan canvas{cursor:grab}
+.mapwrap.pan.grabbing canvas{cursor:grabbing}
+.veil{position:absolute;inset:0;display:none;place-items:center;background:var(--bg-card-2);
+  color:var(--ink-3);font-size:13px}
+.veil.on{display:grid}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink-2);margin-top:10px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-2px}
+.legend i.round{border-radius:50%}
+.legend i.line{height:4px;border-radius:2px;width:16px}
+
+/* 清单 */
+.list{display:flex;flex-direction:column}
+.grp{border-top:1px solid var(--line);padding:8px 0 4px}
+.grp:first-child{border-top:0;padding-top:2px}
+.grp .gh{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-2);font-weight:500}
+.grp .gh .sw{width:11px;height:11px;border-radius:3px}
+.grp .gh .n{color:var(--ink-3);font-weight:400}
+.item{display:flex;align-items:center;gap:6px;padding:3px 0 3px 4px;border-radius:var(--r-xs)}
+.item:hover{background:var(--hover)}
+.item.on{background:var(--business-soft)}
+.item .idx{width:22px;height:22px;border-radius:50%;color:#fff;font-size:11.5px;font-weight:600;
+  display:grid;place-items:center;flex:none}
+.item .co{flex:1;min-width:0;font-size:12.5px;color:var(--ink-2);font-variant-numeric:tabular-nums;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item input.co{border-color:transparent;background:transparent;height:24px;padding:0 4px}
+.item input.co:hover{border-color:var(--line-2);background:var(--bg-elev)}
+.item input.co:focus{border-color:var(--business);background:var(--bg-elev)}
+.item .mini{border:0;background:none;color:var(--ink-3);cursor:pointer;width:22px;height:24px;
+  border-radius:6px;font-size:12px;line-height:1}
+.item .mini:hover{background:var(--active);color:var(--ink)}
+.empty{color:var(--ink-4);font-size:12.5px;padding:4px 0}
+.hint{background:var(--business-soft);color:var(--business-ink);border-radius:var(--r-md);
+  padding:10px 14px;font-size:12.5px;margin-bottom:12px}
+.warnbox{background:var(--danger-bg);color:var(--danger-ink);border-radius:var(--r-md);
+  padding:10px 14px;font-size:12.5px;margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:99;
+  max-width:min(680px,92vw);padding:11px 16px;border-radius:var(--r-md);font-size:13px;
+  background:var(--primary);color:var(--on-primary);box-shadow:var(--shpop);white-space:pre-wrap}
+.toast.bad{background:var(--danger);color:#fff}
+.toast.good{background:var(--ok);color:#fff}
+kbd{display:inline-block;min-width:20px;text-align:center;padding:1px 5px;border-radius:5px;
+  background:var(--bg);border:1px solid var(--line-2);font-size:11.5px}
+table.maps{width:100%;border-collapse:collapse;font-size:12.5px}
+table.maps th{text-align:left;color:var(--ink-3);font-weight:500;font-size:11.5px;padding:2px 6px;white-space:nowrap}
+table.maps td{padding:5px 6px;border-top:1px solid var(--line);vertical-align:middle}
+table.maps tr.on td{background:var(--business-soft)}
+table.maps .nm{font-weight:500}
+.btns{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.mapgrid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:12px;align-items:start}
+@media(max-width:1150px){.mapgrid{grid-template-columns:1fr}}
+.nowrap{white-space:nowrap}
+</style>
+</head>
+<body>
+<script>
+/* 主题：默认跟随系统（没手动选过就跟着系统走，系统是深色就是深色） */
+(function () {
+  try {
+    var saved = localStorage.getItem('annoTheme');
+    var dark = saved ? saved === 'dark'
+                     : window.matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  } catch (e) {
+    document.documentElement.dataset.theme = 'dark';
+  }
+})();
+</script>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <div class="logo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M9 4 3 6.5v13L9 17l6 2.5 6-2.5v-13L15 6.5 9 4z"/><path d="M9 4v13M15 6.5v13"/></svg>
+      </div>
+      <div><b>赛道标注</b><span>本地工具</span></div>
+    </div>
+    <nav class="nav" id="nav">
+      <button data-t="anno" class="on">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h4.2L19 9.2 14.8 5 4 15.8V20z"/><path d="M13.4 6.4l4.2 4.2"/></svg>
+        标注</button>
+      <button data-t="map">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4 3 6.5v13L9 17l6 2.5 6-2.5v-13L15 6.5 9 4z"/><path d="M9 4v13M15 6.5v13"/></svg>
+        地图管理</button>
+      <button data-t="exp">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 20h16"/></svg>
+        导出</button>
+      <button data-t="help">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.6h.01"/></svg>
+        用法</button>
+    </nav>
+    <div class="sidefoot" id="sideFoot">—</div>
+  </aside>
+
+  <div class="main">
+    <header class="top">
+      <h2 id="topTitle">标注</h2>
+      <select id="mapSel" title="选底图"></select>
+      <span class="badge" id="mapChip">—</span>
+      <span class="badge" id="routeChip" hidden>路线 —</span>
+      <div class="sp"></div>
+      <span class="badge"><span class="dot idle" id="saveDot"></span><span id="saveTxt">已保存</span></span>
+      <button class="btn ghost sm" id="btnUndo" title="Ctrl+Z">撤销</button>
+      <button class="btn sm" id="btnSave" title="Ctrl+S">保存</button>
+      <button class="iconbtn" id="btnTheme" title="切到深色/浅色">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+    </header>
+
+    <div class="content">
+      <!-- ============ 标注 ============ -->
+      <section class="panel on" id="p-anno">
+        <div class="row">
+          <div class="seg" id="toolSeg">
+            <button data-tool="waypoint" class="on"><i class="sw" style="background:var(--m-wp)"></i>路径点</button>
+            <button data-tool="roadblock"><i class="sw" style="background:var(--m-rb)"></i>路障</button>
+            <button data-tool="baffle"><i class="sw" style="background:var(--m-bf)"></i>挡板</button>
+            <button data-tool="traffic_light"><i class="sw" style="background:var(--m-tl)"></i>红绿灯</button>
+            <button data-tool="crosswalk"><i class="sw" style="background:var(--m-cw)"></i>斑马线</button>
+            <div class="sep"></div>
+            <button data-tool="free_paint" title="涂可通行：按住在地图上拖一笔，把这里涂成可通行（默认只涂「未知/灰色」格）">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08"/><path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z"/></svg>
+              涂可通行</button>
+            <div class="sep"></div>
+            <button data-tool="select" title="选择：点标注选中，点空白取消">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5.5 3.2 19.4 11.6l-6.1 1.3-2.7 5.8L5.5 3.2z"/><path d="m13.7 13.6 5.3 5.3"/></svg>
+              选择</button>
+            <button data-tool="pan" title="拖动：按住地图拖着看（也可以直接滚/Shift+滚）">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M18 11V6.5a1.8 1.8 0 0 0-3.6 0"/><path d="M14.4 10.3V4.6a1.8 1.8 0 0 0-3.6 0v2.1"/><path d="M10.8 10.7V6.4a1.8 1.8 0 0 0-3.6 0v7.1"/><path d="M18 8.4a1.8 1.8 0 0 1 3.6 0v5.1a7.5 7.5 0 0 1-7.5 7.5h-1.4c-2.6 0-4.2-.8-5.6-2.2l-3.4-3.4a1.8 1.8 0 0 1 2.6-2.5l1.9 1.9"/></svg>
+              拖动</button>
+            <button data-tool="erase" title="删除：点一下标注就删掉">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4.5 7h15"/><path d="M6.5 7 7.6 20h8.8L17.5 7"/><path d="M9.5 7V4.2h5V7"/><path d="M10.4 11v5.4M13.6 11v5.4"/></svg>
+              删除</button>
+          </div>
+          <div class="sp"></div>
+          <label class="chk" title="底图按余量上色：粉色=车中心进不去"><input type="checkbox" id="cbTint" checked><span>安全区底色</span></label>
+          <label class="chk" title="每 1 米一条参考线"><input type="checkbox" id="cbGrid" checked><span>1m 网格</span></label>
+          <label class="chk" title="显示编号与线段长度"><input type="checkbox" id="cbNums" checked><span>编号</span></label>
+          <label class="chk" title="按路径点顺序把线路画出来（红色虚线 = 这一段直线太窄，跑起来要小心）"><input type="checkbox" id="cbRoute" checked><span>路线</span></label>
+          <label class="chk" title="放置时自动吸到余量≥0.30m 的位置"><input type="checkbox" id="cbAutoSnap"><span>落点吸附</span></label>
+          <label class="chk" id="lbDiff" style="display:none" title="把这次地图编辑改动的格子标成蓝色"><input type="checkbox" id="cbDiff"><span>显示改动</span></label>
+          <div class="seg" style="padding:3px">
+            <button id="btnZoomOut" title="缩小">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 12h12"/></svg></button>
+            <button id="btnZoom" style="min-width:56px" title="点一下 = 适应窗口">3×</button>
+            <button id="btnZoomIn" title="放大">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 6v12M6 12h12"/></svg></button>
+          </div>
+        </div>
+
+        <div class="work">
+          <div class="card tight">
+            <div class="mapwrap" id="mapwrap">
+              <canvas id="cv"></canvas>
+              <div class="veil" id="veil">底图渲染中…</div>
+            </div>
+            <div class="legend">
+              <span><i style="background:#fff;border:1px solid var(--line-2)"></i>可通行</span>
+              <span><i style="background:#0f1115"></i>障碍</span>
+              <span><i style="background:#dfe2e7"></i>未知</span>
+              <span><i style="background:#fde8e8;border:1px solid var(--line-2)"></i>余量&lt;0.30m 进不去</span>
+              <span><i style="background:var(--m-wp)" class="round"></i>路径点</span>
+              <span><i style="background:var(--m-rb);clip-path:polygon(50% 0,100% 100%,0 100%);border-radius:0"></i>路障</span>
+              <span><i class="line" style="background:var(--m-bf)"></i>挡板</span>
+              <span><i class="round" style="background:var(--m-tl)"></i>红绿灯</span>
+              <span><i class="line" style="background:var(--m-cw)"></i>斑马线</span>
+            </div>
+            <div class="mut num" id="readout" style="margin-top:6px">把鼠标放到图上…</div>
+          </div>
+
+          <div class="stack">
+            <div class="card tight" id="selCard">
+              <div class="row"><h3>选中</h3><span class="mut" id="selHint">点图上的标注即可选中</span></div>
+              <div id="selBody" style="margin-top:8px"></div>
+            </div>
+            <div class="card tight">
+              <div class="row"><h3>标注清单</h3><div class="sp"></div>
+                <span class="mut" id="cntTxt">—</span></div>
+              <div class="list" id="list" style="max-height:min(56vh,620px);overflow:auto;margin-top:6px"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 地图管理 ============ -->
+      <section class="panel" id="p-map">
+        <div id="carBox"></div>
+        <div class="mapgrid">
+          <div class="card">
+            <div class="row"><h3>本地地图</h3><div class="sp"></div>
+              <button class="btn ghost sm" id="btnReloadMaps">刷新</button></div>
+            <p>底图就是这里的 .pgm；标注跟在图旁边存成 <span class="mono">名字.anno.json</span></p>
+            <div style="overflow:auto;margin-top:8px">
+              <table class="maps" id="mapTable"></table>
+            </div>
+            <div class="row wrap">
+              <input type="file" id="upFile" accept=".pgm,.yaml">
+              <label class="btn ghost sm filelabel" for="upFile" title="选一张 .pgm 或 .yaml">
+                <svg class="ic sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9l-6-6z"/><path d="M13 3v6h6"/></svg>
+                选文件</label>
+              <span class="mut filename" id="upName">未选择文件</span>
+              <button class="btn ghost sm" id="btnUpload">上传到本地</button>
+            </div>
+            <div class="row wrap" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">
+              <span class="mut">把当前底图（<b id="copyFrom">—</b>）的标注复制到</span>
+              <select id="copyTo"></select>
+              <button class="btn ghost sm" id="btnCopyAnno">复制标注</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="row"><h3>地图编辑（按标注）</h3></div>
+            <p>挡板/斑马线是线段，可以直接写进地图；生成为<b>新图</b>，不动原图。</p>
+            <div class="kv" style="margin-top:8px">
+              <span class="k">新图名</span><span><input type="text" id="editName" placeholder="test_map_wall"></span>
+              <span class="k">线宽</span><span><input type="number" id="editThick" value="0.12" step="0.02" min="0.05" max="0.6" style="width:88px"> 米</span>
+              <span class="k">来源</span><span><select id="editSrc"><option value="baffles">挡板线段</option><option value="crosswalks">斑马线线段</option><option value="both">挡板+斑马线</option></select></span>
+            </div>
+            <div class="row wrap">
+              <button class="btn ghost sm" id="btnFill">补墙（按线段填障碍）</button>
+              <button class="btn ghost sm" id="btnErase">擦墙（按线段清障碍）</button>
+            </div>
+            <div class="row wrap">
+              <button class="btn ghost sm" id="btnClean">清孤立未知点</button>
+              <span class="mut">把空地板上的灰色小点清成可通行（消幻影障碍），顺带补满小窟窿</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="row"><h3>把「涂抹」写进地图</h3></div>
+            <p>灰色（未知）格在导航里等于障碍。<b>涂可通行</b>工具在地图上拖一笔，
+               这里就能把那一笔涂过的格子改回可通行，生成新图。</p>
+            <div class="kv" style="margin-top:8px">
+              <span class="k">涂抹线宽</span><span><input type="number" id="paintW" value="0.35" step="0.05" min="0.10" max="1.5" style="width:88px"> 米</span>
+              <span class="k">范围</span><span><label class="chk" style="height:auto"><input type="checkbox" id="cbClearOcc"><span>连障碍格（黑）也一起擦</span></label></span>
+            </div>
+            <div class="row wrap">
+              <button class="btn ghost sm" id="btnFree">涂抹可通行（按涂抹轨迹）</button>
+              <span class="mut" id="freeCnt">还没有涂抹轨迹</span>
+            </div>
+          </div>
+
+          <div class="card" style="grid-column:1/-1">
+            <div class="row"><h3>车端</h3><div class="sp"></div>
+              <span class="badge"><span class="dot idle" id="carDot"></span><span id="carTxt">未检测</span></span>
+              <button class="btn ghost sm" id="btnCarCheck">检测</button></div>
+            <div id="carBody" style="margin-top:8px"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 导出 ============ -->
+      <section class="panel" id="p-exp">
+        <div class="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px">
+          <div class="card">
+            <div class="row"><h3>路径点 → go.py 用的 CSV</h3></div>
+            <p>顺序 = 清单里的顺序（用 ↑↓ 调）。yaw 自动取相邻点方向。</p>
+            <div class="row wrap">
+              <button class="btn sm" id="btnCsv">生成并复制</button>
+              <button class="btn ghost sm" id="btnCsvSave">存到 out/</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="row"><h3>全部标注 JSON</h3></div>
+            <p>拿到就能给我，我按它生成任务（点位+路障+挡板+红绿灯+斑马线）。</p>
+            <div class="row wrap">
+              <button class="btn sm" id="btnJson">生成并复制</button>
+              <button class="btn ghost sm" id="btnJsonSave">存到 out/</button>
+              <button class="btn ghost sm" id="btnDownload">下载 .json</button>
+            </div>
+          </div>
+        </div>
+        <div class="card" style="margin-top:12px">
+          <div class="row"><h3>输出</h3><div class="sp"></div><span class="mut" id="expInfo">—</span></div>
+          <pre class="log" id="out" style="min-height:160px">点上面的按钮…</pre>
+        </div>
+      </section>
+
+      <!-- ============ 用法 ============ -->
+      <section class="panel" id="p-help">
+        <div class="card">
+          <h3>怎么标</h3>
+          <div class="kv" style="margin-top:8px">
+            <span class="k">点</span><span>路径点 / 路障 / 红绿灯：<b>单击</b>落点</span>
+            <span class="k">线</span><span>挡板 / 斑马线：<b>按住拖一条线</b>（两端点）</span>
+            <span class="k">微调</span><span>点中直接拖；线段拖端点或拖中间整体挪；右侧清单里坐标可直接改</span>
+            <span class="k">删除</span><span>切到「删除」工具点一下，或右键点标注，或清单里的 ×</span>
+            <span class="k">选中</span><span>点标注或清单行；点空白 / <kbd>Esc</kbd> 取消</span>
+            <span class="k">撤销</span><span><kbd>Ctrl</kbd>+<kbd>Z</kbd>（最多 60 步）</span>
+            <span class="k">保存</span><span>每次改动自动存；<kbd>Ctrl</kbd>+<kbd>S</kbd> 手动存</span>
+            <span class="k">放大</span><span>右上 －/＋（×1.25 平滑缩放）· 按住 <kbd>Ctrl</kbd> 滚轮 / 触摸板<b>捏合</b>在指针处自由缩放 · 点中间那个倍率 = 适应窗口 · 普通滚轮或两指滑动 = 平移</span>
+            <span class="k">余量</span><span>每个点显示离最近障碍/未知的多远；<span class="tag ok">&ge;0.30m</span> 车能过，<span class="tag warn">0.18~0.30</span> 勉强，<span class="tag bad">&lt;0.18</span> 进不去</span>
+            <span class="k">吸附</span><span>选中后点「吸附到安全区」，或勾「落点吸附」自动吸</span>
+            <span class="k">路线</span><span>勾上「路线」就按路径点顺序把线路画出来：<b>蓝线</b>=这一段直线余量够，<b>红虚线</b>=太窄（顶栏徽标给总长/最窄/几段太窄）。箭头是行进方向</span>
+            <span class="k">涂可通行</span><span>切到「涂可通行」工具，在地图上<b>按住拖一笔</b>，把被扫成灰色（未知）的地方标成可通行；去「地图管理 → 把涂抹写进地图」生成新图（默认不动黑色障碍格，勾上才连障碍一起擦）</span>
+          </div>
+        </div>
+        <div class="card" style="margin-top:12px">
+          <h3>这套工具在哪跑</h3>
+          <p>本机 <span class="mono">map_anno/serve.py</span>，只绑 <span class="mono">127.0.0.1</span>，不动车、不占 8088 控制台。
+             底图在 <span class="mono">map_anno/maps/</span>，标注存同名 <span class="mono">.anno.json</span>。
+             「地图管理」里可以把改好的图一键推到车端（覆盖 nav 用的那张，车上自动带时间戳备份）。</p>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" style="display:none"></div>
+
+<script>
+/* ================= 类型表：唯一真源（工具名单数 ↔ 数据键复数，只在这里映射一次） ================= */
+const TYPES = {
+  waypoints:      {sing:'waypoint',      label:'路径点', color:'#22c55e', kind:'point', shape:'dot'},
+  roadblocks:     {sing:'roadblock',     label:'路障',   color:'#dd8629', kind:'point', shape:'tri'},
+  baffles:        {sing:'baffle',        label:'挡板',   color:'#ef4444', kind:'line',  shape:'solid'},
+  traffic_lights: {sing:'traffic_light', label:'红绿灯', color:'#7c3aed', kind:'point', shape:'ring'},
+  crosswalks:     {sing:'crosswalk',     label:'斑马线', color:'#3964fe', kind:'line',  shape:'dash'},
+  free_paint:     {sing:'free_paint',    label:'可通行涂抹', color:'#0ea5e9', kind:'stroke', shape:'brush'}
+};
+const KEYS = Object.keys(TYPES);
+const BY_TOOL = {};
+KEYS.forEach(k => { BY_TOOL[TYPES[k].sing] = k; });
+const $ = id => document.getElementById(id);
+const cv = $('cv');
+/* 缩放：底图只取一次 NATIVE 倍的高清图，之后所有缩放都在客户端按任意比例画（像地图软件那样顺） */
+const NATIVE = 6, ZMIN = 0.3, ZMAX = 8;
+
+const S = {
+  map:null, meta:null, scale:3, tint:true, grid:true, nums:true, autoSnap:false, diff:false, route:true,
+  anno:null, tool:'waypoint', sel:null, hover:null, drag:null, draw:null, justAdded:false,
+  dirty:false, hist:[], maps:[], img:null, wtimer:null, bust:0, readT:null,
+  rep:null, repKey:'', repBusy:false, paintW:0.35
+};
+let ctx = null;
+
+/* ---------------- 小工具 ---------------- */
+async function api(url, opt){ const r = await fetch(url, opt); return r.json(); }
+function qs(o){ return Object.keys(o).map(k => k + '=' + encodeURIComponent(o[k])).join('&'); }
+function jget(p, o){ return api(p + (o ? '?' + qs(o) : '')); }
+function jpost(p, body){ return api(p, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}); }
+let toastT = null;
+function toast(msg, kind){
+  const t = $('toast'); t.textContent = msg; t.className = 'toast' + (kind ? ' ' + kind : '');
+  t.style.display = 'block'; clearTimeout(toastT);
+  toastT = setTimeout(() => { t.style.display = 'none'; }, kind === 'bad' ? 7000 : 2600);
+}
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function fx(v, n){ return (v === null || v === undefined || isNaN(v)) ? '—' : Number(v).toFixed(n === undefined ? 2 : n); }
+function clrCls(c){ return (c === null || c === undefined) ? 'bad' : (c >= 0.30 ? 'ok' : (c >= 0.18 ? 'warn' : 'bad')); }
+function clrTxt(c){ return (c === null || c === undefined) ? '地图外' : '余量 ' + fx(c) + 'm'; }
+function mkBtn(label, fn, cls){
+  const b = document.createElement('button'); b.textContent = label; b.className = 'btn ' + (cls || 'ghost sm');
+  b.onclick = fn; return b;
+}
+
+/* ---------------- 坐标 ---------------- */
+function toPx(x, y){ const m = S.meta; return [(x - m.origin[0]) / m.res * S.scale, (m.h - (y - m.origin[1]) / m.res) * S.scale]; }
+function toMap(px, py){ const m = S.meta; return [m.origin[0] + (px / S.scale) * m.res, m.origin[1] + (m.h - py / S.scale) * m.res]; }
+function evPx(e){
+  const r = cv.getBoundingClientRect();
+  return [(e.clientX - r.left) * (cv.width / (r.width || 1)), (e.clientY - r.top) * (cv.height / (r.height || 1))];
+}
+
+/* ---------------- 绘制 ---------------- */
+function drawBadge(g, x, y, n, color, sel){
+  g.save();
+  g.beginPath(); g.arc(x, y, sel ? 11 : 10, 0, 6.2832);
+  g.fillStyle = color; g.fill();
+  g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,.95)'; g.stroke();
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold ' + (n > 99 ? 9 : 12) + 'px Inter,system-ui,sans-serif';
+  g.fillText(String(n), x, y + .5);
+  g.restore();
+}
+function halo(g, txt, x, y, color){
+  g.save(); g.font = '11.5px Inter,system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 3.5; g.strokeStyle = 'rgba(255,255,255,.95)'; g.strokeText(txt, x, y);
+  g.fillStyle = color; g.fillText(txt, x, y); g.restore();
+}
+function drawMarker(g, key, i, p){
+  const T = TYPES[key];
+  const sel = !!(S.sel && S.sel.key === key && S.sel.idx === i);
+  const hov = !!(S.hover && S.hover.key === key && S.hover.idx === i);
+  const boost = sel ? 1.3 : (hov ? 1.15 : 1);
+  g.save(); g.lineJoin = 'round'; g.lineCap = 'round';
+  if (T.kind === 'stroke'){
+    const pts = (p.points || []).map(q => toPx(q[0], q[1]));
+    if (pts.length < 2) return;
+    const wpx = Math.max(5, (S.paintW / (S.meta ? S.meta.res : 0.05)) * S.scale);
+    g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+    for (let j = 1; j < pts.length; j++) g.lineTo(pts[j][0], pts[j][1]);
+    g.strokeStyle = 'rgba(14,165,233,' + (sel ? .40 : .26) + ')';
+    g.lineWidth = wpx; g.stroke();
+    g.setLineDash([9, 6]);
+    g.strokeStyle = sel ? '#0ea5e9' : 'rgba(3,105,161,.9)';
+    g.lineWidth = 2; g.stroke();
+    g.setLineDash([]);
+    [pts[0], pts[pts.length - 1]].forEach(q => {
+      g.beginPath(); g.rect(q[0] - 4, q[1] - 4, 8, 8);
+      g.fillStyle = '#fff'; g.fill();
+      g.lineWidth = 2; g.strokeStyle = T.color; g.stroke();
+    });
+    if (S.nums){
+      const mid = pts[Math.floor(pts.length / 2)];
+      drawBadge(g, mid[0], mid[1] - 18, i + 1, T.color, sel);
+    }
+    g.restore();
+    return;
+  }
+  if (T.kind === 'line'){
+    const a = toPx(p.x1, p.y1), b = toPx(p.x2, p.y2);
+    if (T.shape === 'dash') g.setLineDash([13, 7]);
+    g.strokeStyle = 'rgba(255,255,255,.92)'; g.lineWidth = sel ? 13 : 11;
+    g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    g.strokeStyle = T.color; g.lineWidth = sel ? 7 : 5;
+    g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    g.setLineDash([]);
+    [a, b].forEach(q => {
+      g.beginPath(); g.rect(q[0] - 6, q[1] - 6, 12, 12);
+      g.fillStyle = '#fff'; g.fill();
+      g.lineWidth = 2.5; g.strokeStyle = T.color; g.stroke();
+    });
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    if (S.nums){
+      drawBadge(g, mx, my - 21, i + 1, T.color, sel);
+      halo(g, fx(Math.hypot(p.x2 - p.x1, p.y2 - p.y1)) + 'm', mx, my + 21, T.color);
+    }
+    if (sel){
+      const x0 = Math.min(a[0], b[0]) - 11, y0 = Math.min(a[1], b[1]) - 11;
+      g.setLineDash([5, 4]); g.lineWidth = 2; g.strokeStyle = 'rgba(57,100,254,.95)';
+      g.strokeRect(x0, y0, Math.abs(b[0] - a[0]) + 22, Math.abs(b[1] - a[1]) + 22);
+      g.setLineDash([]);
+    }
+  } else {
+    const a = toPx(p.x, p.y);
+    const r = (T.shape === 'tri' ? 9.5 : 8.5) * boost;
+    g.beginPath(); g.arc(a[0], a[1], r + 3.5, 0, 6.2832);
+    g.fillStyle = 'rgba(255,255,255,.92)'; g.fill();
+    g.beginPath();
+    if (T.shape === 'tri'){
+      const h = r * 1.18;
+      g.moveTo(a[0], a[1] - h); g.lineTo(a[0] + h * .92, a[1] + h * .72); g.lineTo(a[0] - h * .92, a[1] + h * .72); g.closePath();
+    } else {
+      g.arc(a[0], a[1], r, 0, 6.2832);
+    }
+    if (T.shape === 'ring'){
+      g.fillStyle = '#fff'; g.fill();
+      g.lineWidth = 4.5; g.strokeStyle = T.color; g.stroke();
+      g.beginPath(); g.arc(a[0], a[1], r * .33, 0, 6.2832); g.fillStyle = T.color; g.fill();
+    } else {
+      g.fillStyle = T.color; g.fill();
+      g.lineWidth = 2; g.strokeStyle = 'rgba(15,17,21,.4)'; g.stroke();
+    }
+    if (S.nums) drawBadge(g, a[0] + r + 10, a[1] - r - 8, i + 1, T.color, sel);
+    if (sel){
+      g.setLineDash([5, 4]); g.lineWidth = 2.2; g.strokeStyle = 'rgba(57,100,254,.95)';
+      g.beginPath(); g.arc(a[0], a[1], r + 13, 0, 6.2832); g.stroke(); g.setLineDash([]);
+    }
+  }
+  g.restore();
+}
+/* ---------------- 路线图层 ---------------- */
+function routeKey(){
+  const w = (S.anno && S.anno.waypoints) || [];
+  return w.map(p => p.x.toFixed(3) + ',' + p.y.toFixed(3)).join(';');
+}
+async function refreshRoute(){
+  const w = (S.anno && S.anno.waypoints) || [];
+  const k = routeKey();
+  if (!S.route || w.length < 2){
+    const had = !!S.rep;
+    S.rep = null; S.repKey = k;
+    if (had) renderRouteInfo();
+    return;
+  }
+  if (k === S.repKey || S.repBusy) return;
+  S.repBusy = true;
+  const r = await jpost('/api/route?map=' + encodeURIComponent(S.map),
+                        {waypoints: w.map(p => ({x:p.x, y:p.y}))});
+  S.repBusy = false;
+  if (routeKey() !== k) return;                 // 中途又改了，等下一次
+  S.repKey = k;
+  S.rep = r && r.ok ? r : null;
+  render(); renderRouteInfo();
+}
+function renderRouteInfo(){
+  const el = $('routeChip');
+  if (!el) return;
+  const w = (S.anno && S.anno.waypoints) || [];
+  if (!S.route){ el.hidden = true; return; }
+  el.hidden = false;
+  if (w.length < 2){ el.className = 'badge'; el.textContent = '路线 —（至少 2 个路径点）'; return; }
+  if (!S.rep){ el.className = 'badge'; el.textContent = '路线 计算中…'; return; }
+  const bad = S.rep.bad_count || 0;
+  el.className = 'badge ' + (bad ? 'warn' : 'good');
+  el.textContent = '路线 ' + S.rep.len.toFixed(1) + ' m · ' + w.length + ' 点 · 最窄 ' +
+                   (S.rep.min_clearance == null ? '—' : S.rep.min_clearance.toFixed(2) + ' m') +
+                   (bad ? ' · ' + bad + ' 段太窄' : '');
+  el.title = bad ? '红色虚线那几段：直线距离障碍不足 0.30 m（导航会自己绕，但值得看一眼）'
+                 : '整条线路的直线余量都 ≥0.30 m';
+}
+function drawRoute(g){
+  const w = (S.anno && S.anno.waypoints) || [];
+  if (!S.route || w.length < 2) return;
+  const segs = (S.rep && S.rep.segments) || [];
+  g.save();
+  g.lineJoin = 'round'; g.lineCap = 'round';
+  for (let i = 0; i < w.length - 1; i++){
+    const a = toPx(w[i].x, w[i].y), b = toPx(w[i + 1].x, w[i + 1].y);
+    const seg = segs[i];
+    const bad = !!(seg && seg.bad);
+    const col = bad ? '#e5484d' : '#3964fe';
+    g.setLineDash([]);
+    g.strokeStyle = 'rgba(255,255,255,.88)'; g.lineWidth = 7;
+    g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    g.strokeStyle = col; g.lineWidth = bad ? 4 : 3;
+    if (bad) g.setLineDash([10, 6]);
+    g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    g.setLineDash([]);
+    const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+    if (L > 30){                                 // 方向箭头（每一段一个）
+      const ang = Math.atan2(dy, dx), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+      g.fillStyle = col;
+      g.beginPath();
+      g.moveTo(mx + 9 * Math.cos(ang), my + 9 * Math.sin(ang));
+      g.lineTo(mx - 5 * Math.cos(ang) + 5 * Math.sin(ang), my - 5 * Math.sin(ang) - 5 * Math.cos(ang));
+      g.lineTo(mx - 5 * Math.cos(ang) - 5 * Math.sin(ang), my - 5 * Math.sin(ang) + 5 * Math.cos(ang));
+      g.closePath(); g.fill();
+    }
+    if (bad && seg && seg.at){                   // 最窄的地方画个圈
+      const p = toPx(seg.at[0], seg.at[1]);
+      g.beginPath(); g.arc(p[0], p[1], 11, 0, 6.2832);
+      g.lineWidth = 3; g.strokeStyle = '#e5484d'; g.stroke();
+    }
+  }
+  g.restore();
+}
+/* ---------------- 网格（客户端画，任意缩放比例下都是 1px 清晰线） ---------------- */
+function drawGridLines(g, W, H){
+  const m = S.meta;
+  if (!S.grid || !m) return;
+  const ox = m.origin[0], oy = m.origin[1], res = m.res, s = S.scale;
+  if (s / res < 7) return;                     // 缩得太小时网格会糊成一团，干脆不画
+  g.save(); g.lineWidth = 1; g.strokeStyle = 'rgba(150,175,210,.5)';
+  for (let x = Math.floor(ox); x <= ox + m.w * res; x++){
+    const px = Math.round((x - ox) / res * s) + .5;
+    if (px < 0 || px > W) continue;
+    g.beginPath(); g.moveTo(px, 0); g.lineTo(px, H); g.stroke();
+  }
+  for (let y = Math.floor(oy); y <= oy + m.h * res; y++){
+    const py = Math.round((m.h - (y - oy) / res) * s) + .5;
+    if (py < 0 || py > H) continue;
+    g.beginPath(); g.moveTo(0, py); g.lineTo(W, py); g.stroke();
+  }
+  g.restore();
+}
+function render(){
+  const m = S.meta; if (!m) return;
+  const W = Math.max(1, Math.round(m.w * S.scale)), H = Math.max(1, Math.round(m.h * S.scale));
+  if (cv.width !== W || cv.height !== H){ cv.width = W; cv.height = H; }
+  ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+  ctx.imageSmoothingEnabled = S.scale < NATIVE;      // 缩小用平滑，放大保持像素清晰
+  if (S.img && S.img.complete && S.img.naturalWidth) ctx.drawImage(S.img, 0, 0, W, H);
+  else { ctx.fillStyle = '#f1f3f5'; ctx.fillRect(0, 0, W, H); }
+  drawGridLines(ctx, W, H);
+  drawRoute(ctx);
+  if (S.draw && S.draw.stroke && S.draw.pts.length > 1){
+    const pts = S.draw.pts.map(q => toPx(q[0], q[1]));
+    const wpx = Math.max(5, (S.paintW / (S.meta.res || 0.05)) * S.scale);
+    ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+    ctx.strokeStyle = 'rgba(14,165,233,.34)'; ctx.lineWidth = wpx; ctx.stroke();
+    ctx.setLineDash([9, 6]); ctx.strokeStyle = '#0ea5e9'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.restore();
+  }
+  KEYS.forEach(key => (S.anno[key] || []).forEach((p, i) => drawMarker(ctx, key, i, p)));
+  refreshRoute();
+}
+function loadImage(){
+  $('veil').classList.add('on');
+  const im = new Image();
+  im.onload = () => { S.img = im; $('veil').classList.remove('on'); render(); };
+  im.onerror = () => { $('veil').textContent = '底图渲染失败：看服务端窗口日志'; };
+  S.bust++;
+  im.src = '/api/png?' + qs({map:S.map, scale:NATIVE, tint:S.tint ? 1 : 0, grid:0, diff:S.diff ? 1 : 0, v:S.bust});
+}
+function strokeDist(pts, px, py){
+  let best = 1e9;
+  for (let j = 0; j < pts.length - 1; j++){
+    const a = pts[j], b = pts[j + 1];
+    const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1;
+    let t = ((px - a[0]) * dx + (py - a[1]) * dy) / L2;
+    t = Math.max(0, Math.min(1, t));
+    best = Math.min(best, Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy)));
+  }
+  return best;
+}
+function hitTest(px, py){
+  let best = null, bd = 15;
+  KEYS.forEach(key => (S.anno[key] || []).forEach((p, i) => {
+    if (TYPES[key].kind === 'stroke'){
+      const pts = (p.points || []).map(q => toPx(q[0], q[1]));
+      if (pts.length < 2) return;
+      const d = strokeDist(pts, px, py);
+      if (d < 12 && d < bd){ bd = d; best = {key, idx:i, part:'body'}; }
+    } else if (TYPES[key].kind === 'line'){
+      const a = toPx(p.x1, p.y1), b = toPx(p.x2, p.y2);
+      const da = Math.hypot(px - a[0], py - a[1]), db = Math.hypot(px - b[0], py - b[1]);
+      if (da < 14 && da < bd){ bd = da; best = {key, idx:i, part:'a'}; }
+      if (db < 14 && db < bd){ bd = db; best = {key, idx:i, part:'b'}; }
+      const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1;
+      let t = ((px - a[0]) * dx + (py - a[1]) * dy) / L2;
+      t = Math.max(0, Math.min(1, t));
+      const d = Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+      if (d < 12 && d < bd){ bd = d; best = {key, idx:i, part:'body'}; }
+    } else {
+      const a = toPx(p.x, p.y), d = Math.hypot(px - a[0], py - a[1]);
+      if (d < 15 && d < bd){ bd = d; best = {key, idx:i, part:'body'}; }
+    }
+  }));
+  return best;
+}
+
+/* ---------------- 读写标注 ---------------- */
+function touch(){
+  S.dirty = true;
+  S.saveMap = S.map;               // 记下是哪张图的改动，防止切图后存错地方
+  $('saveDot').className = 'dot';
+  $('saveTxt').textContent = '未保存…';
+  clearTimeout(S.wtimer);
+  S.wtimer = setTimeout(saveAnno, 600);
+}
+function markSaved(){
+  S.dirty = false;
+  $('saveDot').className = 'dot on';
+  $('saveTxt').textContent = '已保存 ' + new Date().toLocaleTimeString('zh-CN', {hour12:false}).slice(0,5);
+}
+async function saveAnno(){
+  clearTimeout(S.wtimer);
+  S.wtimer = null;
+  const target = S.saveMap || S.map;      // 存回改动所属的那张图
+  if (!target || target !== S.map) return;  // 只在还停在那张图时保存（切图前会先 flush）
+  const r = await jpost('/api/anno?map=' + encodeURIComponent(target), S.anno);
+  if (!r.ok) toast('保存失败：' + r.err, 'bad');
+  else markSaved();
+}
+function pushHist(){
+  try { S.hist.push(JSON.stringify(S.anno)); } catch(e){}
+  if (S.hist.length > 60) S.hist.shift();
+  $('btnUndo').disabled = S.hist.length === 0;
+}
+async function undo(){
+  if (!S.hist.length){ toast('没有可以撤销的步骤了'); return; }
+  S.anno = JSON.parse(S.hist.pop());
+  S.sel = null; S.hover = null;
+  $('btnUndo').disabled = S.hist.length === 0;
+  render(); renderLists(); renderSel(); touch();
+  toast('已撤销一步');
+}
+async function clearanceOf(p){
+  const c = await jget('/api/clear', {map:S.map, x:p.x, y:p.y});
+  p.clearance = c.clearance;
+}
+function clrOfLine(p){
+  return new Promise(async res => {
+    let mn = Infinity, any = false;
+    for (const q of [[p.x1,p.y1],[p.x2,p.y2],[(p.x1+p.x2)/2,(p.y1+p.y2)/2]]){
+      const c = await jget('/api/clear', {map:S.map, x:q[0], y:q[1]});
+      if (c.clearance !== null && c.clearance !== undefined){ mn = Math.min(mn, c.clearance); any = true; }
+    }
+    res(any ? mn : null);
+  });
+}
+async function delItem(key, i){
+  pushHist();
+  const [g] = S.anno[key].splice(i, 1);
+  if (S.sel && S.sel.key === key && S.sel.idx === i) S.sel = null;
+  if (g) toast('删掉了 ' + TYPES[key].label);
+  render(); renderLists(); renderSel(); touch();
+}
+function moveItem(key, i, d){
+  const arr = S.anno[key], j = i + d;
+  if (j < 0 || j >= arr.length) return;
+  pushHist();
+  const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+  if (S.sel && S.sel.key === key){
+    if (S.sel.idx === i) S.sel.idx = j; else if (S.sel.idx === j) S.sel.idx = i;
+  }
+  render(); renderLists(); renderSel(); touch();
+}
+async function snapItem(key, i){
+  const T = TYPES[key], p = S.anno[key][i];
+  if (T.kind === 'stroke'){ toast('涂抹轨迹不用吸附'); return; }
+  pushHist();
+  const pairs = T.kind === 'line' ? [['x1','y1'],['x2','y2']] : [['x','y']];
+  let moved = 0;
+  for (const [kx, ky] of pairs){
+    const r = await jget('/api/snap', {map:S.map, x:p[kx], y:p[ky], want:0.30});
+    if (r.ok && r.pt){ p[kx] = r.pt.x; p[ky] = r.pt.y; moved++; }
+  }
+  if (T.kind === 'point') await clearanceOf(p);
+  render(); renderLists(); renderSel(); touch();
+  toast(moved ? '已吸附到余量≥0.30m 的最近位置' : '附近找不到余量≥0.30m 的位置', moved ? '' : 'bad');
+}
+
+/* ---------------- 清单 ---------------- */
+function mkMini(txt, fn, color){
+  const b = document.createElement('button'); b.className = 'mini'; b.textContent = txt;
+  if (color) b.style.color = color;
+  b.onclick = e => { e.stopPropagation(); fn(); };
+  return b;
+}
+function renderLists(){
+  const box = $('list'); box.innerHTML = '';
+  let total = 0;
+  KEYS.forEach(key => {
+    const T = TYPES[key], arr = S.anno[key] || [];
+    total += arr.length;
+    const g = document.createElement('div'); g.className = 'grp';
+    g.innerHTML = '<div class="gh"><i class="sw" style="background:' + T.color + '"></i>' +
+                  T.label + ' <span class="n">' + arr.length + '</span></div>';
+    if (!arr.length){
+      const e = document.createElement('div'); e.className = 'empty';
+      e.textContent = T.kind === 'line' ? '还没有（按住拖一条线）'
+                    : T.kind === 'stroke' ? '还没有（切「涂可通行」，在地图上按住拖一笔）'
+                    : '还没有（单击落点）';
+      g.appendChild(e);
+    }
+    arr.forEach((p, i) => {
+      const on = !!(S.sel && S.sel.key === key && S.sel.idx === i);
+      const row = document.createElement('div'); row.className = 'item' + (on ? ' on' : '');
+      const bd = document.createElement('span'); bd.className = 'idx'; bd.style.background = T.color;
+      bd.textContent = i + 1; row.appendChild(bd);
+      if (T.kind === 'stroke'){
+        const pts = p.points || [];
+        let L = 0;
+        for (let j = 1; j < pts.length; j++) L += Math.hypot(pts[j][0] - pts[j - 1][0], pts[j][1] - pts[j - 1][1]);
+        const co = document.createElement('span'); co.className = 'co';
+        co.textContent = pts.length + ' 点 · ' + fx(L) + 'm';
+        row.appendChild(co);
+        const tg = document.createElement('span'); tg.className = 'tag plain'; tg.textContent = '涂抹';
+        row.appendChild(tg);
+      } else if (T.kind === 'line'){
+        const co = document.createElement('span'); co.className = 'co';
+        co.textContent = '(' + fx(p.x1) + ',' + fx(p.y1) + ')→(' + fx(p.x2) + ',' + fx(p.y2) + ')  ' +
+                         fx(Math.hypot(p.x2 - p.x1, p.y2 - p.y1)) + 'm';
+        row.appendChild(co);
+        const tg = document.createElement('span'); tg.className = 'tag plain'; tg.textContent = '线段';
+        row.appendChild(tg);
+      } else {
+        ['x','y'].forEach(k => {
+          const inp = document.createElement('input');
+          inp.type = 'text'; inp.className = 'co'; inp.value = fx(p[k]);
+          inp.style.width = '60px'; inp.style.flex = 'none';
+          inp.title = k + '（米，可直接改）';
+          inp.onclick = e => e.stopPropagation();
+          inp.onfocus = () => { if (!on){ pushHist(); S.sel = {key, idx:i}; render(); renderLists(); renderSel(); } };
+          inp.onchange = async () => {
+            const v = parseFloat(inp.value);
+            if (isNaN(v)){ inp.value = fx(p[k]); return; }
+            pushHist(); p[k] = +v.toFixed(3);
+            await clearanceOf(p);
+            render(); renderLists(); renderSel(); touch();
+          };
+          row.appendChild(inp);
+        });
+        const tg = document.createElement('span'); tg.className = 'tag ' + clrCls(p.clearance);
+        tg.textContent = clrTxt(p.clearance); tg.title = '离最近障碍/未知区的余量';
+        row.appendChild(tg);
+      }
+      row.appendChild(mkMini('↑', () => moveItem(key, i, -1)));
+      row.appendChild(mkMini('↓', () => moveItem(key, i, 1)));
+      row.appendChild(mkMini('×', () => delItem(key, i), 'var(--danger)'));
+      row.onclick = e => {
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
+        S.sel = {key, idx:i}; render(); renderLists(); renderSel();
+      };
+      g.appendChild(row);
+    });
+    box.appendChild(g);
+  });
+  $('cntTxt').textContent = '共 ' + total + ' 个';
+  const fc = $('freeCnt');
+  if (fc){
+    const n = (S.anno.free_paint || []).length;
+    fc.textContent = n ? ('已记 ' + n + ' 笔涂抹，点左边按钮写进地图') : '还没有涂抹轨迹';
+  }
+  $('sideFoot').innerHTML = '底图 <b>' + esc(S.map || '—') + '</b><br>' +
+    (S.meta ? S.meta.size_m[0] + '×' + S.meta.size_m[1] + ' m · ' + S.meta.res + ' m/px<br>' : '') +
+    '标注 ' + total + ' 个';
+}
+/* ---------------- 选中面板 ---------------- */
+function coordInput(label, obj, k, after){
+  const wrap = document.createElement('label');
+  wrap.className = 'mut'; wrap.style.display = 'inline-flex'; wrap.style.alignItems = 'center'; wrap.style.gap = '5px';
+  wrap.textContent = label;
+  const inp = document.createElement('input'); inp.type = 'text'; inp.value = fx(obj[k]);
+  inp.style.width = '68px';
+  inp.onchange = async () => {
+    const v = parseFloat(inp.value);
+    if (isNaN(v)){ inp.value = fx(obj[k]); return; }
+    pushHist(); obj[k] = +v.toFixed(3); await after();
+  };
+  wrap.appendChild(inp);
+  return wrap;
+}
+function renderSel(){
+  const box = $('selBody');
+  if (!S.sel || !S.anno[S.sel.key] || !S.anno[S.sel.key][S.sel.idx]){
+    S.sel = null;
+    $('selHint').textContent = '点图上的标注即可选中';
+    box.innerHTML = '<div class="empty">没选中任何东西</div>';
+    return;
+  }
+  const key = S.sel.key, i = S.sel.idx, T = TYPES[key], p = S.anno[key][i];
+  $('selHint').textContent = T.label + ' #' + (i + 1);
+  const frag = document.createDocumentFragment();
+  if (T.kind === 'stroke'){
+    const pts = p.points || [];
+    let L = 0;
+    for (let j = 1; j < pts.length; j++) L += Math.hypot(pts[j][0] - pts[j - 1][0], pts[j][1] - pts[j - 1][1]);
+    const r1 = document.createElement('div'); r1.className = 'row';
+    r1.innerHTML = '<span class="tag plain">' + pts.length + ' 个点</span>' +
+                   '<span class="tag plain">长 ' + fx(L) + ' m</span>';
+    frag.appendChild(r1);
+    const r2 = document.createElement('p'); r2.className = 'mut'; r2.style.marginTop = '6px';
+    r2.textContent = '整条轨迹会按「地图管理 → 涂抹线宽」的宽度涂进地图（默认只把灰色未知格改回可通行）。';
+    frag.appendChild(r2);
+    const r3 = document.createElement('div'); r3.className = 'row'; r3.style.marginTop = '8px';
+    r3.appendChild(mkBtn('删掉这一笔', () => delItem(key, i), 'danger sm'));
+    frag.appendChild(r3);
+    box.innerHTML = '';
+    box.appendChild(frag);
+    return;
+  }
+  const rowc = document.createElement('div'); rowc.className = 'row';
+  if (T.kind === 'line'){
+    rowc.appendChild(coordInput('x₁', p, 'x1', async () => { await afterLine(key, i); }));
+    rowc.appendChild(coordInput('y₁', p, 'y1', async () => { await afterLine(key, i); }));
+    rowc.appendChild(coordInput('x₂', p, 'x2', async () => { await afterLine(key, i); }));
+    rowc.appendChild(coordInput('y₂', p, 'y2', async () => { await afterLine(key, i); }));
+  } else {
+    rowc.appendChild(coordInput('x', p, 'x', async () => { await clearanceOf(p); render(); renderLists(); renderSel(); touch(); }));
+    rowc.appendChild(coordInput('y', p, 'y', async () => { await clearanceOf(p); render(); renderLists(); renderSel(); touch(); }));
+  }
+  frag.appendChild(rowc);
+
+  const row2 = document.createElement('div'); row2.className = 'row'; row2.style.marginTop = '8px';
+  if (T.kind === 'line'){
+    const len = Math.hypot(p.x2 - p.x1, p.y2 - p.y1);
+    row2.innerHTML = '<span class="tag plain">长度 ' + fx(len) + ' m</span>' +
+                     '<span class="mut">两端余量：</span>';
+    frag.appendChild(row2);
+    const rowc2 = document.createElement('div'); rowc2.className = 'row'; rowc2.style.marginTop = '6px';
+    rowc2.id = 'lineClr'; rowc2.innerHTML = '<span class="tag plain">算一下…</span>';
+    frag.appendChild(rowc2);
+    clrOfLine(p).then(mn => {
+      const el = $('lineClr');
+      if (el) el.innerHTML = '<span class="tag ' + clrCls(mn) + '">中间最窄处 ' + clrTxt(mn) + '</span>';
+    });
+  } else {
+    row2.innerHTML = '<span class="tag ' + clrCls(p.clearance) + '">' + clrTxt(p.clearance) + '</span>' +
+                     '<span class="mut">（离最近障碍/未知区）</span>';
+    frag.appendChild(row2);
+  }
+
+  const row3 = document.createElement('div'); row3.className = 'row'; row3.style.marginTop = '10px';
+  row3.appendChild(mkBtn('吸附到安全区', () => snapItem(key, i), 'ghost sm'));
+  row3.appendChild(mkBtn('删除这个', () => delItem(key, i), 'danger sm'));
+  row3.appendChild(mkBtn('取消选中', () => { S.sel = null; render(); renderLists(); renderSel(); }, 'ghost sm'));
+  frag.appendChild(row3);
+
+  if (key === 'baffles' || key === 'crosswalks'){
+    const note = document.createElement('div'); note.className = 'mut'; note.style.marginTop = '8px';
+    note.textContent = '这条线段可以在「地图管理 → 地图编辑」里一键补进地图（生成新图）。';
+    frag.appendChild(note);
+  }
+  box.innerHTML = '';
+  box.appendChild(frag);
+
+  async function afterLine(k, idx){
+    render(); renderLists(); renderSel(); touch();
+  }
+}
+/* ---------------- 加载/切换地图 ---------------- */
+async function loadMap(name){
+  if (S.map && S.wtimer) await saveAnno();   // 切图前先把没存完的改动落盘，避免写到别的图上
+  S.map = name;
+  const meta = await jget('/api/meta', {map:name});
+  if (!meta.ok){ toast('读地图失败：' + meta.err, 'bad'); return; }
+  S.meta = meta;
+  const a = await jget('/api/anno', {map:name});
+  S.anno = a.anno;
+  KEYS.forEach(k => { if (!Array.isArray(S.anno[k])) S.anno[k] = []; });
+  S.sel = null; S.hover = null; S.hist = []; S.diff = false;
+  S.rep = null; S.repKey = '';
+  S.saveMap = name;
+  S.ewtimer = null;
+  $('btnUndo').disabled = true;
+  $('lbDiff').style.display = meta.has_diff ? 'inline-flex' : 'none';
+  $('cbDiff').checked = false;
+  $('mapChip').textContent = meta.w + '×' + meta.h + ' px · ' + meta.size_m[0] + '×' + meta.size_m[1] +
+                             ' m · ' + meta.res + ' m/px';
+  document.title = '赛道标注 · ' + name;
+  loadImage(); renderLists(); renderSel(); markSaved();
+  renderMaps(); renderCopyTo(); renderRouteInfo();
+}
+/* ---------------- 地图管理 ---------------- */
+async function refreshMaps(){
+  const r = await jget('/api/maps');
+  S.maps = r.maps || [];
+  const sel = $('mapSel'), cur = S.map;
+  sel.innerHTML = '';
+  S.maps.forEach(m => {
+    const o = document.createElement('option');
+    o.value = m.name; o.textContent = m.name + (m.anno ? ' · ' + m.anno + '标注' : '');
+    sel.appendChild(o);
+  });
+  if (cur) sel.value = cur;
+  renderMaps(); renderCopyTo();
+  return r;
+}
+function renderCopyTo(){
+  const sel = $('copyTo');
+  if (!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = '';
+  S.maps.filter(m => m.name !== S.map).forEach(m => {
+    const o = document.createElement('option'); o.value = m.name;
+    o.textContent = m.name + (m.anno ? '（现有 ' + m.anno + ' 个）' : '（空）');
+    sel.appendChild(o);
+  });
+  if (cur && S.maps.some(m => m.name === cur)) sel.value = cur;
+  const f = $('copyFrom'); if (f) f.textContent = S.map || '—';
+}
+function renderMaps(){
+  const tb = $('mapTable');
+  tb.innerHTML = '<tr><th>名字</th><th>大小</th><th>时间</th><th>标注</th><th>操作</th></tr>';
+  S.maps.forEach(m => {
+    const tr = document.createElement('tr');
+    if (m.name === S.map) tr.className = 'on';
+    tr.innerHTML = '<td class="nm">' + esc(m.name) + '</td>' +
+      '<td class="nowrap mut">' + Math.round(m.size / 1024) + ' kB</td>' +
+      '<td class="nowrap mut">' + esc(m.mtime) + '</td>' +
+      '<td class="mut">' + m.anno + '</td>';
+    const td = document.createElement('td'); td.className = 'nowrap';
+    const bt = document.createElement('div'); bt.className = 'btns';
+    bt.appendChild(mkBtn('设底图', () => { $('mapSel').value = m.name; loadMap(m.name); }, 'ghost xs'));
+    bt.appendChild(mkBtn('另存为', async () => {
+      const n = prompt('另存为（新名字，不含扩展名）', m.name + '_copy');
+      if (!n) return;
+      const r = await jpost('/api/map/action', {action:'saveas', map:m.name, new:n.trim()});
+      toast(r.ok ? r.msg : '失败：' + r.err, r.ok ? '' : 'bad'); refreshMaps();
+    }, 'ghost xs'));
+    bt.appendChild(mkBtn('备份', async () => {
+      const r = await jpost('/api/map/action', {action:'backup', map:m.name});
+      toast(r.ok ? r.msg : '失败：' + r.err, r.ok ? '' : 'bad'); refreshMaps();
+    }, 'ghost xs'));
+    bt.appendChild(mkBtn('改名', async () => {
+      const n = prompt('改成（新名字）', m.name);
+      if (!n || n === m.name) return;
+      const r = await jpost('/api/map/action', {action:'rename', map:m.name, new:n.trim()});
+      toast(r.ok ? r.msg : '失败：' + r.err, r.ok ? '' : 'bad');
+      if (r.ok && m.name === S.map) loadMap(r.name);
+      refreshMaps();
+    }, 'ghost xs'));
+    bt.appendChild(mkBtn('下载', () => {
+      location.href = '/download?map=' + encodeURIComponent(m.name) + '&file=pgm';
+    }, 'ghost xs'));
+    bt.appendChild(mkBtn('删', async () => {
+      if (!confirm('删除 ' + m.name + '？（会挪到 trash/ 里，不会真的丢）')) return;
+      const r = await jpost('/api/map/action', {action:'delete', map:m.name});
+      toast(r.ok ? r.msg : '失败：' + r.err, r.ok ? '' : 'bad');
+      if (r.ok && m.name === S.map){
+        const left = S.maps.filter(x => x.name !== m.name);
+        if (left.length) loadMap(left[0].name);
+      }
+      refreshMaps();
+    }, 'ghost xs'));
+    td.appendChild(bt);
+    tr.appendChild(td);
+    tb.appendChild(tr);
+  });
+}
+/* ---------------- 车端 ---------------- */
+async function carCheck(){
+  const r = await jget('/api/car/status');
+  const dot = $('carDot'), txt = $('carTxt');
+  if (!r.configured){
+    dot.className = 'dot idle'; txt.textContent = '未配置 car.json';
+    $('carBody').innerHTML = '<div class="mut">本机 <span class="mono">map_anno/car.json</span> 还没填车端 IP/账号，所以推送和拉取用不了；本地标注、导出都正常。</div>';
+    return;
+  }
+  dot.className = 'dot' + (r.online ? ' on' : '');
+  txt.textContent = r.host + (r.online ? ' 在线' : ' 连不上');
+  $('carBody').innerHTML = '<div class="mut">' + (r.online ? '可以推送/拉取地图。' : '车没开或不在同一网络。') + '</div>';
+  if (r.online) carList();
+}
+async function carList(){
+  const box = $('carBody');
+  box.innerHTML = '<div class="mut">读车端地图列表…</div>';
+  const r = await jget('/api/car/list');
+  if (!r.ok){ box.innerHTML = '<div class="mut">' + esc(r.err || '读不到') + '</div>'; return; }
+  box.innerHTML = '';
+  const pullRow = document.createElement('div'); pullRow.className = 'row';
+  const li = document.createElement('div'); li.style.width = '100%';
+  li.innerHTML = '<div class="mut" style="margin-bottom:4px">车上 ' + r.items.length + ' 张图（' + esc(r.ws) + '）</div>';
+  r.items.forEach(it => {
+    const row = document.createElement('div'); row.className = 'item';
+    row.innerHTML = '<span class="co">' + esc(it.remote) + ' · ' + Math.round(it.size / 1024) + ' kB · ' + esc(it.mtime) + '</span>';
+    row.appendChild(mkMini('拉取', async () => {
+      const rr = await jpost('/api/car/pull', {remote: it.remote, name: it.name});
+      toast(rr.ok ? rr.msg : '失败：' + rr.err, rr.ok ? '' : 'bad');
+      refreshMaps();
+    }));
+    li.appendChild(row);
+  });
+  box.appendChild(li);
+
+  const push = document.createElement('div'); push.className = 'row'; push.style.marginTop = '10px';
+  const folder = document.createElement('select');
+  [['src/racecar/map', 'src/racecar/map（nav 用的）'], ['src/racecar/maps', 'src/racecar/maps（备用）']].forEach(([v, t]) => {
+    const o = document.createElement('option'); o.value = v; o.textContent = t; folder.appendChild(o);
+  });
+  const tgt = document.createElement('input'); tgt.type = 'text'; tgt.value = 'test_map'; tgt.style.width = '110px';
+  push.appendChild(mkBtn('推送当前底图 →', async () => {
+    if (!confirm('把「' + S.map + '」推到车上覆盖 ' + tgt.value + '？\n（车上旧图会自动加时间戳备份）')) return;
+    const r2 = await jpost('/api/car/push', {map:S.map, folder:folder.value, target:tgt.value.trim()});
+    toast(r2.ok ? r2.msg : '失败：' + r2.err, r2.ok ? '' : 'bad');
+  }, 'sm'));
+  push.appendChild(tgt);
+  push.appendChild(folder);
+  box.appendChild(push);
+  box.appendChild(Object.assign(document.createElement('div'), {
+    className:'mut', style:'margin-top:6px',
+    textContent:'推完之后要重启车上的 nav 才会加载新图。'
+  }));
+}
+/* ---------------- 地图编辑 ---------------- */
+function segsFromAnno(){
+  const src = $('editSrc').value;
+  const out = [];
+  const pick = k => (S.anno[k] || []).forEach(p => out.push({x1:p.x1, y1:p.y1, x2:p.x2, y2:p.y2}));
+  if (src === 'baffles' || src === 'both') pick('baffles');
+  if (src === 'crosswalks' || src === 'both') pick('crosswalks');
+  return out;
+}
+async function doEdit(kind){
+  const segs = segsFromAnno();
+  let strokes = [];
+  if (kind === 'free'){
+    strokes = (S.anno.free_paint || []).map(s => s.points || []).filter(a => a.length > 1);
+    if (!strokes.length){ toast('先用「涂可通行」工具在地图上拖一笔', 'bad'); return; }
+  } else if (kind !== 'clean' && !segs.length){
+    toast('先标几条挡板/斑马线线段，再补墙', 'bad'); return;
+  }
+  const defName = {fill:'_wall', erase:'_clean', clean:'_nospot', free:'_free'}[kind];
+  let newName = $('editName').value.trim() || (S.map + defName);
+  const r = await jpost('/api/map/edit', {
+    kind, map:S.map, new:newName, segs, strokes,
+    width: parseFloat($('paintW').value) || 0.35,
+    clear_occ: $('cbClearOcc').checked,
+    thickness: parseFloat($('editThick').value) || 0.12,
+    max_size: 8
+  });
+  if (!r.ok){ toast('失败：' + r.err, 'bad'); return; }
+  if (!r.changed){ toast(r.msg); return; }
+  toast(r.msg, 'good');
+  await refreshMaps();
+  await loadMap(r.name);
+  $('lbDiff').style.display = 'inline-flex';
+  $('cbDiff').checked = true;
+  S.diff = true;
+  loadImage();
+  $('editName').value = '';
+}
+/* ---------------- 导出 ---------------- */
+function waypointRows(){
+  const w = S.anno.waypoints || [];
+  const rows = [];
+  for (let i = 0; i < w.length; i++){
+    const a = w[i];
+    let yaw;
+    if (w.length === 1) yaw = 0;
+    else if (i === w.length - 1){
+      const p = w[i - 1]; yaw = Math.atan2(a.y - p.y, a.x - p.x);
+    } else {
+      const n = w[i + 1]; yaw = Math.atan2(n.y - a.y, n.x - a.x);
+    }
+    rows.push([a.x.toFixed(4), a.y.toFixed(4),
+               Math.sin(yaw / 2).toFixed(6), Math.cos(yaw / 2).toFixed(6)].join(','));
+  }
+  return rows;
+}
+function showOut(txt, info){
+  $('out').textContent = txt;
+  $('expInfo').textContent = info || '';
+}
+async function copy(txt){
+  try { await navigator.clipboard.writeText(txt); return true; }
+  catch(e){
+    const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta);
+    ta.select(); let ok = false;
+    try { ok = document.execCommand('copy'); } catch(_){}
+    ta.remove(); return ok;
+  }
+}
+async function saveOut(name, ext, text){
+  const r = await jpost('/api/save', {name, ext, text});
+  toast(r.ok ? '存到 ' + r.file : '保存失败：' + r.err, r.ok ? 'good' : 'bad');
+  return r;
+}
+/* ---------------- 光标 / 提示 ---------------- */
+const wrap = $('mapwrap');
+const SVG_MOON = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+const SVG_SUN = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.2M12 19.8V22M2 12h2.2M19.8 12H22M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M19.1 4.9l-1.6 1.6M6.5 17.5l-1.6 1.6"/></svg>';
+function applyThemeIcon(){
+  const dark = document.documentElement.dataset.theme === 'dark';
+  $('btnTheme').innerHTML = dark ? SVG_SUN : SVG_MOON;
+  $('btnTheme').title = dark ? '切到浅色' : '切到深色';
+}
+function applyCursor(){
+  const t = S.tool;
+  wrap.classList.toggle('pan', t === 'pan');
+  if (t === 'pan') cv.style.cursor = 'grab';
+  else cv.style.cursor = t === 'erase' ? 'not-allowed' : (t === 'select' ? 'default' : 'crosshair');
+}
+function toolHint(){
+  const t = S.tool;
+  if (t === 'select') return '选择：点标注选中（右侧可改坐标），点空白取消选中';
+  if (t === 'erase') return '删除：点一下标注就删掉';
+  if (t === 'pan') return '拖动：按住地图拖着看（放大后尤其有用）';
+  const T = TYPES[BY_TOOL[t]];
+  if (T.kind === 'stroke') return T.label + '：按住在地图上拖一笔（灰色未知格会被涂成可通行）';
+  return T.kind === 'line' ? T.label + '：按住从起点拖到终点' : T.label + '：单击落点';
+}
+cv.addEventListener('mousedown', async e => {
+  if (e.button !== 0 || !S.meta) return;
+  if (S.tool === 'pan') return;
+  const [px, py] = evPx(e), [mx, my] = toMap(px, py);
+  const hit = hitTest(px, py);
+  if (S.tool === 'erase'){
+    if (hit) await delItem(hit.key, hit.idx);
+    return;
+  }
+  if (hit){
+    S.sel = {key:hit.key, idx:hit.idx}; S.hover = null;
+    pushHist();
+    S.drag = {key:hit.key, idx:hit.idx, part:hit.part,
+              moveAll: hit.part === 'body', startM:[mx, my],
+              orig: JSON.parse(JSON.stringify(S.anno[hit.key][hit.idx]))};
+    render(); renderLists(); renderSel();
+    return;
+  }
+  if (S.tool === 'select'){ S.sel = null; S.hover = null; render(); renderLists(); renderSel(); return; }
+  const key = BY_TOOL[S.tool];
+  if (!key) return;
+  pushHist();
+  if (TYPES[key].kind === 'stroke'){
+    S.draw = {stroke:true, pts:[[+mx.toFixed(3), +my.toFixed(3)]]};
+    S.sel = null;
+    render(); renderLists(); renderSel();
+    return;
+  }
+  if (TYPES[key].kind === 'line'){
+    const p = {x1:+mx.toFixed(3), y1:+my.toFixed(3), x2:+mx.toFixed(3), y2:+my.toFixed(3)};
+    S.anno[key].push(p);
+    S.draw = {key, idx:S.anno[key].length - 1};
+    S.sel = {key, idx:S.anno[key].length - 1};
+  } else {
+    let x = mx, y = my;
+    if (S.autoSnap){
+      const r = await jget('/api/snap', {map:S.map, x, y, want:0.30});
+      if (r.ok && r.pt){ x = r.pt.x; y = r.pt.y; }
+    }
+    const p = {x:+x.toFixed(3), y:+y.toFixed(3), clearance:null};
+    S.anno[key].push(p);
+    S.justAdded = true;
+    S.sel = {key, idx:S.anno[key].length - 1};
+    clearanceOf(p).then(() => { renderLists(); renderSel(); });
+  }
+  render(); renderLists(); renderSel();
+});
+cv.addEventListener('mousemove', e => {
+  if (!S.meta) return;
+  const [px, py] = evPx(e), [mx, my] = toMap(px, py);
+  if (S.draw){
+    if (S.draw.stroke){
+      const last = S.draw.pts[S.draw.pts.length - 1];
+      if (Math.hypot(mx - last[0], my - last[1]) >= 0.03) S.draw.pts.push([+mx.toFixed(3), +my.toFixed(3)]);
+      render(); return;
+    }
+    const p = S.anno[S.draw.key][S.draw.idx];
+    p.x2 = +mx.toFixed(3); p.y2 = +my.toFixed(3);
+    render(); return;
+  }
+  if (S.drag){
+    const d = S.drag, p = S.anno[d.key][d.idx], o = d.orig;
+    if (d.moveAll){
+      const dx = mx - d.startM[0], dy = my - d.startM[1];
+      if (TYPES[d.key].kind === 'stroke'){
+        p.points = (o.points || []).map(q => [+(q[0] + dx).toFixed(3), +(q[1] + dy).toFixed(3)]);
+      } else if (TYPES[d.key].kind === 'line'){
+        p.x1 = +(o.x1 + dx).toFixed(3); p.y1 = +(o.y1 + dy).toFixed(3);
+        p.x2 = +(o.x2 + dx).toFixed(3); p.y2 = +(o.y2 + dy).toFixed(3);
+      } else {
+        p.x = +(o.x + dx).toFixed(3); p.y = +(o.y + dy).toFixed(3);
+      }
+    } else if (d.part === 'a'){ p.x1 = +mx.toFixed(3); p.y1 = +my.toFixed(3); }
+    else if (d.part === 'b'){ p.x2 = +mx.toFixed(3); p.y2 = +my.toFixed(3); }
+    render(); renderSel(); return;
+  }
+  const hit = S.tool === 'pan' ? null : hitTest(px, py);
+  const sameHover = (!S.hover && !hit) || (S.hover && hit && S.hover.key === hit.key && S.hover.idx === hit.idx);
+  if (!sameHover){ S.hover = hit ? {key:hit.key, idx:hit.idx} : null; render(); }
+  if (S.tool !== 'pan') cv.style.cursor = hit ? (S.tool === 'erase' ? 'not-allowed' : 'pointer') : 'crosshair';
+  clearTimeout(S.readT);
+  S.readT = setTimeout(async () => {
+    const c = await jget('/api/clear', {map:S.map, x:mx, y:my});
+    $('readout').textContent = 'x = ' + fx(mx) + '  y = ' + fx(my) +
+      '    离最近障碍/未知 ' + (c.clearance === null ? '（地图外）' : fx(c.clearance) + ' m') +
+      '    格子值 ' + (c.cell === null ? '—' : c.cell);
+  }, 130);
+});
+window.addEventListener('mouseup', async () => {
+  if (S.draw && S.draw.stroke){
+    const pts = S.draw.pts; S.draw = null;
+    let L = 0;
+    for (let j = 1; j < pts.length; j++) L += Math.hypot(pts[j][0] - pts[j - 1][0], pts[j][1] - pts[j - 1][1]);
+    if (pts.length < 2 || L < 0.10){
+      toast('这一笔太短了，没记下来');
+      render(); renderLists(); renderSel(); return;
+    }
+    S.anno.free_paint.push({points:pts});
+    S.sel = {key:'free_paint', idx:S.anno.free_paint.length - 1};
+    toast('涂抹记下了（' + fx(L) + ' m，' + pts.length + ' 个点）——去「地图管理 → 涂抹可通行」写进地图');
+    render(); renderLists(); renderSel(); touch(); return;
+  }
+  if (S.draw){
+    const k = S.draw.key, idx = S.draw.idx, p = S.anno[k][idx];
+    if (Math.hypot(p.x2 - p.x1, p.y2 - p.y1) < 0.15){
+      S.anno[k].splice(idx, 1); S.sel = null;
+      toast('线段太短了，没记下来');
+    } else {
+      S.sel = {key:k, idx};
+      toast(TYPES[k].label + ' 记下了（' + fx(Math.hypot(p.x2 - p.x1, p.y2 - p.y1)) + ' m）');
+    }
+    S.draw = null; render(); renderLists(); renderSel(); touch(); return;
+  }
+  if (S.drag){
+    const d = S.drag; S.drag = null;
+    const p = S.anno[d.key][d.idx];
+    if (TYPES[d.key].kind === 'point') await clearanceOf(p);
+    render(); renderLists(); renderSel(); touch(); return;
+  }
+  if (S.justAdded){ S.justAdded = false; touch(); }
+});
+cv.addEventListener('contextmenu', async e => {
+  e.preventDefault();
+  const [px, py] = evPx(e);
+  const hit = hitTest(px, py);
+  if (hit) await delItem(hit.key, hit.idx);
+});
+/* 拖动工具：按住地图平移（滚轮也能滚；放大后靠它挪视野） */
+let panDrag = null;
+wrap.addEventListener('mousedown', e => {
+  if (S.tool !== 'pan' || e.button !== 0) return;
+  e.preventDefault();
+  panDrag = {x:e.clientX, y:e.clientY, sl:wrap.scrollLeft, st:wrap.scrollTop};
+  wrap.classList.add('grabbing');
+  cv.style.cursor = 'grabbing';
+});
+window.addEventListener('mousemove', e => {
+  if (!panDrag) return;
+  wrap.scrollLeft = panDrag.sl - (e.clientX - panDrag.x);
+  wrap.scrollTop = panDrag.st - (e.clientY - panDrag.y);
+});
+window.addEventListener('mouseup', () => {
+  if (panDrag){ panDrag = null; wrap.classList.remove('grabbing'); if (S.tool === 'pan') cv.style.cursor = 'grab'; }
+});
+function zoomLabel(){ $('btnZoom').textContent = (Math.round(S.scale * 100) / 100) + '×'; }
+function setScale(s, ax, ay){
+  const wrap = $('mapwrap');
+  const ns = Math.max(ZMIN, Math.min(ZMAX, s));
+  if (Math.abs(ns - S.scale) < 1e-4) return;
+  // 以 (ax, ay)（相对容器左上角）为锚点：缩放前后，这个点下面的地图位置不动
+  const vx = (ax === undefined) ? wrap.clientWidth / 2 : ax;
+  const vy = (ay === undefined) ? wrap.clientHeight / 2 : ay;
+  const mx = (wrap.scrollLeft + vx) / S.scale;
+  const my = (wrap.scrollTop + vy) / S.scale;
+  S.scale = ns;
+  render();
+  wrap.scrollLeft = mx * ns - vx;
+  wrap.scrollTop = my * ns - vy;
+  zoomLabel();
+}
+function fitScale(){
+  const wrap = $('mapwrap'), m = S.meta;
+  if (!m) return;
+  const s = Math.min((wrap.clientWidth - 10) / m.w, (wrap.clientHeight - 10) / m.h);
+  S.scale = Math.max(ZMIN, Math.min(ZMAX, s));
+  render();
+  wrap.scrollLeft = Math.max(0, (m.w * S.scale - wrap.clientWidth) / 2);
+  wrap.scrollTop = Math.max(0, (m.h * S.scale - wrap.clientHeight) / 2);
+  zoomLabel();
+}
+/* 滚轮/触控板：Ctrl(或捏合) = 自由比例缩放，锚在指针处；普通滚动 = 平滑平移 */
+$('mapwrap').addEventListener('wheel', e => {
+  const wrap = $('mapwrap');
+  if (e.ctrlKey || e.metaKey){
+    e.preventDefault();
+    const r = wrap.getBoundingClientRect();
+    const k = e.deltaMode === 1 ? 0.05 : 0.0022;
+    let f = Math.exp(-e.deltaY * k);
+    f = Math.max(0.5, Math.min(2, f));
+    setScale(S.scale * f, e.clientX - r.left, e.clientY - r.top);
+    return;
+  }
+  e.preventDefault();
+  const mul = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? wrap.clientHeight : 1);
+  if (e.shiftKey){
+    wrap.scrollLeft += e.deltaY * mul;
+  } else {
+    wrap.scrollLeft += e.deltaX * mul;
+    wrap.scrollTop += e.deltaY * mul;
+  }
+}, {passive:false});
+/* 触摸屏：两指捏合 = 缩放 + 平移（单指仍然交给工具的鼠标事件，可以正常落点/涂抹/拖图） */
+let pinch = null;
+const touchDist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+function touchMid(t, r){
+  return [(t[0].clientX + t[1].clientX) / 2 - r.left, (t[0].clientY + t[1].clientY) / 2 - r.top];
+}
+$('mapwrap').addEventListener('touchstart', e => {
+  if (e.touches.length !== 2) return;
+  e.preventDefault();
+  const r = $('mapwrap').getBoundingClientRect();
+  const [cx, cy] = touchMid(e.touches, r);
+  pinch = {d:touchDist(e.touches), cx, cy};
+  S.draw = null; S.drag = null;          // 捏合开始时放弃手上这一笔
+}, {passive:false});
+$('mapwrap').addEventListener('touchmove', e => {
+  if (!pinch || e.touches.length !== 2) return;
+  e.preventDefault();
+  const wrap = $('mapwrap'), r = wrap.getBoundingClientRect();
+  const d = touchDist(e.touches);
+  const [cx, cy] = touchMid(e.touches, r);
+  if (pinch.d > 12 && d > 12) setScale(S.scale * (d / pinch.d), cx, cy);
+  wrap.scrollLeft += cx - pinch.cx;      // 两指一起挪 = 平移
+  wrap.scrollTop += cy - pinch.cy;
+  pinch = {d, cx, cy};
+}, {passive:false});
+$('mapwrap').addEventListener('touchend', e => { if (e.touches.length < 2) pinch = null; });
+$('mapwrap').addEventListener('touchcancel', () => { pinch = null; });
+document.addEventListener('keydown', e => {
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+  if (e.ctrlKey && e.key.toLowerCase() === 'z'){ e.preventDefault(); undo(); return; }
+  if (e.ctrlKey && e.key.toLowerCase() === 's'){ e.preventDefault(); saveAnno().then(() => toast('已保存')); return; }
+  if (e.key === 'Escape'){ S.sel = null; render(); renderLists(); renderSel(); return; }
+  if (e.key === 'Delete' || e.key === 'Backspace'){
+    if (S.sel){ e.preventDefault(); delItem(S.sel.key, S.sel.idx); }
+  }
+});
+/* 顶部/工具条 */
+document.querySelectorAll('#toolSeg button').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('#toolSeg button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    S.tool = b.dataset.tool;
+    S.hover = null;
+    applyCursor();
+    render();
+    $('readout').textContent = toolHint();
+  };
+});
+document.querySelectorAll('.nav button').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('.nav button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    const t = b.dataset.t;
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('on'));
+    $('p-' + t).classList.add('on');
+    $('topTitle').textContent = b.textContent.replace(/^\S+\s*/, '');
+    if (t === 'map') refreshMaps();
+    if (t === 'exp') renderLists();
+  };
+});
+$('mapSel').onchange = e => loadMap(e.target.value);
+$('btnSave').onclick = () => saveAnno().then(() => toast('已保存', 'good'));
+$('btnUndo').onclick = () => undo();
+$('btnTheme').onclick = () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('annoTheme', next); } catch(e){}
+  applyThemeIcon();
+};
+$('upFile').onchange = () => {
+  const f = $('upFile').files[0];
+  $('upName').textContent = f ? f.name : '未选择文件';
+  $('upName').title = f ? f.name : '';
+};
+$('cbTint').onchange = e => { S.tint = e.target.checked; loadImage(); };
+$('cbGrid').onchange = e => { S.grid = e.target.checked; render(); };
+$('cbNums').onchange = e => { S.nums = e.target.checked; render(); };
+$('cbRoute').onchange = e => {
+  S.route = e.target.checked;
+  if (S.route) S.repKey = '';        // 重新拉一次
+  render(); renderRouteInfo();
+};
+$('cbAutoSnap').onchange = e => { S.autoSnap = e.target.checked; };
+$('cbDiff').onchange = e => { S.diff = e.target.checked; loadImage(); };
+$('btnZoomIn').onclick = () => setScale(S.scale * 1.25);
+$('btnZoomOut').onclick = () => setScale(S.scale / 1.25);
+$('btnZoom').onclick = () => { fitScale(); toast('已适应窗口（' + (Math.round(S.scale * 100) / 100) + '×）'); };
+$('btnReloadMaps').onclick = () => refreshMaps().then(() => toast('列表已刷新'));
+$('btnCopyAnno').onclick = async () => {
+  const dst = $('copyTo').value;
+  if (!dst){ toast('没有别的图可以复制到（先另存为一张）', 'bad'); return; }
+  if (!confirm('把「' + S.map + '」的标注覆盖到「' + dst + '」？')) return;
+  await saveAnno();
+  const r = await jpost('/api/anno?map=' + encodeURIComponent(dst), S.anno);
+  toast(r.ok ? '已复制 ' + (r.count || 0) + ' 个标注到 ' + dst : '失败：' + r.err, r.ok ? 'good' : 'bad');
+  refreshMaps();
+};
+$('btnUpload').onclick = async () => {  const f = $('upFile').files[0];
+  if (!f){ toast('先选个 .pgm 或 .yaml 文件', 'bad'); return; }
+  const ext = f.name.split('.').pop().toLowerCase();
+  const name = f.name.replace(/\.[^.]+$/, '');
+  const r = await api('/api/map/upload?name=' + encodeURIComponent(name) + '&ext=' + ext,
+                      {method:'POST', body:f});
+  toast(r.ok ? r.msg : '失败：' + r.err, r.ok ? 'good' : 'bad');
+  refreshMaps();
+};
+$('btnFill').onclick = () => doEdit('fill');
+$('btnErase').onclick = () => doEdit('erase');
+$('btnClean').onclick = () => doEdit('clean');
+$('btnFree').onclick = () => doEdit('free');
+$('paintW').onchange = e => { S.paintW = parseFloat(e.target.value) || 0.35; render(); };
+$('btnCarCheck').onclick = () => carCheck();
+$('btnCsv').onclick = async () => {
+  const rows = waypointRows();
+  if (!rows.length){ toast('还没有路径点', 'bad'); return; }
+  const txt = rows.join('\n');
+  showOut(txt, rows.length + ' 个路径点');
+  toast(await copy(txt) ? 'CSV 已复制（' + rows.length + ' 行）' : '复制失败，手动从下面框里拷', 'good');
+};
+$('btnCsvSave').onclick = async () => {
+  const rows = waypointRows();
+  if (!rows.length){ toast('还没有路径点', 'bad'); return; }
+  await saveOut(S.map + '_waypoints', 'csv', rows.join('\n'));
+};
+$('btnJson').onclick = async () => {
+  const txt = JSON.stringify(S.anno, null, 1);
+  showOut(txt, '全部标注');
+  toast(await copy(txt) ? 'JSON 已复制' : '复制失败，手动从下面框里拷', 'good');
+};
+$('btnJsonSave').onclick = () => saveOut(S.map + '_anno', 'json', JSON.stringify(S.anno, null, 1));
+$('btnDownload').onclick = () => {
+  const blob = new Blob([JSON.stringify(S.anno, null, 1)], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = S.map + '_anno.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+/* ---------------- 启动 ---------------- */
+(async () => {
+  applyThemeIcon();
+  applyCursor();
+  $('readout').textContent = toolHint();
+  try {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', ev => {
+      if (!localStorage.getItem('annoTheme')){
+        document.documentElement.dataset.theme = ev.matches ? 'dark' : 'light';
+        applyThemeIcon();
+      }
+    });
+  } catch(e){}
+  const v = await jget('/api/version');
+  if (!v.ok){ toast('后端没起来', 'bad'); return; }
+  const r = await refreshMaps();
+  if (!S.maps.length){
+    toast('maps/ 里还没有地图文件，先放一张 .pgm 进去', 'bad');
+    return;
+  }
+  await loadMap(S.maps[0].name);
+  if (!r.car_configured){ $('carTxt').textContent = '未配置'; }
+  carCheck();
+})();
+</script>
+</body>
+</html>
