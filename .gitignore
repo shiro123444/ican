@@ -38,8 +38,6 @@ xquant/*.whl
 Thumbs.db
 desktop.ini
 
-# STM32 课件中文原件（只留本机对照）
-docs/stm32/_zh/
 
 # 跑车过程的原始记录（要留就把关键几行贴进 md）
 map_anno/out/follow_*.csv

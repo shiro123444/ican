@@ -1,0 +1,103 @@
+
+实验五十八 串口通信原理和示例
+实验目的
+串口通信讲解
+配置工程
+串口控制LED
+烧录测试
+实验内容
+串口通信讲解
+配置工程
+串口控制LED
+烧录测试
+实验仪器
+计算机（Windows即可）          一台
+STM32开发板
+STLINK下载器
+实验原理
+无
+实验步骤
+	串口通信讲解
+STM32 串口通信是指通过 STM32 微控制器上的串行通信接口（USART 或 UART）进行数据传输的过程。广泛应用于嵌入式系统中，用于实现与外部设备（如传感器、显示器、PC 等）的数据交换。串口通信基础串口通信是一种异步通信方式，其数据包由以下部分组成：
+起始位：数据包的开始，通常为一个逻辑0。
+数据位：要传输的实际数据，长度可以是5、6、7或8位。
+校验位（可选）：用于错误检测，可以是奇校验、偶校验或无校验。
+停止位：数据包的结束，可以是1、1.5或2个逻辑1。
+波特率：串口通信的速率
+
+	配置工程
+
+串口1配置
+
+	串口控制LED
+添加代码：
+// 定义一个接收缓冲区，用于存储接收到的数据
+uint8_t ReBuff[10];               						      
+// 定义一个接收标志位，0表示未开始接收，1表示正在接收
+uint8_t receiving = 0;
+
+	HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff,1);  
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+    // 判断是否是USART1中断
+    if(huart->Instance == USART1)
+    {
+        // 判断是否正在接收数据
+        if(receiving)                                                                                           
+        {                                           
+                // 校验尾部标志
+                if(ReBuff[2] == 0x55)                                                                          
+                {
+                    // 切换LED P
+                    HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);                                                    
+                    // 回传接收到的数据
+                    HAL_UART_Transmit_IT(&huart1, (uint8_t *)&ReBuff, 3);                                      
+                    // 清除接收标志位，准备接收下一帧数据
+                    receiving = 0;                                                                            
+                    HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1);                                       
+                }                                                                                              
+                else 
+                {
+                    // 校验尾部标志不正确，重新开始接收
+                    receiving = 0;
+                    HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1); 
+                }
+            
+        }
+        else
+        {
+            // 如果不在接收状态，判断是否收到帧头
+            if(ReBuff[0] == 0xAA)                                                                             
+            {
+                // 如果收到帧头，开始接收数据
+                receiving = 1;                                                                                
+                HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff + 1, 2);
+            }
+            else
+            {
+                // 如果没有收到帧头，继续等待帧头
+                HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1);
+            }
+        }       
+    }
+}
+
+	烧录测试
+烧录
+
+串口连接
+插上串口1数据线，另一端连到电脑发现：
+
+拔掉串口1数据线，另一端连到电脑发现：
+
+即串口号识别为COM14。
+
+测试
+打开串口调试助手：
+
+点击发送后：
+
+再发送一次：
+
+

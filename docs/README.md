@@ -1,22 +1,23 @@
 # docs — 项目文档
 
-## STM32 实验课件（英译）
+## STM32 实验课件
 
-`stm32/` 是厂商 STM32 课件的英译版，覆盖本车下位机的关键部分：串口、独立看门狗、舵机、电机（电调）。
+`stm32/` 是厂商 STM32 课件，覆盖本车下位机的关键部分：串口、独立看门狗、舵机、电机（电调）。
 
-- 每课两份：`*-lesson.md` 是教师教案（教案），`*-lab.md` 是学生实验文档（实验文档/实验原理）。
+- `stm32/zh/` —— **厂商中文原件**，文件名保持原样（`实验三十八 串口通信原理讲解，串口发送数据演示__教案.txt`）。
+- `stm32/en/` —— 英文译本，文件名统一成 `expNN-topic-{lesson|lab}.md`，方便检索和对外分享。
+- 每课两份：`*-lesson` 是教师教案（教案），`*-lab` 是学生实验文档（实验文档 / 实验原理）。
 - **代码、寄存器名、帧格式（`AA … 55`）、校验和、PWM 中值 1500、±500 / ±30 等数值全部原样保留**，只翻散文和注释。
 - 原文是从 `.docx` 抽出的纯文本，**图片没有带过来**；需要看图请查厂商资料包里的同名 docx。
-- 原中文文本保留在 `stm32/_zh/`，只在本机，不入库。
 
-| 课次 | 主题 | 教案 | 实验文档 |
+| 课次 | 主题 | 中文原件 | 英译（教案 / 实验） |
 |---|---|---|---|
-| 38 | 串口通信原理、串口发送数据 | [exp38-uart-tx-lesson.md](stm32/exp38-uart-tx-lesson.md) | [exp38-uart-tx-principles.md](stm32/exp38-uart-tx-principles.md) |
-| 40 | 独立看门狗（IWDG）原理 | [exp40-iwdg-lesson.md](stm32/exp40-iwdg-lesson.md) | [exp40-iwdg-lab.md](stm32/exp40-iwdg-lab.md) |
-| 41 | 串口接收 ROS 上位机数据 | [exp41-uart-rx-from-ros-lesson.md](stm32/exp41-uart-rx-from-ros-lesson.md) | [exp41-uart-rx-from-ros-lab.md](stm32/exp41-uart-rx-from-ros-lab.md) |
-| 42 | 舵机控制 | [exp42-servo-lesson.md](stm32/exp42-servo-lesson.md) | [exp42-servo-lab.md](stm32/exp42-servo-lab.md) |
-| 43 | 电机控制（无刷 + 电调） | [exp43-motor-lesson.md](stm32/exp43-motor-lesson.md) | [exp43-motor-lab.md](stm32/exp43-motor-lab.md) |
-| 44 | 加入看门狗代码 | [exp44-iwdg-code-lesson.md](stm32/exp44-iwdg-code-lesson.md) | [exp44-iwdg-code-lab.md](stm32/exp44-iwdg-code-lab.md) |
+| 38 | 串口通信原理、串口发送数据 | `zh/实验三十八 …__教案.txt` / `__实验原理.txt` | [lesson](stm32/en/exp38-uart-tx-lesson.md) / [principles](stm32/en/exp38-uart-tx-principles.md) |
+| 40 | 独立看门狗（IWDG）原理 | `zh/实验四十 …__教案.txt` / `__实验文档.txt` | [lesson](stm32/en/exp40-iwdg-lesson.md) / [lab](stm32/en/exp40-iwdg-lab.md) |
+| 41 | 串口接收 ROS 上位机数据 | `zh/实验四十一 …__教案.txt` / `__实验文档.txt` | [lesson](stm32/en/exp41-uart-rx-from-ros-lesson.md) / [lab](stm32/en/exp41-uart-rx-from-ros-lab.md) |
+| 42 | 舵机控制 | `zh/实验四十二 …__教案.txt` / `__实验文档.txt` | [lesson](stm32/en/exp42-servo-lesson.md) / [lab](stm32/en/exp42-servo-lab.md) |
+| 43 | 电机控制（无刷 + 电调） | `zh/实验四十三 …__教案.txt` / `__实验文档.txt` | [lesson](stm32/en/exp43-motor-lesson.md) / [lab](stm32/en/exp43-motor-lab.md) |
+| 44 | 加入看门狗代码 | `zh/实验四十四 …__教案.txt` / `__实验文档.txt` | [lesson](stm32/en/exp44-iwdg-code-lesson.md) / [lab](stm32/en/exp44-iwdg-code-lab.md) |
 
 > 课次编号有两套：目录名用「实验三十八/四十/四十一…」，而实验文档正文的标题是「实验五十八/六十/六十一…」。两者是同一批课件，按目录名的编号索引即可。
 > 实验 39（看门狗之前的定时器/中断课）不在本次抽取的 6 课里。

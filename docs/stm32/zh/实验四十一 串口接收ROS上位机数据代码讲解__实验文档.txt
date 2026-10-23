@@ -1,0 +1,208 @@
+
+实验六十一 串口接收ROS命令
+实验目的
+ROS发送串口指令解析
+串口接收中断解析
+编写代码
+烧录测试
+实验内容
+ROS发送串口指令解析
+串口接收中断解析
+编写代码
+烧录测试
+实验仪器
+计算机（Windows即可）          一台
+STM32开发板
+STLINK下载器
+实验原理
+无
+实验步骤
+	ROS发送串口指令解析
+通信协议
+
+具体数据格式为：AA 01 01 01 01 04 55
+
+测试
+烧录底板代码：
+
+然后使用串口调试发送命令：
+
+每发送一次，灯的亮灭随之翻转，因为：
+
+	串口接收中断解析
+代码
+// 串口接收中断回调函数
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+	// 判断是否是USART1中断
+	if(huart->Instance == USART1)
+	{
+		// 判断是否正在接收数据
+		if(receiving)														   
+		{
+			// 计算校验和
+			uint8_t check = 0;
+			check = ReBuff[1] + ReBuff[2] + ReBuff[3] + ReBuff[4];										
+			// 校验和正确
+			if(check == ReBuff[5])					
+			{
+				// 从接收缓冲区中提取PWM值
+				ESC_PWM = ReBuff[1] + ReBuff[2] * 256;	
+				Steer_PWM = ReBuff[3] + ReBuff[4] * 256;				
+			
+				// 校验尾部标志
+				if(ReBuff[6] == 0x55)					
+				{
+					// 判断当前操作模式
+					if(operationMode == 0)
+					{
+						// 更新对应的PWM值
+						__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, ESC_PWM);           
+						__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, Steer_PWM);         
+					}
+					// 切换LED PB1
+					HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);                             
+					// 回传接收到的数据
+					HAL_UART_Transmit_IT(&huart1, (uint8_t *)&ReBuff, 7);									
+					// 清除接收标志位，准备接收下一帧数据
+					receiving = 0;														
+					HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1); 						
+				}		
+				else 
+				{
+					// 校验尾部标志不正确，重新开始接收
+					receiving = 0;
+					HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1); 
+				}
+			}
+			else 
+			{
+				// 校验和不正确，重新开始接收
+				receiving = 0;
+				HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1); 
+			}
+		
+		}
+		else
+		{
+			// 如果不在接收状态，判断是否收到帧头
+			if(ReBuff[0] == 0xAA)						
+			{
+				// 如果收到帧头，开始接收数据
+				receiving = 1;														
+				HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff + 1, 6);
+			}
+			else
+			{
+				// 如果没有收到帧头，继续等待帧头
+				HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1);
+			}
+		}		
+	}
+}
+	配置工程和代码
+Cubemx配置
+新建USART_car工程，配置好SYS、RCC、LED、CLOCK：
+
+配置串口：
+
+其他：
+
+Keil
+	// 定义接收缓冲区，用于存储接收到的数据
+	uint8_t ReBuff[10];               						
+	// 定义PWM初始值都设置为中值
+	uint16_t ESC_PWM = 1500;          
+	uint16_t Steer_PWM = 1500;  
+	// 定义接收标志位 0表示未开始接收，1表示正在接收
+	uint8_t receiving = 0;   
+
+  // 初始化串口接收中断
+	HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff,1); 
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+	// 判断是否是USART1中断
+	if(huart->Instance == USART1)
+	{
+		// 判断是否正在接收数据
+		if(receiving)														   
+		{
+			// 计算校验和
+			uint8_t check = 0;
+			check = ReBuff[1] + ReBuff[2] + ReBuff[3] + ReBuff[4];										
+			// 校验和正确
+			if(check == ReBuff[5])					
+			{
+				// 从接收缓冲区中提取PWM值
+				ESC_PWM = ReBuff[1] + ReBuff[2] * 256;	
+				Steer_PWM = ReBuff[3] + ReBuff[4] * 256;				
+			
+				// 校验尾部标志
+				if(ReBuff[6] == 0x55)					
+				{
+
+   
+					// 打印对应的PWM值
+					char pwm_str[10];
+					sprintf(pwm_str, "ESC_PWM:%u\r\n", ESC_PWM);
+					HAL_UART_Transmit(&huart1, (uint8_t *)pwm_str, strlen(pwm_str), HAL_MAX_DELAY);
+					
+
+					sprintf(pwm_str, "Steer_PWM:%u\r\n", Steer_PWM);
+					HAL_UART_Transmit(&huart1, (uint8_t *)pwm_str, strlen(pwm_str), HAL_MAX_DELAY);
+					
+					// 切换LED PB1
+					HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13); 
+					
+					// 回传接收到的数据
+//					HAL_UART_Transmit_IT(&huart1, (uint8_t *)&ReBuff, 7);									
+					// 清除接收标志位，准备接收下一帧数据
+					receiving = 0;														
+					HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1); 						
+				}		
+				else 
+				{
+					// 校验尾部标志不正确，重新开始接收
+					receiving = 0;
+					HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1); 
+				}
+			}
+			else 
+			{
+				// 校验和不正确，重新开始接收
+				receiving = 0;
+				HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1); 
+			}
+		
+		}
+		else
+		{
+			// 如果不在接收状态，判断是否收到帧头
+			if(ReBuff[0] == 0xAA)						
+			{
+				// 如果收到帧头，开始接收数据
+				receiving = 1;														
+				HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff + 1, 6);
+			}
+			else
+			{
+				// 如果没有收到帧头，继续等待帧头
+				HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1);
+			}
+		}		
+	}
+}
+
+编译：
+
+	烧录测试
+烧录
+
+测试
+
+蓝灯每次发送会随之翻转亮灭，就不展示了。
+
+AA 01 08 02 02 0D 55
+
+

@@ -1,0 +1,72 @@
+
+实验六十二 舵机控制实现
+实验目的
+了解舵机
+配置工程
+编写代码
+烧录测试
+实验内容
+了解舵机
+配置工程
+编写代码
+烧录测试
+实验仪器
+计算机（Windows即可）          一台
+STM32开发板
+STLINK下载器
+实验原理
+无
+实验步骤
+	了解舵机
+舵机(Servo)是在程序的控制下，在一定范围内连续改变输出轴角度并保持的电机系统。即舵机只支持在一定角度内转动，无法像普通直流电机按圈转；其主要控制物体的转动并保持（机器人关节、转向机构）。适用于位置角度经常变化的场合。舵机外形如下图所示：
+
+组成
+舵机主要由几个部分组成：外壳、舵盘、直流电机、减速齿轮组、位置反馈器、控制电路等；结构示意图如下图所示：
+
+控制原理
+
+舵机转动的角度与脉宽在0.5ms~2.5ms的区间内呈线性关系。舵机有90°、180°、270°、360°最大转角，这里以180°舵机为例来说明脉冲宽度和角度的关系，其他角度舵机参考具体参数，180°舵机周期为20ms时的脉宽和转角关系如下图：
+
+接线
+
+	配置工程
+新建PWM_SERVO工程
+
+基础配置略，可参考实验四十三：
+配置PWM引脚
+
+	编写代码
+	// 定义PWM初始值都设置为中值       
+	uint16_t Steer_PWM = 1500; 
+
+    // 启动定时器2的通道2 PWM模式
+	HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_2); 
+
+	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, Steer_PWM); 
+  /* USER CODE END 2 */
+
+  /* Infinite loop */
+  /* USER CODE BEGIN WHILE */
+  while (1)
+  {
+		
+		__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, Steer_PWM+500);
+		HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_SET);
+		HAL_Delay(2000);
+//		__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, Steer_PWM);
+//		HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);
+//		HAL_Delay(2000);		
+		__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, Steer_PWM-500);
+		HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);
+		HAL_Delay(2000);			
+		
+    /* USER CODE END WHILE */
+
+    /* USER CODE BEGIN 3 */
+  }
+
+		烧录测试	
+烧录略。
+将舵机的EMC线接好，然后把车架起来，给无人车通电，观察前轮转向工作状态：
+
+

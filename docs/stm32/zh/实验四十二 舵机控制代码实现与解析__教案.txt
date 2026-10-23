@@ -1,0 +1,82 @@
+
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+4
+授课题目（教学章、节或主题）：
+舵机控制实现
+
+一、教学目标
+了解舵机
+配置工程
+编写代码
+烧录测试
+二、教学重点及难点
+重点：了解舵机和配置工程
+难点：编写代码和烧录测试
+三、教学方法：
+实验法、启发式教学
+教学用具：
+计算机   STM32开发板   STLINK下载器
+五、教学过程设计
+活动一：了解舵机
+舵机(Servo)是在程序的控制下，在一定范围内连续改变输出轴角度并保持的电机系统。即舵机只支持在一定角度内转动，无法像普通直流电机按圈转；其主要控制物体的转动并保持（机器人关节、转向机构）。适用于位置角度经常变化的场合。舵机外形如下图所示：
+
+1.组成
+舵机主要由几个部分组成：外壳、舵盘、直流电机、减速齿轮组、位置反馈器、控制电路等；结构示意图如下图所示：
+
+2.控制原理
+
+舵机转动的角度与脉宽在0.5ms~2.5ms的区间内呈线性关系。舵机有90°、180°、270°、360°最大转角，这里以180°舵机为例来说明脉冲宽度和角度的关系，其他角度舵机参考具体参数，180°舵机周期为20ms时的脉宽和转角关系如下图：
+
+3.接线
+
+活动二：配置工程
+1.新建PWM_SERVO工程
+
+基础配置略，可参考实验四十三：
+
+2.配置PWM引脚
+
+活动三：编写代码
+	// 定义PWM初始值都设置为中值       
+	uint16_t Steer_PWM = 1500; 
+
+    // 启动定时器2的通道2 PWM模式
+	HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_2); 
+	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, Steer_PWM); 
+  /* USER CODE END 2 */
+  /* Infinite loop */
+  /* USER CODE BEGIN WHILE */
+  while (1)
+  {		
+		__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, Steer_PWM+500);
+		HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_SET);
+		HAL_Delay(2000);
+//		__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, Steer_PWM);
+//		HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);
+//		HAL_Delay(2000);		
+		__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, Steer_PWM-500);
+		HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);
+		HAL_Delay(2000);			
+    /* USER CODE END WHILE */
+    /* USER CODE BEGIN 3 */
+
+活动四：烧录测试	
+烧录略。
+将舵机的EMC线接好，然后把车架起来，给无人车通电，观察前轮转向工作状态：
+
+课后小结： 
+   回顾本节课主要内容并归纳总结
+六、板书设计
+舵机控制实现
+了解舵机                 配置工程
+编写代码                 烧录测试
+七、课后作业练习
+自己练习编写代码和配置工程
+八、教学反思
+	这节课条理清晰，节奏紧凑
+
+

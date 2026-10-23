@@ -72,7 +72,7 @@ pc\deploy.ps1 -Go -Check
 | `docs/K1性能调优速查.md` | 板子层面的 CPU / 内存 / 温度 / 串口调优 |
 | `docs/红绿灯识别调参速查.md` | YOLO 训推、HSV 调参、`/road_perception` 约定 |
 | `docs/资料包内容地图.md` | 厂商资料包里有什么、该看哪个 |
-| `docs/stm32/` | 厂商 STM32 实验课件（英译，见 `docs/README.md`） |
+| `docs/stm32/` | 厂商 STM32 实验课件：`zh/` 中文原件、`en/` 英译（见 `docs/README.md`） |
 | `map_anno/使用说明.md` | 标注工具用法、目录、地图清单 |
 | `map_anno/跑车流程.md` | 连车后的完整操作步骤与判定标准 |
 | `map_anno/进度交接.md` | 当前的定位/循迹方案与踩过的坑 |
