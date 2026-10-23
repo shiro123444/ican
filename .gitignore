@@ -1,0 +1,45 @@
+# ---- 本机凭据（模板是 map_anno/car.example.json）----
+map_anno/car.json
+
+# ---- 运行期产物 ----
+*.log
+*.log.out
+*.pid
+__pycache__/
+*.pyc
+map_anno/serve.log
+
+# ---- 自动备份 / 回收站 ----
+map_anno/trash/
+*.bak
+*.bak_*
+.bak_*
+
+# ---- 生成物（都能重跑出来）----
+map_anno/out/*.log
+map_anno/out/scan_*.json
+map_anno/out/*.png
+map_anno/_selftest/*.png
+预览_*.png
+预览_*.pgm
+map_preview_*.png
+车头画面_*.jpg
+_scratch/
+
+# ---- 数据集：走别的途径传，不进 git ----
+xquant/data/Calib/
+xquant/quant_out/
+xquant/*.onnx
+xquant/*.whl
+
+# ---- 本机环境 ----
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# STM32 课件中文原件（只留本机对照）
+docs/stm32/_zh/
+
+# 跑车过程的原始记录（要留就把关键几行贴进 md）
+map_anno/out/follow_*.csv

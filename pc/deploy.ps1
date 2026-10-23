@@ -1,0 +1,86 @@
+# pc/deploy.ps1 —— 把 car/ 下所有文件部署到车端 ~/racecar/（扁平，不多一层目录）
+#
+#   pc\deploy.ps1                只列要传的文件（不传）
+#   pc\deploy.ps1 -Go            真传
+#   pc\deploy.ps1 -Go -Check     传完在车上跑一遍 deploy_check.sh
+#   pc\deploy.ps1 -Go -Only racecar_web.py,racecar_ui.html   只传指定文件（改前端的常用姿势）
+#
+# 连接信息读 map_anno\car.json（与标注工具共用一份）；字段见 car.example.json。
+param(
+    [switch]$Go,
+    [switch]$Check,
+    [string[]]$Only,
+    [string]$CarJson = (Join-Path (Split-Path -Parent $PSScriptRoot) "map_anno\car.json")
+)
+
+$ErrorActionPreference = "Stop"
+$here = $PSScriptRoot
+$root = Split-Path -Parent $here
+$src = Join-Path $root "car"
+$target_dir = "/home/bianbu/racecar/"
+
+if (-not (Test-Path $src)) { throw "找不到目录: $src" }
+if (-not (Test-Path $CarJson)) {
+    Write-Host "找不到 $CarJson"
+    Write-Host "第一次用：Copy-Item map_anno\car.example.json map_anno\car.json，改 plink/pscp 两行，再跑 python map_anno\car_doctor.py"
+    exit 1
+}
+
+$cfg = Get-Content $CarJson -Raw | ConvertFrom-Json
+foreach ($k in @("host", "user", "password")) {
+    if (-not $cfg.$k) { throw "car.json 缺少 $k（跑 map_anno\car_doctor.py 看看）" }
+}
+$ws = if ($cfg.remote_ws) { $cfg.remote_ws } else { "/home/bianbu/racecar" }
+$target_dir = "$ws/"
+
+function Resolve-Bin($value, $name) {
+    if ($value -and (Test-Path $value)) { return $value }
+    $cmd = Get-Command $name -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return $null
+}
+$pscp = Resolve-Bin $cfg.pscp "pscp"
+$plink = Resolve-Bin $cfg.plink "plink"
+if (-not $pscp) { throw "找不到 pscp：装 PuTTY 或改 car.json 里的 pscp 路径" }
+if ($Check -and -not $plink) { throw "找不到 plink（-Check 需要）：装 PuTTY 或改 car.json 里的 plink 路径" }
+
+# 收集要传的文件（car/ 必须保持扁平，这里只传文件、不传目录）
+$files = Get-ChildItem $src -File | Sort-Object Name
+if ($Only) {
+    $missing = $Only | Where-Object { -not (Test-Path (Join-Path $src $_)) }
+    if ($missing) { throw "car/ 下没有这些文件: $($missing -join ', ')" }
+    $files = $files | Where-Object { $Only -contains $_.Name }
+}
+if (-not $files) { throw "没有文件可传" }
+
+$totalKB = [math]::Round((($files | Measure-Object Length -Sum).Sum / 1KB), 1)
+Write-Host "目标: $($cfg.user)@$($cfg.host):$target_dir"
+Write-Host "文件: $($files.Count) 个，共 $totalKB KB"
+foreach ($f in $files) { Write-Host ("  {0,-34} {1,9:N1} KB" -f $f.Name, ($f.Length / 1KB)) }
+
+if (-not $Go) {
+    Write-Host ""
+    Write-Host "只是预览。确认后加 -Go 真传："
+    Write-Host "  pc\deploy.ps1 -Go"
+    exit 0
+}
+
+$pscpArgs = @("-batch", "-pw", $cfg.password)
+if ($cfg.hostkey) { $pscpArgs += @("-hostkey", $cfg.hostkey) }
+$pscpArgs += @(($files | ForEach-Object { $_.FullName }))
+$pscpArgs += @("$($cfg.user)@$($cfg.host):$target_dir")
+
+Write-Host ""
+Write-Host "开始传输..."
+& $pscp @pscpArgs
+if ($LASTEXITCODE -ne 0) { throw "pscp 失败（退出码 $LASTEXITCODE）" }
+Write-Host "传输完成 ✅"
+
+if ($Check) {
+    Write-Host ""
+    Write-Host "跑车上自检 deploy_check.sh ..."
+    $sshArgs = @("-ssh", "-batch", "-pw", $cfg.password)
+    if ($cfg.hostkey) { $sshArgs += @("-hostkey", $cfg.hostkey) }
+    $sshArgs += @("$($cfg.user)@$($cfg.host)", "cd $ws && bash deploy_check.sh")
+    & $plink @sshArgs
+}

@@ -1,0 +1,16 @@
+{
+  "_help": [
+    "第一次用：copy car.example.json car.json   (PowerShell: Copy-Item car.example.json car.json)",
+    "然后只改 plink / pscp 两行，指到你机器上的 PuTTY；Windows 默认在 C:\\Program Files\\PuTTY\\",
+    "改完跑 python car_doctor.py 自检（双击 car_doctor.cmd 也行），全绿再连车",
+    "host 是车的 WiFi 热点地址；车重刷过系统的话 hostkey 会变，doctor 会提示怎么取新值",
+    "car.json 是本机私有配置，已在 .gitignore 里，不会进仓库"
+  ],
+  "host": "10.42.0.241",
+  "user": "bianbu",
+  "password": "bianbu",
+  "hostkey": "SHA256:Exe+LIzcpoxGjJPXkekgF0xWPg7OxdI7eorsKw/Bbwk",
+  "plink": "C:\\Program Files\\PuTTY\\plink.exe",
+  "pscp": "C:\\Program Files\\PuTTY\\pscp.exe",
+  "remote_ws": "/home/bianbu/racecar"
+}
