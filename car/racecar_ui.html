@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="favicon.ico">
 <title>Racecar 控制台</title>
 <style>
 /* ===== 设计令牌：提炼自 DeepSeek 开放平台（白底页 + 浅灰卡 + 墨黑主色） ===== */
@@ -122,7 +124,7 @@ button{font:inherit}
 .btn.sm{height:32px;padding:0 12px;font-size:13px}
 .btn[disabled]{opacity:.4;cursor:default}
 .btn.block{width:100%}
-.tag{display:inline-flex;align-items:center;height:24px;padding:0 6px;border-radius:4px;font-size:11px;font-weight:400}
+.tag{display:inline-flex;align-items:center;height:24px;padding:0 6px;border-radius:4px;font-size:11px;font-weight:400;white-space:nowrap}
 .tag.ok{background:var(--ok-bg);color:var(--ok-ink)}
 .tag.warn{background:var(--warn-bg);color:var(--warn-ink)}
 .tag.bad{background:var(--danger-bg);color:var(--danger-ink)}
@@ -141,6 +143,8 @@ pre.log{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-
 
 /* 开关 */
 .switch{display:inline-flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
+.switch>span{white-space:nowrap}
+.switch b{white-space:nowrap}
 .switch input{position:absolute;opacity:0;width:0;height:0}
 .switch .track{width:40px;height:22px;border-radius:99px;background:var(--line-2);position:relative;
   transition:background-color .18s ease;flex:none}
@@ -176,7 +180,7 @@ pre.log{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-
 .kv .k{color:var(--ink-3)}
 
 /* 摄像头 */
-.camimg{width:100%;max-width:900px;border-radius:var(--r-md);background:#000;display:block}
+.camimg{width:100%;max-width:900px;border-radius:var(--r-md);background:#000;display:block;min-height:220px;object-fit:contain}
 
 /* 遥控方向盘 */
 .dpad{display:grid;grid-template-columns:repeat(3,64px);grid-template-rows:repeat(3,64px);gap:10px;
@@ -209,7 +213,127 @@ pre.log{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-
 kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border-radius:5px;
   background:var(--bg);border:1px solid var(--line-2);font-size:11.5px}
 
-/* 移动端 */
+/* ===== 导航分组 ===== */
+.nav .grouplabel{font-size:11px;letter-spacing:.08em;color:var(--ink-4);padding:10px 16px 4px;text-transform:uppercase}
+.nav button.sub{height:36px;font-size:13px;color:var(--ink-2)}
+.nav button.sub.on{color:var(--ink)}
+.brand span{min-height:1.2em}
+.badge{cursor:pointer;border:0;font-family:inherit}
+.badge:hover{background:var(--bg-card-2)}
+
+/* ===== 仪表盘 ===== */
+.hero{position:relative;overflow:hidden;border-radius:var(--r-lg);padding:24px;
+  background:#0f1115;color:#f5f6f7}
+html[data-theme="dark"] .hero{background:#0b0c0e;border:1px solid var(--line)}
+.hero .eyebrow{font-size:11px;letter-spacing:.14em;color:#9aa1a9;font-weight:600}
+.hero h1{font-size:clamp(24px,4vw,36px);line-height:1.1;letter-spacing:-.03em;margin-top:6px;color:#fff}
+.hero .heroSub{color:#a7acb3;font-size:12.5px;margin-top:6px}
+.hero .btn{background:#fff;color:#0f1115}
+.hero .btn:hover{background:#e7e9ec}
+.hero .btn.ghost{background:rgba(255,255,255,.12);color:#fff}
+.hero .btn.ghost:hover{background:rgba(255,255,255,.2)}
+.hero .btn.danger{background:#ef4444;color:#fff}
+.hero .mut{color:#9aa1a9}
+.hero .sp{flex:1}
+.heroState{display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:999px;
+  background:rgba(255,255,255,.1);font-size:12.5px;white-space:nowrap}
+.heroState .d{width:8px;height:8px;border-radius:50%;background:#f59e0b}
+.heroState.ok .d{background:#22c55e;box-shadow:0 0 0 3px rgba(34,197,94,.2)}
+.heroState.bad .d{background:#ef4444}
+.rail{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:20px}
+.railSeg{display:flex;flex-direction:column;gap:2px;align-items:flex-start;border:1px solid rgba(255,255,255,.12);
+  background:rgba(255,255,255,.04);color:#f5f6f7;border-radius:12px;padding:9px 11px;cursor:pointer;text-align:left;
+  font:inherit;transition:background-color .15s ease}
+.railSeg:hover{background:rgba(255,255,255,.1)}
+.railSeg b{font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px}
+.railSeg span{font-size:11px;color:#9aa1a9}
+.railSeg .d{width:7px;height:7px;border-radius:50%;background:#f59e0b;flex:none}
+.railSeg.ok .d{background:#22c55e}
+.railSeg.bad .d{background:#ef4444}
+.quickgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:8px;margin-top:12px}
+.quick{display:flex;align-items:center;gap:8px;height:46px;padding:0 14px;border:0;border-radius:12px;
+  background:var(--bg-card-2);color:var(--ink);font:inherit;font-size:13.5px;cursor:pointer;text-align:left;
+  transition:background-color .15s ease}
+.quick:hover{background:var(--hover)}
+.quick b{font-weight:600}
+.quick .ic{width:18px;height:18px;flex:none;opacity:.85}
+.dashlist{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.dashrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;row-gap:8px;font-size:13px;padding:7px 0;border-bottom:1px solid var(--line)}
+.dashrow:last-child{border-bottom:0}
+.dashrow .mut{font-size:12px}
+.alertItem{display:flex;gap:8px;align-items:flex-start;background:var(--warn-bg);color:var(--warn-ink);
+  border-radius:10px;padding:9px 11px;font-size:12.5px;margin-top:8px}
+.alertItem.bad{background:var(--danger-bg);color:var(--danger-ink)}
+.alertItem.info{background:var(--business-soft);color:var(--business-ink)}
+.alertItem.ok{background:var(--ok-bg);color:var(--ok-ink)}
+.dashTele .tel{grid-template-columns:repeat(auto-fit,minmax(112px,1fr))}
+.dashgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+.dashgrid>.card{margin:0}
+.dashrow .switch{flex:none;white-space:nowrap}
+.dashrow>.mut{max-width:56%;text-align:right}
+.dashrow .state{min-width:0}
+.dashrow .state span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:900px){.dashgrid{grid-template-columns:1fr}.dashrow>.mut{max-width:100%}}
+
+/* ===== 折叠块 ===== */
+details.fold{background:var(--bg-card);border-radius:var(--r-lg);margin-top:14px;overflow:hidden}
+details.fold>summary{list-style:none;cursor:pointer;padding:14px 20px;display:flex;align-items:center;gap:10px;
+  font-weight:600;font-size:14px;user-select:none;transition:background-color .15s ease}
+details.fold>summary:hover{background:var(--hover)}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary .chev{margin-left:auto;transition:transform .18s ease;opacity:.55}
+details.fold[open]>summary .chev{transform:rotate(90deg)}
+details.fold[open]>summary{border-bottom:1px solid var(--line)}
+details.fold .foldbody{padding:16px 20px 18px}
+details.fold .foldbody>.card{background:transparent;padding:0;margin:0}
+details.fold.inner{background:var(--bg-card-2);border-radius:var(--r-md);margin-top:14px}
+details.fold.inner>summary{padding:11px 14px;font-size:13px}
+details.fold.inner .foldbody{padding:12px 14px 14px}
+
+/* ===== 子页签 ===== */
+.seg{display:inline-flex;align-items:center;gap:2px;background:var(--bg-card-2);border-radius:999px;padding:3px}
+.seg button{height:32px;padding:0 14px;border:0;border-radius:999px;background:none;color:var(--ink-3);
+  font:inherit;font-size:13px;cursor:pointer;white-space:nowrap;transition:background-color .15s ease,color .15s ease}
+.seg button.on{background:var(--bg-elev);color:var(--ink);font-weight:600;box-shadow:var(--sh1)}
+.seg button:hover{color:var(--ink)}
+
+/* ===== 弹层 / 连接页 ===== */
+.modal{position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.45);display:none;align-items:center;
+  justify-content:center;padding:16px}
+.modal.on{display:flex}
+.modal .sheet{background:var(--bg);border-radius:18px;max-width:560px;width:100%;max-height:88vh;
+  overflow:auto;padding:20px;box-shadow:var(--shpop)}
+.connectScreen{position:fixed;inset:0;z-index:950;background:var(--bg-side);display:none;overflow:auto}
+.connectScreen.on{display:block}
+.connect{max-width:620px;margin:clamp(16px,7vh,72px) auto;padding:0 16px 40px}
+.connect h1{font-size:28px;letter-spacing:-.02em}
+.carlist{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.caritem{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--bg-card);
+  border-radius:12px;padding:11px 13px;font-size:13px}
+.caritem .ciMain{min-width:0;flex:1}
+.caritem .ciMain b{display:block;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.caritem .ciMain span{display:block;font-size:11.5px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.caritem .dotline{width:7px;height:7px;border-radius:50%;background:var(--ink-4);flex:none}
+.caritem .dotline.on{background:var(--ok)}
+.discoverList{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.moreSheet{position:fixed;left:0;right:0;bottom:0;z-index:940;background:var(--bg);
+  border-radius:18px 18px 0 0;box-shadow:var(--shpop);padding:10px 14px calc(16px + env(safe-area-inset-bottom));
+  transform:translateY(105%);transition:transform .22s ease;display:none}
+.moreSheet.on{transform:translateY(0);display:block}
+.moreSheet .mhead{display:flex;align-items:center;padding:6px 4px 10px;font-weight:600}
+.moreSheet button{width:100%;display:flex;align-items:center;gap:10px;height:46px;padding:0 12px;border:0;
+  border-radius:12px;background:none;color:var(--ink);font:inherit;font-size:14px;cursor:pointer;text-align:left}
+.moreSheet button:hover{background:var(--hover)}
+.moreSheet button.danger{color:var(--danger-ink)}
+.scrim{position:fixed;inset:0;z-index:930;background:rgba(0,0,0,.35);display:none}
+.scrim.on{display:block}
+#connBanner{margin:10px 20px 0;display:none}
+@media(max-width:900px){#connBanner{margin:10px 14px 0}}
+.formgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.formgrid .field:first-child,.formgrid .field:nth-child(4){grid-column:1/-1}
+@media(max-width:560px){.formgrid{grid-template-columns:1fr}.formgrid .field{grid-column:1/-1!important}}
+
+/* ===== 移动端 ===== */
 .bottomnav{display:none}
 @media(max-width:900px){
   .side{display:none}
@@ -219,6 +343,7 @@ kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border
   .badge.hide-sm{display:none}
   .grid{grid-template-columns:1fr}
   input[type=range]{width:100%}
+  #srvLast{white-space:normal;min-height:0}
   .bottomnav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;
     background:var(--bg-side);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom));
     z-index:30}
@@ -234,67 +359,96 @@ kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border
   <aside class="side">
     <div class="brand">
       <div class="logo">🏎</div>
-      <div><b>Racecar</b><span>车端控制台</span></div>
+      <div><b>Racecar</b><span id="brandSub">车端控制台</span></div>
     </div>
     <nav class="nav" id="nav">
-      <button data-t="ctl" class="on"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 10h8M8 14h5"/></svg>控制台</button>
-      <button data-t="map"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg>地图建图</button>
-      <button data-t="cam"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>摄像头</button>
-      <button data-t="perc"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="3" width="8" height="18" rx="4"/><circle cx="12" cy="8" r="1.5"/><circle cx="12" cy="12.5" r="1.5"/><circle cx="12" cy="17" r="1.5"/></svg>感知</button>
+      <button data-t="dash" class="on"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 13a8 8 0 0 1 16 0"/><path d="M12 13l4-3"/><path d="M3 17h18"/><circle cx="12" cy="13" r="1.4" fill="currentColor" stroke="none"/></svg>仪表盘</button>
+      <button data-t="drive"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.4"/><path d="M12 3v4M4.5 16.5l3.6-2M19.5 16.5l-3.6-2"/></svg>遥控</button>
+      <button data-t="cam"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/><circle cx="8" cy="10" r="1.2" fill="currentColor" stroke="none"/></svg>摄像头 · 感知</button>
+      <button data-t="map"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg>地图 · 建图</button>
       <button data-t="race"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 21V4M5 4h11l-1.8 4L16 12H5"/></svg>比赛</button>
-      <button data-t="drive"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg>遥控</button>
-      <button data-t="stat"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16"/><path d="M8 16V9M13 16v-4M18 16V7"/></svg>状态</button>
+      <div class="sep"></div>
+      <div class="grouplabel">高级</div>
+      <button data-t="ctl" class="sub"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 10h8M8 14h5"/></svg>程序与日志</button>
+      <button data-t="set" class="sub"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1Z"/></svg>设置 · 状态</button>
     </nav>
     <div class="sidefoot" id="sfoot">—</div>
   </aside>
 
   <div class="main">
     <header class="top">
-      <h2 id="title">控制台</h2>
+      <h2 id="title">仪表盘</h2>
       <div class="sp"></div>
-      <span class="badge" id="bHost"><span class="dot" id="dot"></span><span id="hostTxt">连接中…</span></span>
+      <button class="badge" id="bHost" onclick="openCars()" title="车辆连接">
+        <span class="dot" id="dot"></span><span id="hostTxt">连接中…</span>
+      </button>
       <span class="badge hide-sm" id="bUrl">—</span>
       <button class="iconbtn" id="theme" title="切换主题">
         <svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
       </button>
     </header>
 
+    <div class="warnbox" id="connBanner" style="display:none">
+      <span>⚠ 和车辆的连接断了。</span>
+      <button class="btn sm" onclick="reconnect()">重连</button>
+      <button class="btn ghost sm" onclick="openCars()">切换车辆</button>
+    </div>
+
     <div class="content">
-      <div class="card tight" id="remoteBar" style="margin-bottom:14px;border-left:4px solid #d97706">
-        <div class="row wrap">
-          <b>🖐 允许远程动作</b>
-          <label class="row" style="gap:8px;cursor:pointer">
-            <input type="checkbox" id="remoteAllow">
-            <span>允许助手(ssh/远程)让车动</span>
-          </label>
-          <span class="mut num" id="remoteLeft">—</span>
-          <div class="sp"></div>
-          <span class="mut" id="remoteHint">关着的时候：只有你在本页面点的指令能开动车；助手发来的一切"会让车动"的指令都会被服务端直接拒绝。</span>
+      <!-- 仪表盘 -->
+      <section class="panel on" id="p-dash">
+        <div class="hero">
+          <div class="row wrap">
+            <div>
+              <div class="eyebrow">RACE CONTROL · 车辆状态</div>
+              <h1 id="dashName">—</h1>
+              <div class="heroSub" id="dashSub">连接中…</div>
+            </div>
+            <div class="sp"></div>
+            <div class="heroState" id="dashState"><span class="d"></span><span>检查中</span></div>
+          </div>
+          <div class="rail" id="dashRail"></div>
+          <div class="row wrap" style="margin-top:16px;gap:10px">
+            <button class="btn" onclick="go('drive')">去遥控</button>
+            <button class="btn danger" onclick="stopNow()">立即停车</button>
+            <button class="btn ghost" id="dashStartBtn" onclick="quickStartCar(this)">启动底盘</button>
+            <span class="mut" id="dashHeart">—</span>
+          </div>
         </div>
-      </div>
-      <!-- 控制台 -->
-      <section class="panel on" id="p-ctl">
-        <div class="hint" id="ctlHint">点卡片上的「启动」即可拉起对应程序；日志在页面底部。</div>
+
+        <div class="dashgrid">
+          <div class="card">
+            <h3>快捷操作</h3>
+            <p>常用动作一步到位</p>
+            <div class="quickgrid" id="dashQuick"></div>
+          </div>
+          <div class="card dashTele">
+            <h3>实时遥测</h3>
+            <p>只显示车端真实字段</p>
+            <div class="tel" id="dashTele" style="margin-top:12px"></div>
+          </div>
+          <div class="card">
+            <h3>运行中</h3>
+            <p>由控制台启动或外部启动的程序</p>
+            <div class="dashlist" id="dashRunning"></div>
+          </div>
+          <div class="card">
+            <h3>提醒</h3>
+            <p>影响发车的问题会排在最前</p>
+            <div id="dashAlerts"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 程序与日志 -->
+      <section class="panel" id="p-ctl">
+        <div class="hint" id="ctlHint">点卡片上的「启动」即可拉起对应程序；日志在页面底部。常用程序默认展开，建图/视觉默认收起。</div>
         <div class="warnbox" id="dupWarn" style="display:none;margin-top:10px">
           <span id="dupMsg">—</span>
           <button class="btn sm" onclick="cleanupDup()">清理重复进程</button>
         </div>
         <div class="hint" id="dupInfo" style="display:none;margin-top:10px"><span id="dupInfoMsg">—</span></div>
-        <div class="card tight" style="margin-bottom:14px">
-          <div class="row wrap">
-            <label class="switch" title="关掉桌面可省 1~2 个核">
-              <input type="checkbox" id="guiOn">
-              <span class="track"></span>
-              <span><b>桌面图形界面</b></span>
-            </label>
-            <span class="tag" id="guiTag">—</span>
-            <div class="sp"></div>
-            <span class="mut" style="font-size:12.5px">
-              关掉后桌面、文件管理器、任务栏都会退出，省 CPU/内存；<b>这个网页不受影响</b>。重启后桌面会自己回来。
-            </span>
-          </div>
-        </div>
-        <div class="grid" id="actions"></div>
+        <div id="actions" style="margin-top:14px"></div>
         <div class="card" style="margin-top:14px" id="logCard">
           <div class="row">
             <h3 style="font-size:14px;margin:0">运行日志</h3>
@@ -323,6 +477,7 @@ kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border
             <button class="btn ghost sm" onclick="startAction('loc')">启动定位</button>
             <button class="btn ghost sm" onclick="startAction('mapstatic')">加载地图</button>
             <button class="btn ghost sm" onclick="loadMap(true)">刷新</button>
+            <button class="btn ghost sm" id="mapAnnoBtn" style="display:none" onclick="openAnnotate()">标注工具</button>
           </div>
           <div class="mapwrap" style="margin-top:12px" id="mapwrap">
             <div id="mapstack">
@@ -406,13 +561,24 @@ kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border
         </div>
       </section>
 
-      <!-- 摄像头 -->
+      <!-- 摄像头 · 感知 -->
       <section class="panel" id="p-cam">
+        <div class="row wrap" style="margin-bottom:12px">
+          <div class="seg" id="camSeg">
+            <button data-sub="live" class="on" onclick="setCamSub('live')">实时画面</button>
+            <button data-sub="perc" onclick="setCamSub('perc')">红绿灯 · 人行道</button>
+          </div>
+          <div class="sp"></div>
+          <span class="mut" id="camSubHint">MJPEG 实时画面 · 边看边开</span>
+          <button class="btn ghost sm" onclick="reloadCam()">重连</button>
+        </div>
+
+        <div id="camLive">
         <div class="card">
           <div class="row">
             <h3 style="margin:0">摄像头</h3>
             <div class="sp"></div>
-            <button class="btn ghost sm" onclick="reloadCam()">重连</button>
+            <span class="tag" id="camState">MJPEG</span>
           </div>
           <div style="margin-top:12px"><img class="camimg" id="cam" alt="camera"></div>
           <div class="mut" id="camMsg" style="margin-top:8px"></div>
@@ -441,47 +607,46 @@ kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border
             </div>
           </div>
         </div>
-      </section>
+        </div><!-- /camLive -->
 
-      <!-- 道路感知 -->
-      <section class="panel" id="p-perc">
-        <div class="card">
-          <div class="row">
-            <h3 style="margin:0">道路感知 · 红绿灯 + 人行道</h3>
-            <div class="sp"></div>
-            <span class="badge" id="percBadge">—</span>
-            <button class="btn ghost sm" onclick="percReset()">人行道复位</button>
+        <div id="camPerc" style="display:none">
+          <div class="card">
+            <div class="row">
+              <h3 style="margin:0">道路感知 · 红绿灯 + 人行道</h3>
+              <div class="sp"></div>
+              <span class="badge" id="percBadge">—</span>
+              <button class="btn ghost sm" onclick="percReset()">人行道复位</button>
+            </div>
+            <div style="margin-top:12px"><img class="camimg" id="percCam" alt="perception 预览"></div>
+            <div class="mut" id="percMsg" style="margin-top:8px">进入本页开始识别…</div>
           </div>
-          <div style="margin-top:12px"><img class="camimg" id="percCam" alt="perception 预览"></div>
-          <div class="mut" id="percMsg" style="margin-top:8px">进入本页开始识别…</div>
-        </div>
 
-        <div class="card" style="margin-top:14px">
-          <div class="row">
-            <h3 style="font-size:14px;margin:0">识别结果</h3>
-            <div class="sp"></div>
-            <label class="mut" style="display:inline-flex;align-items:center;gap:6px">
-              <input type="checkbox" id="percPub"> 发布 <code>/road_perception</code> 给 go.py 用
-            </label>
+          <div class="card" style="margin-top:14px">
+            <div class="row">
+              <h3 style="font-size:14px;margin:0">识别结果</h3>
+              <div class="sp"></div>
+              <label class="mut" style="display:inline-flex;align-items:center;gap:6px">
+                <input type="checkbox" id="percPub"> 发布 <code>/road_perception</code> 给 go.py 用
+              </label>
+            </div>
+            <div class="row wrap" style="margin-top:10px">
+              <span class="state" id="percLight"><span class="d"></span><span class="st">UNKNOWN</span></span>
+              <span class="state" id="percCw"><span class="d"></span><span class="st">人行道 未检测</span></span>
+              <span class="mut num" id="percNum">—</span>
+            </div>
+            <div class="hint" id="percHint" style="margin-top:10px">
+              红绿灯：先让灯落在黄色框里（调 ROI），再调 HSV 与最低得分；人行道：先让白纸落在橙色框里，再调亮度/面积阈值。
+              <b>人行道一次触发后锁定</b>，重新测要点「人行道复位」。
+            </div>
           </div>
-          <div class="row wrap" style="margin-top:10px">
-            <span class="state" id="percLight"><span class="d"></span><span class="st">UNKNOWN</span></span>
-            <span class="state" id="percCw"><span class="d"></span><span class="st">人行道 未检测</span></span>
-            <span class="mut num" id="percNum">—</span>
-          </div>
-          <div class="hint" id="percHint" style="margin-top:10px">
-            红绿灯：先让灯落在黄色框里（调 ROI），再调 HSV 与最低得分；人行道：先让白纸落在橙色框里，再调亮度/面积阈值。
-            <b>人行道一次触发后锁定</b>，重新测要点「人行道复位」。
-          </div>
-        </div>
 
-        <div class="card" style="margin-top:14px">
-          <div class="row">
-            <h3 style="font-size:14px;margin:0">参数（改完立刻生效）</h3>
-            <div class="sp"></div>
-            <span class="mut" style="font-size:12.5px">对照出厂 <code>traffic_light_detector.py</code> 的参数名</span>
-          </div>
-          <div id="percParams" class="pgrid"></div>
+          <details class="fold">
+            <summary>识别参数（改完立刻生效）
+              <span class="mut" style="font-weight:400;font-size:12px">对照出厂 traffic_light_detector.py 的参数名</span>
+              <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+            </summary>
+            <div class="foldbody"><div id="percParams" class="pgrid"></div></div>
+          </details>
         </div>
       </section>
 
@@ -521,6 +686,7 @@ kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border
           <span>⚠️ <b>底盘驱动没在跑</b>，只发遥控指令车不会动。</span>
           <button class="btn sm" onclick="act('start','car',this)">启动 car.sh</button>
         </div>
+
         <div class="card tight" id="lockBar" style="margin-bottom:14px">
           <div class="row">
             <label class="row" style="gap:8px;cursor:pointer">
@@ -537,130 +703,14 @@ kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border
             <button class="btn sm" onclick="setSafety(true)">重新锁上</button>
           </div>
           <div class="mut num" id="srvLast" style="margin-top:8px">服务端还没收到过遥控指令</div>
+          <div class="warnbox" id="guardMini" style="display:none;margin-top:8px"></div>
         </div>
-        <div class="card tight" id="guardBar" style="margin-bottom:14px">
-          <div class="row wrap">
-            <label class="row" style="gap:8px;cursor:pointer">
-              <input type="checkbox" id="guardOn" checked>
-              <b>前方避障</b>
-              <span class="mut">正前/正后方近了就直接不发前进</span>
-            </label>
-            <div class="sp"></div>
-            <label class="mut">距离 <input type="number" id="guardDist" step="0.1" min="0.25" max="3" value="0.8" style="width:72px"> m</label>
-            <label class="mut">角度 ±<input type="number" id="guardAngle" step="5" min="5" max="90" value="35" style="width:64px"> °</label>
-            <label class="mut">雷达朝向
-              <select id="guardYaw" style="padding:3px 6px">
-                <option value="0">0°（0°=车头）</option>
-                <option value="180">180°（装反了：0°=车尾）</option>
-                <option value="90">90°</option>
-                <option value="270">270°</option>
-              </select>
-            </label>
-          </div>
-          <div class="row wrap" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)">
-            <label class="row" style="gap:8px;cursor:pointer">
-              <input type="checkbox" id="brakeOn" checked>
-              <b>主动刹车</b>
-              <span class="mut">避障拦下前进时，补一小段<b>反向点动</b>把动量吃掉（这车没刹车，只回中位会滑行）</span>
-            </label>
-            <label class="mut">力度 <input type="number" id="brakePwm" step="10" min="0" max="400" value="150" style="width:70px"></label>
-            <label class="mut">时长 <input type="number" id="brakeSec" step="0.05" min="0" max="1.5" value="0.3" style="width:70px"> s</label>
-            <button class="btn ghost sm" id="brakeBtn">刹车</button>
-            <span class="mut num" id="brakeState">—</span>
-          </div>
-          <div class="mut num" id="guardInfo" style="margin-top:8px">—</div>
-          <div class="mut num" id="scan8" style="margin-top:4px;font-size:12px">—</div>
-          <div class="warnbox" id="guardWarn" style="display:none;margin-top:8px">
-            <div>
-              <span id="guardMsg">—</span>
-              <div class="mut" style="margin-top:4px">想现在就往前开：把车挪到前方 1 m 以上空旷处，或把上面的「距离」调小（如 0.3 m），或临时取消勾选「前方避障」。</div>
-            </div>
-          </div>
-        </div>
-        <div class="card tight" id="calBar" style="margin-bottom:14px">
-          <div class="row wrap">
-            <b>距离校准（净距 = 原始 − 安装偏置）</b>
-            <div class="sp"></div>
-            <span class="mut num" id="calTip" style="font-size:12px">—</span>
-            <button class="btn ghost sm" onclick="zeroOffsets()">全部归零</button>
-          </div>
-          <div class="mut" style="margin-top:6px;font-size:12.5px">
-            雷达装在车体内部，量到的是「<b>雷达到障碍</b>」；减掉安装偏置才是「<b>车壳到障碍</b>」的净距。
-            <b>校准方法</b>：把箱子（或一堵墙）<b>贴住</b>哪一侧，就点哪一侧的「贴住校准」——读到多少就记成那一侧的偏置。
-            之后上面显示的距离、以及避障阈值，都按<b>净距</b>算（所以「贴住」＝净距 0）。偏置会存盘，重启也在。
-          </div>
-          <div class="row wrap" style="gap:8px;margin-top:8px">
-            <b style="width:44px;flex:none">车头</b>
-            <span class="mut num" id="calFront" style="min-width:168px">—</span>
-            <label class="mut">偏置 <input type="number" id="offFront" step="0.05" min="0" max="2" style="width:76px"> m</label>
-            <button class="btn ghost sm" onclick="calOffset('front')">校准…</button>
-          </div>
-          <div class="row wrap" style="gap:8px;margin-top:6px">
-            <b style="width:44px;flex:none">车尾</b>
-            <span class="mut num" id="calRear" style="min-width:168px">—</span>
-            <label class="mut">偏置 <input type="number" id="offRear" step="0.05" min="0" max="2" style="width:76px"> m</label>
-            <button class="btn ghost sm" onclick="calOffset('rear')">校准…</button>
-          </div>
-          <div class="row wrap" style="gap:8px;margin-top:6px">
-            <b style="width:44px;flex:none">左侧</b>
-            <span class="mut num" id="calLeft" style="min-width:168px">—</span>
-            <label class="mut">偏置 <input type="number" id="offLeft" step="0.05" min="0" max="2" style="width:76px"> m</label>
-            <button class="btn ghost sm" onclick="calOffset('left')">校准…</button>
-          </div>
-          <div class="row wrap" style="gap:8px;margin-top:6px">
-            <b style="width:44px;flex:none">右侧</b>
-            <span class="mut num" id="calRight" style="min-width:168px">—</span>
-            <label class="mut">偏置 <input type="number" id="offRight" step="0.05" min="0" max="2" style="width:76px"> m</label>
-            <button class="btn ghost sm" onclick="calOffset('right')">校准…</button>
-          </div>
-          <div class="row" style="margin-top:8px">
-            <button class="btn sm" onclick="saveOffsets()">保存偏置</button>
-            <span class="mut">偏置存在服务端（offsets.json），重启也在；避障阈值按净距算</span>
-          </div>
-        </div>
-        <div class="card tight" style="margin-bottom:14px">
-          <div class="row wrap">
-            <b>雷达扫描图（实时俯视）</b>
-            <div class="sp"></div>
-            <label class="mut">视场 <input type="number" id="scanView" value="3" step="0.5" min="0.5" max="10" style="width:70px"> m</label>
-            <label class="row" style="gap:6px;cursor:pointer"><input type="checkbox" id="scanLive" checked> 实时</label>
-            <button class="btn ghost sm" onclick="scanShot()">刷新一下</button>
-          </div>
-          <img id="scanImg" alt="雷达扫描图" style="width:100%;max-width:620px;display:block;margin:8px auto;border-radius:10px;background:#18140f" src="/api/scan.png?m=3">
-          <div class="mut" style="font-size:12px">
-            原点=雷达自己（<b>0°=车头</b>，+90°=左）；<b style="color:#eb4646">红圈=盲区(range_min)</b>，比它更近的东西雷达一个点都不回；
-            点色 <b style="color:#ff3c3c">红&lt;0.5m</b> / <b style="color:#ffa53c">橙&lt;1m</b> / <b style="color:#aadc5a">黄绿&lt;2m</b> / 青灰=更远；
-            两根黄线之间就是避障判据用的扇区；超出视场的点画在最外圈（暗灰）。
-          </div>
-        </div>
-        <div class="card tight" id="nearBar" style="margin-bottom:14px">
-          <div class="row wrap">
-            <label class="row" style="gap:8px;cursor:pointer">
-              <input type="checkbox" id="nearOn">
-              <b>视觉近障（补雷达盲区）</b>
-              <span class="mut">雷达只在一个水平面上扫，<b>矮箱子/锥桶/鞋它天生看不见</b>；摄像头俯视能看见</span>
-            </label>
-            <div class="sp"></div>
-            <label class="mut">阈值 <input type="number" id="nearThr" step="0.05" min="0.2" max="2" style="width:70px"></label>
-            <button class="btn ghost sm" onclick="nearLearn()">学习前方地面</button>
-          </div>
-          <div class="mut num" id="nearInfo" style="margin-top:8px">—</div>
-          <div class="mut" style="font-size:12px;margin-top:4px">
-            用法：把车头前方 1.5 m 清空 → 点「学习前方地面」（约 2 秒）→ 之后它把"画面中下部那条带子"和地面基线比对，
-            出现东西就跳分。**勾上左边的框**才会真的拦前进（默认只报警）。
-          </div>
-        </div>
+
         <div class="card">
-          <div class="hint">
-            键盘：<kbd>W</kbd>/<kbd>↑</kbd> 前进 · <kbd>S</kbd>/<kbd>↓</kbd> 后退 ·
-            <kbd>A</kbd>/<kbd>←</kbd> 左转 · <kbd>D</kbd>/<kbd>→</kbd> 右转 · <kbd>空格</kbd> 停车。
-            <b>可同时按住组合</b>（如 <kbd>W</kbd>+<kbd>A</kbd> = 左前弧线、<kbd>S</kbd>+<kbd>D</kbd> = 右后弧线）。
-            <b>直行不用管「转向」条</b>，按 <kbd>W</kbd> 就是直线；要<b>最左转</b>把「转向」拉到最大再按 <kbd>A</kbd>（<kbd>W</kbd>+<kbd>A</kbd> = 最左前进弧线）。
-            手机用下方方向盘（支持多指）。<b>松手 / 松键立即回正停车</b>（服务端看门狗 0.3 秒兜底）。
-            <b>点一下 = 走「轻点」设定的时间</b>（默认 150 ms，可设 0 = 松手立刻停），<b>按住 = 持续走</b>（受安全锁 1.5 秒限制）。
+          <div class="hint" style="margin:0 0 10px">
+            键盘 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键，可同时按住组合；<kbd>空格</kbd> 停车。
+            手机用方向盘（支持多指）。松手/松键立即回正停车。
           </div>
-          <p class="mut">发布到 <code id="tpTopic">/teleop_cmd_vel</code>（遥控语义：电机 PWM + 舵机角度）。
-            跑 Nav2 时会和导航抢底盘，请先停导航。</p>
           <div class="dirbox">
             <div class="dirgrid" id="dirGrid">
               <i data-d="fwd-left">↖</i><i data-d="fwd">↑</i><i data-d="fwd-right">↗</i>
@@ -680,9 +730,9 @@ kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border
             <span class="mut">轻推 <input type="number" id="jogMs" min="100" max="2000" step="50" style="width:74px"> ms</span>
           </div>
           <div class="row" style="justify-content:center;margin-bottom:10px">
-            <span class="mut">轻点（方向盘/键盘点一下）走多久
+            <span class="mut">轻点走多久
               <input type="number" id="pulseMs" min="0" max="2000" step="20" style="width:74px"> ms</span>
-            <button class="btn ghost sm" onclick="$('#pulseMs').value=0;savePulse();">设为 0（松手立刻停）</button>
+            <button class="btn ghost sm" onclick="$('#pulseMs').value=0;savePulse();">设为 0</button>
             <button class="btn ghost sm" onclick="$('#pulseMs').value=150;savePulse();">默认 150</button>
           </div>
           <div class="row"><span class="mut" style="width:60px;flex:none">前进速度</span>
@@ -699,31 +749,263 @@ kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border
             <input type="range" id="trim" min="-8" max="8" step="0.5" value="0">
             <span class="mut num" id="trimV" style="min-width:74px">0.0°（不用调）</span>
             <button class="btn ghost sm" onclick="$('#trim').value=0;setTrim()">归零</button></div>
-          <div class="row wrap" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)">
-            <b>直行自测</b>
-            <span class="mut">你照常手动往前开，它用 IMU 量这趟偏了多少 —— 不用看前轮、也不用自动驾驶</span>
-            <div class="sp"></div>
-            <button class="btn ghost sm" id="driftUse" style="display:none">用拟合值</button>
-            <button class="btn ghost sm" onclick="clearDrift()">清空样本</button>
-          </div>
-          <div class="mut num" id="driftInfo" style="margin-top:6px">—</div>
-          <div class="mut num" id="driftSamples" style="margin-top:4px;font-size:12px">—</div>
-          <p class="mut" style="margin:8px 0 0;font-size:12.5px">
-            前进/后退阈值不一样，这里可分开放。实际下发 <code>电机PWM = 1500 ± 速度</code>（出厂上限：前进 1680、后退 1330）。
-            原厂驱动<b>只给前进做起步补偿、不给倒车做</b>，所以倒车会自动补一脚（前 0.3 秒再压低 ~80）帮它起步。改动会自动记住。
-            <b>车往左偏</b>就把「直行微调」往正调、<b>往右偏</b>往负调（每次 0.5°），调到走直线为止；服务端存盘，重启也在。
-          </p>
-          <div class="row wrap">
-            <button class="btn danger" onclick="fetch('/api/teleop/stop')">立即停车</button>
+          <div class="row wrap" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
+            <button class="btn danger" onclick="stopNow()">立即停车</button>
             <span class="mut" id="tpMsg"></span>
+            <div class="sp"></div>
+            <span class="mut">发布到 <code id="tpTopic">/teleop_cmd_vel</code></span>
           </div>
         </div>
+
+        <details class="fold" id="foldGuard">
+          <summary>前方避障与主动刹车
+            <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+          </summary>
+          <div class="foldbody">
+            <div class="row wrap">
+              <label class="row" style="gap:8px;cursor:pointer">
+                <input type="checkbox" id="guardOn" checked>
+                <b>前方避障</b>
+                <span class="mut">正前/正后方近了就直接不发前进</span>
+              </label>
+              <div class="sp"></div>
+              <label class="mut">距离 <input type="number" id="guardDist" step="0.1" min="0.25" max="3" value="0.8" style="width:72px"> m</label>
+              <label class="mut">角度 ±<input type="number" id="guardAngle" step="5" min="5" max="90" value="35" style="width:64px"> °</label>
+              <label class="mut">雷达朝向
+                <select id="guardYaw" style="padding:3px 6px">
+                  <option value="0">0°（0°=车头）</option>
+                  <option value="180">180°（装反了：0°=车尾）</option>
+                  <option value="90">90°</option>
+                  <option value="270">270°</option>
+                </select>
+              </label>
+            </div>
+            <div class="row wrap" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)">
+              <label class="row" style="gap:8px;cursor:pointer">
+                <input type="checkbox" id="brakeOn" checked>
+                <b>主动刹车</b>
+                <span class="mut">避障拦下前进时，补一小段<b>反向点动</b>把动量吃掉（这车没刹车，只回中位会滑行）</span>
+              </label>
+              <label class="mut">力度 <input type="number" id="brakePwm" step="10" min="0" max="400" value="150" style="width:70px"></label>
+              <label class="mut">时长 <input type="number" id="brakeSec" step="0.05" min="0" max="1.5" value="0.3" style="width:70px"> s</label>
+              <button class="btn ghost sm" id="brakeBtn">刹车</button>
+              <span class="mut num" id="brakeState">—</span>
+            </div>
+            <div class="mut num" id="guardInfo" style="margin-top:8px">—</div>
+            <div class="mut num" id="scan8" style="margin-top:4px;font-size:12px">—</div>
+            <div class="warnbox" id="guardWarn" style="display:none;margin-top:8px">
+              <div>
+                <span id="guardMsg">—</span>
+                <div class="mut" style="margin-top:4px">想现在就往前开：把车挪到前方 1 m 以上空旷处，或把上面的「距离」调小（如 0.3 m），或临时取消勾选「前方避障」。</div>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <details class="fold" id="foldCal">
+          <summary>距离校准（净距 = 原始 − 安装偏置）
+            <span class="mut" style="font-weight:400;font-size:12px" id="calTip">—</span>
+            <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+          </summary>
+          <div class="foldbody">
+            <div class="mut" style="font-size:12.5px">
+              雷达装在车体内部，量到的是「<b>雷达到障碍</b>」；减掉安装偏置才是「<b>车壳到障碍</b>」的净距。
+              <b>校准方法</b>：把箱子（或一堵墙）<b>贴住</b>哪一侧，就点哪一侧的「贴住校准」——读到多少就记成那一侧的偏置。
+              之后上面显示的距离、以及避障阈值，都按<b>净距</b>算（所以「贴住」＝净距 0）。偏置会存盘，重启也在。
+            </div>
+            <div class="row wrap" style="gap:8px;margin-top:10px">
+              <b style="width:44px;flex:none">车头</b>
+              <span class="mut num" id="calFront" style="min-width:168px">—</span>
+              <label class="mut">偏置 <input type="number" id="offFront" step="0.05" min="0" max="2" style="width:76px"> m</label>
+              <button class="btn ghost sm" onclick="calOffset('front')">校准…</button>
+            </div>
+            <div class="row wrap" style="gap:8px;margin-top:6px">
+              <b style="width:44px;flex:none">车尾</b>
+              <span class="mut num" id="calRear" style="min-width:168px">—</span>
+              <label class="mut">偏置 <input type="number" id="offRear" step="0.05" min="0" max="2" style="width:76px"> m</label>
+              <button class="btn ghost sm" onclick="calOffset('rear')">校准…</button>
+            </div>
+            <div class="row wrap" style="gap:8px;margin-top:6px">
+              <b style="width:44px;flex:none">左侧</b>
+              <span class="mut num" id="calLeft" style="min-width:168px">—</span>
+              <label class="mut">偏置 <input type="number" id="offLeft" step="0.05" min="0" max="2" style="width:76px"> m</label>
+              <button class="btn ghost sm" onclick="calOffset('left')">校准…</button>
+            </div>
+            <div class="row wrap" style="gap:8px;margin-top:6px">
+              <b style="width:44px;flex:none">右侧</b>
+              <span class="mut num" id="calRight" style="min-width:168px">—</span>
+              <label class="mut">偏置 <input type="number" id="offRight" step="0.05" min="0" max="2" style="width:76px"> m</label>
+              <button class="btn ghost sm" onclick="calOffset('right')">校准…</button>
+            </div>
+            <div class="row" style="margin-top:10px">
+              <button class="btn sm" onclick="saveOffsets()">保存偏置</button>
+              <button class="btn ghost sm" onclick="zeroOffsets()">全部归零</button>
+              <span class="mut">偏置存在服务端（offsets.json），重启也在；避障阈值按净距算</span>
+            </div>
+          </div>
+        </details>
+
+        <details class="fold" id="foldScan">
+          <summary>雷达扫描图（实时俯视）
+            <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+          </summary>
+          <div class="foldbody">
+            <div class="row wrap">
+              <label class="mut">视场 <input type="number" id="scanView" value="3" step="0.5" min="0.5" max="10" style="width:70px"> m</label>
+              <label class="row" style="gap:6px;cursor:pointer"><input type="checkbox" id="scanLive" checked> 实时</label>
+              <button class="btn ghost sm" onclick="scanShot()">刷新一下</button>
+              <div class="sp"></div>
+              <span class="mut" style="font-size:12px">展开本块并停留在遥控页才会持续刷新</span>
+            </div>
+            <img id="scanImg" alt="雷达扫描图" style="width:100%;max-width:620px;display:block;margin:8px auto;border-radius:10px;background:#18140f">
+            <div class="mut" style="font-size:12px">
+              原点=雷达自己（<b>0°=车头</b>，+90°=左）；<b style="color:#eb4646">红圈=盲区(range_min)</b>，比它更近的东西雷达一个点都不回；
+              点色 <b style="color:#ff3c3c">红&lt;0.5m</b> / <b style="color:#ffa53c">橙&lt;1m</b> / <b style="color:#aadc5a">黄绿&lt;2m</b> / 青灰=更远；
+              两根黄线之间就是避障判据用的扇区；超出视场的点画在最外圈（暗灰）。
+            </div>
+          </div>
+        </details>
+
+        <details class="fold" id="foldNear">
+          <summary>视觉近障（摄像头补雷达盲区）
+            <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+          </summary>
+          <div class="foldbody">
+            <div class="row wrap">
+              <label class="row" style="gap:8px;cursor:pointer">
+                <input type="checkbox" id="nearOn">
+                <b>视觉近障</b>
+                <span class="mut">雷达只在一个水平面上扫，<b>矮箱子/锥桶/鞋它天生看不见</b>；摄像头俯视能看见</span>
+              </label>
+              <div class="sp"></div>
+              <label class="mut">阈值 <input type="number" id="nearThr" step="0.05" min="0.2" max="2" style="width:70px"></label>
+              <button class="btn ghost sm" onclick="nearLearn()">学习前方地面</button>
+            </div>
+            <div class="mut num" id="nearInfo" style="margin-top:8px">—</div>
+            <div class="mut" style="font-size:12px;margin-top:4px">
+              用法：把车头前方 1.5 m 清空 → 点「学习前方地面」（约 2 秒）→ 之后它把"画面中下部那条带子"和地面基线比对，
+              出现东西就跳分。<b>勾上左边的框</b>才会真的拦前进（默认只报警）。
+            </div>
+          </div>
+        </details>
+
+        <details class="fold" id="foldDrift">
+          <summary>直行自测 / 参数说明
+            <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+          </summary>
+          <div class="foldbody">
+            <div class="row wrap">
+              <b>直行自测</b>
+              <span class="mut">你照常手动往前开，它用 IMU 量这趟偏了多少 —— 不用看前轮、也不用自动驾驶</span>
+              <div class="sp"></div>
+              <button class="btn ghost sm" id="driftUse" style="display:none">用拟合值</button>
+              <button class="btn ghost sm" onclick="clearDrift()">清空样本</button>
+            </div>
+            <div class="mut num" id="driftInfo" style="margin-top:6px">—</div>
+            <div class="mut num" id="driftSamples" style="margin-top:4px;font-size:12px">—</div>
+            <p class="mut" style="margin:10px 0 0;font-size:12.5px">
+              前进/后退阈值不一样，这里可分开放。实际下发 <code>电机PWM = 1500 ± 速度</code>（出厂上限：前进 1680、后退 1330）。
+              原厂驱动<b>只给前进做起步补偿、不给倒车做</b>，所以倒车会自动补一脚（前 0.3 秒再压低 ~80）帮它起步。改动会自动记住。
+              <b>车往左偏</b>就把「直行微调」往正调、<b>往右偏</b>往负调（每次 0.5°），调到走直线为止；服务端存盘，重启也在。
+            </p>
+            <p class="mut" style="margin:8px 0 0;font-size:12.5px">
+              点一下 = 走「轻点」设定的时间（默认 150 ms，可设 0 = 松手立刻停）；按住 = 持续走（受安全锁限制）。
+              跑 Nav2 时会和导航抢底盘，请先停导航。
+            </p>
+          </div>
+        </details>
       </section>
 
-      <!-- 状态 -->
-      <section class="panel" id="p-stat">
-        <div class="card"><h3>设备信息</h3><div class="kv" id="statKv" style="margin-top:12px"></div></div>
-        <div class="card" style="margin-top:14px"><h3>进程</h3><pre class="log" id="statProc">—</pre></div>
+      <!-- 设置 · 状态 -->
+      <section class="panel" id="p-set">
+        <div class="card" id="setConn" style="display:none">
+          <div class="row wrap">
+            <div>
+              <h3>车辆连接</h3>
+              <p>本地控制台可以保存多台车；当前连接只影响这个浏览器标签页</p>
+            </div>
+            <div class="sp"></div>
+            <button class="btn ghost sm" onclick="openCars()">切换车辆</button>
+            <button class="btn ghost sm" onclick="disconnectCar()">断开</button>
+          </div>
+          <div class="kv" id="setConnKv" style="margin-top:12px"></div>
+        </div>
+
+        <div class="grid" style="margin-top:14px">
+          <div class="card">
+            <h3>设备开关</h3>
+            <p>会改动车端运行状态，放在一个地方管理</p>
+            <div class="dashlist">
+              <div class="dashrow">
+                <label class="switch" title="关掉桌面可省 1~2 个核">
+                  <input type="checkbox" id="guiOn">
+                  <span class="track"></span>
+                  <span><b>桌面图形界面</b></span>
+                </label>
+                <span class="tag" id="guiTag">—</span>
+                <div class="sp"></div>
+                <span class="mut">关掉后桌面/任务栏退出，这个网页不受影响</span>
+              </div>
+              <div class="dashrow">
+                <label class="switch" title="关闭后把摄像头让给巡线/红绿灯脚本">
+                  <input type="checkbox" id="camOn">
+                  <span class="track"></span>
+                  <span><b>摄像头画面</b></span>
+                </label>
+                <span class="tag" id="camTag">—</span>
+                <div class="sp"></div>
+                <span class="mut">关 = 让出设备给视觉脚本；开 = 网页取流</span>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <h3>安全</h3>
+            <p>远程动作授权只在这里开关</p>
+            <div class="row wrap" style="margin-top:10px">
+              <label class="row" style="gap:8px;cursor:pointer">
+                <input type="checkbox" id="remoteAllow">
+                <b>允许远程动作</b>
+              </label>
+              <span class="mut num" id="remoteLeft">—</span>
+            </div>
+            <div class="hint" id="remoteHint" style="margin:10px 0 0">
+              关着的时候：只有你在本页面点的指令能开动车；助手发来的一切"会让车动"的指令都会被服务端直接拒绝。每次授权会自动过期。
+            </div>
+            <div class="dashrow" style="margin-top:10px">
+              <span>安全锁</span><div class="sp"></div>
+              <span class="tag ok" id="setLockTag">—</span>
+              <button class="btn ghost sm" onclick="go('drive')">去遥控页调整</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <h3>设备信息</h3>
+          <div class="kv" id="statKv" style="margin-top:12px"></div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <h3>进程</h3>
+          <pre class="log" id="statProc">—</pre>
+          <div class="row wrap" style="margin-top:10px">
+            <button class="btn ghost sm" onclick="cleanupDup()">清理重复进程</button>
+            <button class="btn ghost sm" onclick="go('ctl')">去程序页</button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <h3>关于</h3>
+          <div class="kv" style="margin-top:10px">
+            <div class="k">车端版本</div><div id="setVersion">—</div>
+            <div class="k">界面版本</div><div>v2</div>
+            <div class="k">车端地址</div><div class="num" id="setBase">—</div>
+            <div class="k">车辆配置</div><div id="setCarsFile">本地浏览器</div>
+          </div>
+          <div class="row wrap" style="margin-top:10px" id="annotateRow">
+            <button class="btn ghost sm" onclick="openAnnotate()">打开地图标注工具</button>
+            <span class="mut">需要本机已启动 map_anno（127.0.0.1:8099）</span>
+          </div>
+        </div>
       </section>
     </div>
   </div>
@@ -731,90 +1013,735 @@ kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border
 
 <nav class="bottomnav" id="bnav"></nav>
 
+<!-- 连接页（本地版无车 / 断开时） -->
+<div class="connectScreen" id="connectScreen">
+  <div class="connect">
+    <div class="row" style="margin-bottom:18px">
+      <div class="logo" style="width:40px;height:40px;border-radius:12px;background:var(--primary);color:var(--on-primary);display:grid;place-items:center;font-size:20px">🏎</div>
+      <div><b style="font-size:16px">Racecar 本地控制台</b><div class="mut">连接车端 Web 控制台 · 车辆信息保存在本机</div></div>
+    </div>
+    <div class="card">
+      <div class="row wrap">
+        <div><h2 style="font-size:20px">连接无人车</h2><p class="mut" style="margin-top:4px">选择已保存的车，或添加一个新的地址</p></div>
+        <div class="sp"></div>
+        <span class="badge" id="connectMode">本地版</span>
+      </div>
+      <div class="carlist" id="carList"></div>
+      <div class="discoverList" id="discoverList"></div>
+      <div class="mut" id="connectMsg" style="margin-top:12px;min-height:1.4em"></div>
+      <div class="row wrap" style="margin-top:14px">
+        <button class="btn ghost" id="discoverBtn" onclick="discoverCars()">自动发现</button>
+        <button class="btn" onclick="openCarForm()">添加车辆</button>
+        <button class="btn ghost" onclick="retrySameOrigin()" id="sameOriginBtn" style="display:none">改用当前地址</button>
+      </div>
+      <details class="fold inner" style="margin-top:16px">
+        <summary>连接不上？</summary>
+        <div class="foldbody mut" style="font-size:12.5px">
+          <p>1. 车端要跑新版 <code>racecar_web.py</code>（带 /api/ping 和 CORS），默认端口 8088。</p>
+          <p>2. 电脑和车要在同一局域网；先用「自动发现」或 <code>python pc\racecar_find.py --watch</code> 确认能看到车。</p>
+          <p>3. 如果用 SSH -L 转发，车端会把请求看成 127.0.0.1，遥控会被安全闸门拦下；本地控制台请直连车的局域网 IP。</p>
+        </div>
+      </details>
+    </div>
+  </div>
+</div>
+
+<!-- 车辆管理 -->
+<div class="modal" id="carModal">
+  <div class="sheet">
+    <div class="row"><h3>车辆</h3><div class="sp"></div><button class="iconbtn" onclick="closeCars()" title="关闭">✕</button></div>
+    <p class="mut" style="margin-top:4px">保存多台车，随时切换；不会保存密码。</p>
+    <div class="carlist" id="carListModal"></div>
+    <div class="discoverList" id="discoverListModal"></div>
+    <div class="row wrap" style="margin-top:12px">
+      <button class="btn ghost sm" onclick="discoverCars()">自动发现</button>
+      <button class="btn sm" onclick="openCarForm()">添加车辆</button>
+    </div>
+    <div class="mut" id="carModalMsg" style="margin-top:10px;min-height:1.4em"></div>
+    <form id="carForm" style="display:none;margin-top:14px" onsubmit="return false">
+      <h3 style="font-size:14px" id="carFormTitle">添加车辆</h3>
+      <input type="hidden" id="carId">
+      <div class="formgrid">
+        <label class="field">名称<input id="carName" placeholder="例如：1 号车" autocomplete="off"></label>
+        <label class="field">地址（IP / 主机名）<input id="carHost" placeholder="192.168.1.50" autocomplete="off"></label>
+        <label class="field">端口<input id="carPort" type="number" value="8088" min="1" max="65535"></label>
+        <label class="field">备注<input id="carNote" placeholder="可留空" autocomplete="off"></label>
+      </div>
+      <div class="row wrap" style="margin-top:12px">
+        <button class="btn sm" onclick="saveCarForm(true)">保存并连接</button>
+        <button class="btn ghost sm" onclick="saveCarForm(false)">只保存</button>
+        <button class="btn ghost sm" onclick="testCarForm()">测试连接</button>
+        <div class="sp"></div>
+        <button class="btn ghost sm" id="carDeleteBtn" style="display:none" onclick="deleteCarForm()">删除</button>
+        <button class="btn ghost sm" onclick="hideCarForm()">取消</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- 移动端更多 -->
+<div class="scrim" id="scrim" onclick="closeMore()"></div>
+<div class="moreSheet" id="moreSheet">
+  <div class="mhead">更多<div class="sp" style="flex:1"></div><button class="iconbtn" style="width:30px;height:30px" onclick="closeMore()">✕</button></div>
+  <button onclick="go('race');closeMore()">🏁 比赛</button>
+  <button onclick="go('ctl');closeMore()">🧩 程序与日志</button>
+  <button onclick="go('set');closeMore()">⚙️ 设置与状态</button>
+  <button onclick="openCars();closeMore()" id="moreCarsBtn">🚗 切换车辆</button>
+  <button class="danger" onclick="stopNow();closeMore()">■ 立即停车</button>
+</div>
+
 <script>
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 /* 安全绑定：元素万一不在（版本不匹配/渲染出错），只警告，不让整页脚本挂掉 */
 function on(sel,ev,fn){ const el=$(sel); if(el) el.addEventListener(ev,fn); else console.warn('[ui] 缺少元素',sel); }
-const TITLES={ctl:'控制台',map:'地图建图',cam:'摄像头',perc:'道路感知',race:'比赛',drive:'遥控',stat:'状态'};
+const TITLES={dash:'仪表盘',drive:'遥控',cam:'摄像头 · 感知',map:'地图 · 建图',race:'比赛',ctl:'程序与日志',set:'设置 · 状态'};
 let ACTIONS=[], STATUS={}, MAP_TIMER=null, LOG_TIMER=null;
+const CONN={mode:'local',local:false,hasServer:false,base:'',online:false,car:null,started:false,version:0};
+const CARS_CACHE='rc.cars.cache.v1', ACTIVE_KEY='rc.activeCar.v1';
+let CARS=[], DISCOVERED=[], CAM_SUB='live', APP_TIMER=null;
 
 /* 主题 */
-(function(){const t=localStorage.getItem('rc-theme')||'light';document.documentElement.dataset.theme=t;})();
-$('#theme').onclick=()=>{const d=document.documentElement.dataset.theme==='dark';document.documentElement.dataset.theme=d?'light':'dark';localStorage.setItem('rc-theme',d?'light':'dark');};
+(function(){const t=(function(){try{return localStorage.getItem('rc-theme')}catch(e){return null}})()||'light';document.documentElement.dataset.theme=t;})();
+$('#theme').onclick=()=>{const d=document.documentElement.dataset.theme==='dark';document.documentElement.dataset.theme=d?'light':'dark';lsSet('rc-theme',d?'light':'dark');};
 
-/* 导航 */
+/* ---- 小工具 ---- */
+function u(p){ return CONN.base ? (CONN.base + p) : p; }
+function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+function lsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+function lsDel(k){ try{ localStorage.removeItem(k); }catch(e){} }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function setHtml(sel,html){ const el=$(typeof sel==='string'?sel:sel); if(!el) return; if(el.dataset.h!==html){ el.innerHTML=html; el.dataset.h=html; } }
+function fmtUptime(sec){
+  sec=Math.max(0,+sec||0);
+  const h=Math.floor(sec/3600), m=Math.floor(sec%3600/60), s=Math.floor(sec%60);
+  return (h?h+'h ':'')+((h||m)?m+'m ':'')+s+'s';
+}
+function cleanHost(v){
+  return String(v||'').trim().replace(/^https?:\/\//i,'').replace(/\/.*$/,'').trim();
+}
+function splitHostPort(v,def){
+  let s=cleanHost(v); def=+def||8088;
+  const m=s.match(/^\[([^\]]+)\](?::(\d+))?$/);
+  if(m) return [m[1], +m[2]||def];
+  if((s.match(/:/g)||[]).length===1){
+    const i=s.lastIndexOf(':'), p=s.slice(i+1);
+    if(/^\d+$/.test(p)) return [s.slice(0,i), +p];
+  }
+  return [s, def];
+}
+function carHttp(c){
+  let h=cleanHost(c.host);
+  if(h.includes(':')&&!h.startsWith('[')) h='['+h+']';
+  return 'http://'+h+':'+(+c.port||8088);
+}
+function isLoopbackHost(){ return ['127.0.0.1','localhost','::1','[::1]'].includes(location.hostname); }
+function setCarMsg(text,bad){
+  ['#connectMsg','#carModalMsg'].forEach(sel=>{
+    const el=$(sel); if(!el) return;
+    el.textContent=text||'';
+    el.style.color = bad ? 'var(--danger-ink)' : '';
+  });
+}
+
+/* ---- 导航 ---- */
 function go(t){
-  $$('#nav button,#bnav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  if(t==='perc'){ CAM_SUB='perc'; t='cam'; }
+  if(t==='stat') t='set';
+  if(!TITLES[t]) t='dash';
+  $$('#nav button,#bnav button').forEach(b=>{
+    let on=(b.dataset.t===t);
+    if(b.dataset.more) on=(t==='race'||t==='ctl'||t==='set');
+    b.classList.toggle('on',on);
+  });
   $$('.panel').forEach(p=>p.classList.toggle('on',p.id==='p-'+t));
-  $('#title').textContent=TITLES[t];
-  if(t==='cam') reloadCam();
+  const title=$('#title'); if(title) title.textContent=TITLES[t];
+  if(t==='cam') setCamSub(CAM_SUB); else stopCamStreams();
   if(t==='map') startMap(); else stopMap();
-  if(t==='perc') startPerc(); else stopPerc();
-  if(t==='drive'||t==='cam'||t==='perc'){} else { for(const k in kDown)kDown[k]=false; if(moveCount())stopNow(); }
+  if(t==='dash') renderDash(STATUS);
+  if(t==='set') renderSettings(STATUS);
+  if(!(t==='drive'||(t==='cam'&&CAM_SUB==='live'))){
+    for(const k in kDown)kDown[k]=false;
+    if(moveCount())stopNow();
+  }
   window.scrollTo({top:0});
 }
 $$('#nav button').forEach(b=>b.onclick=()=>go(b.dataset.t));
 (function(){
-  const items=[['ctl','控制台','M3 4h18v16H3z'],['map','地图','M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z'],
-    ['cam','摄像头','M3 6h13v12H3zM16 10l5-3v10l-5-3z'],['perc','感知','M9 3h6v18H9zM12 7v.01M12 12v.01M12 17v.01'],
-    ['race','比赛','M5 21V4M5 4h11l-1.8 4L16 12H5'],
-    ['drive','遥控','M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z'],
-    ['stat','状态','M4 19h16M8 16V9M13 16v-4M18 16V7']];
-  $('#bnav').innerHTML=items.map(([t,l,p])=>`<button data-t="${t}"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="${p}"/></svg>${l}</button>`).join('');
-  $$('#bnav button').forEach(b=>b.onclick=()=>go(b.dataset.t));
+  const items=[['dash','仪表盘','M4 13a8 8 0 0 1 16 0M12 13l4-3M3 17h18'],
+    ['drive','遥控','M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 6.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8Z'],
+    ['cam','摄像头','M3 6h13v12H3zM16 10l5-3v10l-5-3z'],
+    ['map','地图','M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z'],
+    ['more','更多','M5 12h.01M12 12h.01M19 12h.01']];
+  $('#bnav').innerHTML=items.map(([t,l,p])=>`<button data-t="${t}"${t==='more'?' data-more="1"':''}><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="${p}"/></svg>${l}</button>`).join('');
+  $$('#bnav button').forEach(b=>{
+    b.onclick=()=>{ if(b.dataset.more) openMore(); else go(b.dataset.t); };
+  });
 })();
+function openMore(){ $('#moreSheet').classList.add('on'); $('#scrim').classList.add('on'); }
+function closeMore(){ $('#moreSheet').classList.remove('on'); $('#scrim').classList.remove('on'); }
 
-async function api(p,o){const r=await fetch(p,o);return r.json();}
+/* ---- 连接层：本地服务探测 / 多车 ---- */
+async function hasLocalServer(){
+  try{
+    const ac=new AbortController(); const timer=setTimeout(()=>ac.abort(),1500);
+    let r;
+    try{ r=await fetch('/local/health',{signal:ac.signal,cache:'no-store'}); }
+    finally{ clearTimeout(timer); }
+    if(!r||!r.ok) return false;
+    const j=await r.json();
+    return !!(j&&j.mode==='local');
+  }catch(e){ return false; }
+}
+async function pingBase(base, timeout){
+  const ac=new AbortController(); const timer=setTimeout(()=>ac.abort(),timeout||3500);
+  try{
+    const r=await fetch(base+'/api/ping',{signal:ac.signal,cache:'no-store'});
+    if(!r.ok) return null;
+    const j=await r.json();
+    return (j&&j.ok)?j:null;
+  }catch(e){ return null; }
+  finally{ clearTimeout(timer); }
+}
+function cacheCars(){
+  try{ localStorage.setItem(CARS_CACHE,JSON.stringify(CARS)); }catch(e){}
+}
+async function loadCars(){
+  if(CONN.hasServer){
+    try{
+      const r=await fetch('/local/cars',{cache:'no-store'});
+      const j=await r.json();
+      if(j&&j.ok&&Array.isArray(j.cars)){ CARS=j.cars; cacheCars(); return CARS; }
+    }catch(e){}
+  }
+  try{
+    const raw=lsGet(CARS_CACHE);
+    if(raw){ const a=JSON.parse(raw); if(Array.isArray(a)) CARS=a; }
+  }catch(e){ CARS=[]; }
+  return CARS;
+}
+async function saveCar(car){
+  const payload={id:car.id||'',name:car.name||car.host,host:cleanHost(car.host),port:+car.port||8088,note:car.note||'',last_ok:car.last_ok||null};
+  if(CONN.hasServer){
+    const r=await fetch('/local/cars',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const j=await r.json().catch(()=>({}));
+    if(!j.ok) throw new Error(j.msg||'保存失败');
+    const i=CARS.findIndex(c=>c.id===j.car.id);
+    if(i>=0) CARS[i]=j.car; else CARS.push(j.car);
+    cacheCars(); renderCars();
+    return j.car;
+  }
+  if(!payload.id) payload.id='c'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+  const i=CARS.findIndex(c=>c.id===payload.id);
+  if(i>=0) CARS[i]=payload; else CARS.push(payload);
+  cacheCars(); renderCars();
+  return payload;
+}
+async function removeCar(id){
+  if(CONN.hasServer){
+    const r=await fetch('/local/cars?id='+encodeURIComponent(id),{method:'DELETE'});
+    const j=await r.json().catch(()=>({}));
+    if(!j.ok) throw new Error(j.msg||'删除失败');
+  }
+  CARS=CARS.filter(c=>c.id!==id);
+  cacheCars(); renderCars();
+}
+async function probeCar(car){
+  if(CONN.hasServer){
+    try{
+      const qs='host='+encodeURIComponent(car.host)+'&port='+(+car.port||8088);
+      const r=await fetch('/local/probe?'+qs,{cache:'no-store'});
+      const j=await r.json();
+      return j;
+    }catch(e){ /* 本地服务异常时再直连试一次 */ }
+  }
+  const info=await pingBase(carHttp(car));
+  return info?{ok:true,car:info}:{ok:false,msg:'连不上 '+carHttp(car)};
+}
+function renderCars(){
+  let activeId=(CONN.car&&CONN.car.id)||lsGet(ACTIVE_KEY)||'';
+  const html=CARS.length?CARS.map(c=>{
+    const on=(c.id===activeId);
+    const last=c.last_ok?('上次连接 '+new Date(+c.last_ok).toLocaleString()):'还没连过';
+    return `<div class="caritem">
+      <span class="dotline ${on?'on':''}"></span>
+      <div class="ciMain"><b>${esc(c.name||c.host)}</b><span>${esc(c.host)}:${esc(c.port)}${c.note?' · '+esc(c.note):''} · ${esc(last)}</span></div>
+      <button class="btn sm" onclick="connectById('${esc(c.id)}')">连接</button>
+      <button class="btn ghost sm" onclick="openCarForm('${esc(c.id)}')">编辑</button>
+    </div>`;
+  }).join(''):`<div class="mut">还没有车辆。点下面的「添加车辆」，或先「自动发现」。</div>`;
+  ['#carList','#carListModal'].forEach(sel=>{ const el=$(sel); if(el) el.innerHTML=html; });
+  const m=$('#moreCarsBtn'); if(m) m.style.display=CONN.local?'':'none';
+  renderDiscovered();
+}
+function renderDiscovered(){
+  const html=DISCOVERED.length?DISCOVERED.map((c,i)=>
+    `<button class="caritem" style="border:0;width:100%;cursor:pointer;text-align:left;font:inherit;color:var(--ink)" onclick="openCarForm(null,DISCOVERED[${i}])">
+      <span class="dotline on"></span>
+      <div class="ciMain"><b>${esc(c.name||c.host)}</b><span>${esc(c.host)}:${esc(c.port)} · 点一下填入</span></div>
+      <span class="tag blue">发现</span>
+    </button>`).join(''):'';
+  ['#discoverList','#discoverListModal'].forEach(sel=>{ const el=$(sel); if(el) el.innerHTML=html; });
+}
+async function discoverCars(){
+  if(!CONN.hasServer){ toast('自动发现需要本地控制台服务：先跑 pc\\启动控制台.cmd', true); return; }
+  const btn=$('#discoverBtn'); if(btn) btn.disabled=true;
+  setCarMsg('正在扫描局域网…');
+  try{
+    const r=await fetch('/local/discover?timeout=2.6',{cache:'no-store'});
+    const j=await r.json();
+    if(!j.ok) throw new Error(j.msg||'扫描失败');
+    DISCOVERED=j.cars||[];
+    renderDiscovered();
+    setCarMsg(DISCOVERED.length?`发现 ${DISCOVERED.length} 台车，点一下填入并保存。`:'没发现车：确认同一网段、车端服务在跑。');
+  }catch(e){ setCarMsg('扫描失败：'+(e.message||e), true); }
+  finally{ if(btn) btn.disabled=false; }
+}
+function openCars(){
+  if(!CONN.local){
+    const c=CONN.car||{};
+    toast(`当前是车端版：${c.hostname||''} ${c.ip||''}`.trim());
+    return;
+  }
+  renderCars(); setCarMsg('');
+  $('#carModal').classList.add('on');
+}function closeCars(){ $('#carModal').classList.remove('on'); hideCarForm(); }
+function openCarForm(id, prefill){
+  const c=id?CARS.find(x=>x.id===id):(prefill||null);
+  $('#carId').value=c&&c.id?c.id:'';
+  $('#carName').value=c&&c.name?c.name:'';
+  $('#carHost').value=c&&c.host?c.host:'';
+  $('#carPort').value=c&&c.port?c.port:8088;
+  $('#carNote').value=c&&c.note?c.note:'';
+  $('#carFormTitle').textContent=(c&&c.id)?'编辑车辆':'添加车辆';
+  $('#carDeleteBtn').style.display=(c&&c.id)?'inline-flex':'none';
+  $('#carForm').style.display='block';
+  setCarMsg('');
+  setTimeout(()=>{ const h=$('#carHost'); if(h) h.focus(); },50);
+}
+function hideCarForm(){ const f=$('#carForm'); if(f) f.style.display='none'; }
+function formCar(){
+  const raw=cleanHost($('#carHost').value);
+  const m=raw.match(/^\[([^\]]+)\](?::(\d+))?$/)||raw.match(/^([^:]+):(\d+)$/);
+  const host=m?m[1]:raw;
+  const port=m&&m[2]?(+m[2]):(+$('#carPort').value||8088);
+  return {id:$('#carId').value||undefined,name:$('#carName').value.trim()||host,host:host,port:port,note:$('#carNote').value.trim()};
+}
+async function saveCarForm(connectAfter){
+  const car=formCar();
+  if(!car.host){ setCarMsg('请填车的 IP 或主机名', true); return; }
+  try{
+    const saved=await saveCar(car);
+    hideCarForm();
+    setCarMsg('已保存：'+(saved.name||saved.host));
+    if(connectAfter) await connectById(saved.id);
+  }catch(e){ setCarMsg(e.message||'保存失败', true); }
+}
+async function testCarForm(){
+  const car=formCar();
+  if(!car.host){ setCarMsg('请填车的 IP 或主机名', true); return; }
+  setCarMsg('正在测试 '+carHttp(car)+' …');
+  const r=await probeCar(car);
+  if(r&&r.ok){
+    const i=r.car||{};
+    setCarMsg('连接正常：'+(i.hostname||car.host)+' · '+(i.ip||car.host)+' · v'+(i.version||'?'));
+  }else{
+    setCarMsg((r&&r.msg)||'连接失败', true);
+  }
+}
+async function deleteCarForm(){
+  const id=$('#carId').value; if(!id) return;
+  if(!confirm('删除这台车的配置？（不会影响车本身）')) return;
+  try{ await removeCar(id); hideCarForm(); setCarMsg('已删除'); }
+  catch(e){ setCarMsg(e.message||'删除失败', true); }
+}
+async function connectById(id){
+  const car=CARS.find(c=>c.id===id); if(!car) return;
+  if(!CONN.local && CONN.mode==='car'){ return; }
+  setCarMsg('正在连接 '+car.name+' …');
+  const ok=await connectCar(car,{silent:false});
+  if(!ok) setCarMsg('连不上，检查车是否上电 / 地址是否正确。', true);
+}
+async function connectCar(car, opts){
+  opts=opts||{};
+  const res=await probeCar(car);
+  if(!res||!res.ok){
+    if(!opts.silent) toast((res&&res.msg)||'连接失败', true);
+    return false;
+  }
+  const info=(res.car)||{};
+  const [host]=splitHostPort(car.host, car.port);
+  CONN.base=carHttp({host:host,port:+car.port||8088});
+  CONN.mode='local'; CONN.local=true;
+  CONN.car=Object.assign({},info,{id:car.id,name:car.name||info.hostname||car.host,host:host,port:+car.port||8088});
+  CONN.version=+info.version||0;
+  CONN.online=true;
+  lsSet(ACTIVE_KEY,car.id||'');
+  if(car.id){
+    saveCar(Object.assign({},car,{last_ok:Date.now()})).catch(()=>{});
+  }
+  hideConnect(); startApp();
+  if(!(CONN.version>=2)){
+    toast('车端程序较旧：建议先部署新版 car/racecar_web.py（否则地图/日志/摄像头可能连不上）', true);
+  }
+  return true;
+}
+async function reconnect(){
+  if(!CONN.car){ showConnect('没有选中车辆。'); return; }
+  if(CONN.mode==='car'){
+    const info=await pingBase('');
+    if(info){ CONN.online=true; $('#connBanner').style.display='none'; setConnBadge(); refresh(); return; }
+    toast('车端还是连不上', true); return;
+  }
+  const ok=await connectCar(CONN.car,{silent:false});
+  if(!ok) showConnect('重连失败：'+ (CONN.car.name||'') +'，检查车是否上电。');
+}
+async function retrySameOrigin(){
+  const info=await pingBase('');
+  if(!info){ setCarMsg('当前地址也不是车端控制台。', true); return; }
+  CONN.mode='car'; CONN.local=false; CONN.hasServer=false; CONN.base='';
+  CONN.car=Object.assign({name:info.hostname},info);
+  CONN.version=+info.version||0; CONN.online=true;
+  hideConnect(); startApp();
+}
+function disconnectCar(){
+  if(!CONN.started) { showConnect('已断开。'); return; }
+  if(!confirm('断开当前车辆？')) return;
+  try{ stopNow(); }catch(e){}
+  CONN.started=false;
+  if(APP_TIMER){ clearInterval(APP_TIMER); APP_TIMER=null; }
+  stopMap(); stopCamStreams();
+  CONN.online=false; CONN.base=''; CONN.car=null;
+  lsSet(ACTIVE_KEY,'__none__');
+  $('#connBanner').style.display='none';
+  setConnBadge();
+  showConnect('已断开。选择一台车重新连接。');
+}
+function showConnect(msg){
+  const el=$('#connectScreen'); if(el) el.classList.add('on');
+  const d=$('#discoverBtn'); if(d) d.style.display=CONN.hasServer?'':'none';
+  const s=$('#sameOriginBtn');
+  if(s) s.style.display=(!CONN.local && location.protocol.startsWith('http'))?'':'none';
+  const m=$('#connectMode'); if(m) m.textContent=CONN.hasServer?'本地版':'本地版 · 无服务';
+  renderCars();
+  setCarMsg(msg||'');
+}
+function hideConnect(){ const el=$('#connectScreen'); if(el) el.classList.remove('on'); }
+function startApp(){
+  if(CONN.started){ refresh(); return; }
+  CONN.started=true;
+  hideConnect();
+  CONN.online=true;
+  $('#brandSub').textContent = CONN.mode==='car' ? '车端控制台' : '本地控制台';
+  $('#moreCarsBtn').style.display = CONN.local?'':'none';
+  $('#setConn').style.display = CONN.local?'block':'none';
+  $('#annotateRow').style.display = (CONN.hasServer && isLoopbackHost())?'':'none';
+  const ma=$('#mapAnnoBtn'); if(ma) ma.style.display=(CONN.hasServer && isLoopbackHost())?'':'none';
+  const fl=$('#flDl'); if(fl) fl.href=u('/api/follow.csv');
+  setConnBadge();
+  go('dash');
+  refresh();
+  if(!APP_TIMER) APP_TIMER=setInterval(refresh,2000);
+}
+async function boot(){
+  CONN.hasServer=await hasLocalServer();
+  if(CONN.hasServer){
+    CONN.mode='local'; CONN.local=true;
+    await loadCars(); renderCars();
+    const active=lsGet(ACTIVE_KEY)||'';
+    if(active==='__none__'){ showConnect('选择一台车连接。'); return; }
+    const car=CARS.find(c=>c.id===active)||CARS[0];
+    if(!car){ showConnect('添加一台车开始。'); return; }
+    showConnect('正在连接 '+(car.name||car.host)+' …');
+    const ok=await connectCar(car,{silent:true});
+    if(!ok) showConnect('连不上 '+(car.name||car.host)+'，检查车是否上电、地址是否正确。');
+    return;
+  }
+  if(location.protocol.startsWith('http')){
+    const info=await pingBase('');
+    if(info){
+      CONN.mode='car'; CONN.base='';
+      CONN.car=Object.assign({name:info.hostname},info);
+      CONN.version=+info.version||0; CONN.online=true;
+      startApp(); return;
+    }
+    // 旧版车端没有 /api/ping：只要 /api/status 能读，就仍然按车端版用
+    try{
+      const ac=new AbortController(); const timer=setTimeout(()=>ac.abort(),4000);
+      let s=null;
+      try{
+        const r=await fetch('/api/status',{signal:ac.signal,cache:'no-store'});
+        if(r.ok) s=await r.json();
+      } finally { clearTimeout(timer); }
+      if(s&&s.hostname){
+        CONN.mode='car'; CONN.base='';
+        CONN.car=Object.assign({name:s.hostname},s);
+        CONN.version=+s.version||0; CONN.online=true;
+        startApp();
+        toast('车端程序较旧（没有 /api/ping / CORS）：建议部署新版 racecar_web.py', true);
+        return;
+      }
+    }catch(e){}
+  }
+  CONN.mode='local';
+  CONN.local=true;
+  await loadCars(); renderCars();
+  showConnect(location.protocol.startsWith('http')
+    ? '当前地址不是车端控制台，请填车的 IP 连接。'
+    : '双击打开也能用，但推荐用 pc\\启动控制台.cmd 启动本地服务。');
+}
+function setConnBadge(){
+  const dot=$('#dot'), txt=$('#hostTxt'), url=$('#bUrl');
+  if(!dot||!txt) return;
+  dot.classList.toggle('on',!!CONN.online);
+  if(!CONN.started){ txt.textContent=CONN.local?'本地控制台':'连接中…'; }
+  else{
+    const c=CONN.car||{};
+    txt.textContent=(c.name||c.hostname||'车辆')+(CONN.online?' · 在线':' · 断开');
+  }
+  if(url){
+    const c=CONN.car||{};
+    url.textContent=CONN.started?(c.ip?`${c.ip}:${c.web_port||c.port||8088}`:''):'本地版';
+  }
+  const bh=$('#bHost');
+  if(bh){ const c=CONN.car||{}; bh.title=CONN.started?`${c.hostname||''} ${c.ip||''}:${c.web_port||c.port||''}`.trim():'车辆连接'; }
+}
+function connFailed(e){
+  if(!CONN.started) return;
+  CONN.online=false; setConnBadge();
+  const b=$('#connBanner'); if(b) b.style.display='flex';
+  if(e) console.warn('[conn]',e);
+}
+async function api(p,o){
+  let r;
+  try{ r=await fetch(u(p),o); }
+  catch(e){ connFailed(e); throw e; }
+  let txt='';
+  try{ txt=await r.text(); }catch(e){}
+  let j=null;
+  try{ j=JSON.parse(txt); }catch(e){}
+  if(j){
+    if(CONN.started && !CONN.online){ CONN.online=true; setConnBadge(); const b=$('#connBanner'); if(b) b.style.display='none'; }
+    return j;
+  }
+  return {ok:false,msg:'HTTP '+r.status+(txt?('：'+txt.slice(0,120)):'')};
+}
+function openAnnotate(){
+  if(!isLoopbackHost()){ toast('标注工具只监听本机：请在这台电脑上打开本地控制台', true); return; }
+  window.open('http://127.0.0.1:8099/','_blank','noopener');
+}
+on('#flDl','click', async e=>{
+  e.preventDefault();
+  try{
+    const r=await fetch(u('/api/follow.csv'),{cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const b=await r.blob();
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(b);
+    a.download='follow.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  }catch(err){ toast('下载失败：'+(err&&err.message||err), true); }
+});
 
 /* ---- 状态轮询（并发保护 + 超时，避免服务端慢的时候把界面卡住） ---- */
 let refreshing=false;
 async function refresh(){
-  if(refreshing) return;          // 上一次还没回来就跳过，避免请求堆积
+  if(!CONN.started || refreshing) return;
   refreshing=true;
   try{
     const ac=new AbortController();
     const timer=setTimeout(()=>ac.abort(), 15000);
     let s;
     try{
-      const r=await fetch('/api/status',{signal:ac.signal});
+      const r=await fetch(u('/api/status'),{signal:ac.signal,cache:'no-store'});
+      if(!r.ok) throw new Error('HTTP '+r.status);
       s=await r.json();
     } finally { clearTimeout(timer); }
     STATUS=s;
-    $('#dot').classList.add('on');
-    $('#hostTxt').textContent=s.hostname+' · '+s.ip;
-    $('#bUrl').textContent='web :'+s.web_port+'  ssh :'+s.ssh_port;
-    $('#sfoot').innerHTML=`工作空间 <code>${s.workspace}</code>`;
-    $('#tpTopic').textContent=s.teleop_topic;
-    ACTIONS=s.actions;
+    CONN.online=true;
+    if(s.version) CONN.version=+s.version||CONN.version;
+    const b=$('#connBanner'); if(b) b.style.display='none';
+    setConnBadge();
+    const sf=$('#sfoot'); if(sf) sf.innerHTML=`工作空间 <code>${esc(s.workspace||'')}</code>`;
+    const tp=$('#tpTopic'); if(tp) tp.textContent=s.teleop_topic||'/teleop_cmd_vel';
+    ACTIONS=s.actions||[];
     // 每步都单独兜住异常：某一步出错不应该让整页按钮都不出来
     [renderActions, fillLogSelect, () => renderStat(s), () => syncGui(s), () => syncLock(s),
      () => syncTrim(s), mapDiag, () => renderRace(s.race), () => dupCheck(s),
-     () => renderGuard(s), () => renderDrift(s), () => renderRemote(s), () => renderLoc(s)]
+     () => renderGuard(s), () => renderDrift(s), () => renderRemote(s), () => renderLoc(s),
+     () => renderDash(s), () => renderSettings(s), () => syncCamSwitch(s)]
       .forEach(fn => { try{ fn(); }catch(e){ console.warn('[ui]', e); } });
-    $('#driveWarn').style.display=s.driver_ready?'none':'flex';
+    const dw=$('#driveWarn'); if(dw) dw.style.display=s.driver_ready?'none':'flex';
   }catch(e){
-    $('#dot').classList.remove('on');
-    $('#hostTxt').textContent = (e && e.name==='AbortError') ? '服务端响应太慢' : '连接失败';
+    connFailed(e);
   } finally {
     refreshing=false;
   }
 }
 
+/* ---- 仪表盘 ---- */
+function renderDash(s){
+  if(!s) return;
+  const car=CONN.car||{};
+  const name=car.name||s.hostname||'无人车';
+  const dn=$('#dashName'); if(dn) dn.textContent=name;
+  const ds=$('#dashSub');
+  if(ds) ds.textContent=`${s.hostname||'—'} · ${s.ip||'—'}:${s.web_port||'—'} · 运行 ${fmtUptime(s.uptime)}`;
+  const ready=!!s.driver_ready;
+  const locOk=!!(s.loc&&s.loc.running)||!!s.map_ready;
+  const camOk=!!s.camera && !s.camera_paused;
+  const teleOk=!!s.teleop && ready;
+  const st=$('#dashState');
+  if(st){
+    st.className='heroState '+(ready?'ok':'bad');
+    st.innerHTML=`<span class="d"></span><span>${ready?'可以发车':'未就绪'}</span>`;
+  }
+  const rail=[
+    ['底盘驱动',ready,ready?'在跑':'未启动','ctl'],
+    ['定位 / 地图',locOk,s.map_ready?'有地图':(s.loc&&s.loc.running?'定位中':'无地图'),'map'],
+    ['摄像头',camOk,s.camera?(s.camera_paused?'已让出':'可用'):'不可用','cam'],
+    ['遥控链路',teleOk,ready?'可下发':(s.teleop?'等底盘':'ROS 不可用'),'drive'],
+    ['比赛模式',!(s.race&&s.race.running),s.race&&s.race.running?`进行中 ${s.race.step}/${s.race.total}`:(s.race&&s.race.mode?'已锁定遥控':'待命'),'race'],
+  ];
+  setHtml('#dashRail', rail.map(([l,ok,d,t])=>
+    `<button class="railSeg ${ok?'ok':'bad'}" onclick="go('${t}')"><b><span class="d"></span>${esc(l)}</b><span>${esc(d)}</span></button>`).join(''));
+
+  const sens=s.sensors||{}, g=s.guard||{}, fl=s.follow||{}, l=s.loc||{};
+  const tele=[
+    ['激光 / IMU', `${(sens.scan==null||sens.scan<0)?'—':sens.scan} / ${(sens.imu==null||sens.imu<0)?'—':sens.imu}`, '发布者数量'],
+    ['地图', s.map_ready?'有':'无', 'map_ready'],
+    ['循迹', fl.running?(fl.speed!=null?fl.speed+' m/s':'运行中'):'未运行', fl.running&&fl.off!=null?'偏差 '+fl.off+' m':''],
+    ['前向净距', g.front!=null?g.front+' m':'—', g.front_raw!=null?'原始 '+g.front_raw+' m':''],
+    ['定位', l.x!=null?`${(+l.x).toFixed(2)}, ${(+l.y).toFixed(2)}`:'—', l.score!=null?'score '+(+l.score).toFixed(3):''],
+    ['最后遥控', s.teleop_last?`${s.teleop_last.age}s 前`:'—', s.teleop_last?(s.teleop_last.kind||''):''],
+    ['比赛计时', s.race&&s.race.running?`${s.race.elapsed}s`:'—', s.race&&s.race.elapsed?`步骤 ${s.race.step}/${s.race.total}`:''],
+    ['远程授权', s.remote&&s.remote.allow?'已开':'关', s.remote&&s.remote.allow?Math.round((s.remote.left||0)/60)+' 分钟后失效':'默认禁止'],
+  ];
+  setHtml('#dashTele', tele.map(([k,v,sub])=>
+    `<div><span class="k">${esc(k)}</span><b>${esc(String(v))}</b><span class="mut" style="font-size:11px">${esc(sub||'')}</span></div>`).join(''));
+
+  const heart=$('#dashHeart');
+  if(heart) heart.textContent=s.teleop_last?`最后指令 ${s.teleop_last.age}s 前`:'还没有遥控指令';
+  const sb=$('#dashStartBtn'); if(sb) sb.style.display=ready?'none':'';
+
+  const q=[
+    ['drive','🚗','遥控','go(\'drive\')'],
+    ['map','🗺️','建图','go(\'map\')'],
+    ['cam','📷','摄像头','go(\'cam\')'],
+    ['race','🏁','比赛','go(\'race\')'],
+    ['ctl','🧩','程序','go(\'ctl\')'],
+  ];
+  let qh=q.map(([k,ic,label,fn])=>`<button class="quick" onclick="${fn}"><span style="font-size:17px">${ic}</span><b>${label}</b></button>`).join('');
+  if(CONN.hasServer && isLoopbackHost()) qh+=`<button class="quick" onclick="openAnnotate()"><span style="font-size:17px">✏️</span><b>地图标注</b></button>`;
+  setHtml('#dashQuick', qh);
+
+  const run=(ACTIONS||[]).filter(a=>a.running||a.external);
+  const runHtml=run.length?run.slice(0,6).map(a=>
+    `<div class="dashrow"><span class="state run"><span class="d"></span><span>${esc(a.label)}</span></span>
+     <div class="sp"></div><span class="mut num">${a.running?('pid '+a.pid+' · '+a.uptime+'s'):'外部启动'}</span>
+     <button class="btn ghost sm" onclick="openLog('${esc(a.key)}')">日志</button></div>`).join('')
+    :`<div class="mut">没有程序在跑。去「程序与日志」启动底盘或建图。</div>`;
+  setHtml('#dashRunning', runHtml);
+
+  let ah='';
+  const warns=(s.problems&&s.problems.warn)||[];
+  if(warns.length) ah+=`<div class="alertItem bad"><span>⚠ ${esc(warns.join('；'))}</span></div>`;
+  if(!ready) ah+=`<div class="alertItem bad"><span>底盘驱动未运行，遥控不会让车动。</span><button class="btn sm" onclick="quickStartCar(this)">启动</button></div>`;
+  if(s.camera && s.camera_paused) ah+=`<div class="alertItem"><span>摄像头已让出给视觉脚本。</span><button class="btn sm" onclick="go('set')">去设置</button></div>`;
+  if(s.remote&&s.remote.allow) ah+=`<div class="alertItem info"><span>远程动作已授权，${Math.round((s.remote.left||0)/60)} 分钟后自动失效。</span><button class="btn sm" onclick="go('set')">去关闭</button></div>`;
+  if(g&&g.blocked) ah+=`<div class="alertItem bad"><span>前方避障已拦下：${esc(g.blocked.dir||'')}方 ${esc(g.blocked.dist??'?')} m。</span></div>`;
+  if(s.near&&s.near.blocked) ah+=`<div class="alertItem bad"><span>视觉近障判到前方有东西，前进被拦。</span></div>`;
+  if(!ah) ah=`<div class="alertItem ok"><span>没有需要处理的提醒，可以发车。</span></div>`;
+  setHtml('#dashAlerts', ah);
+}
+async function quickStartCar(btn){
+  if(btn) btn.disabled=true;
+  try{
+    const r=await api('/api/start/car',{method:'POST'});
+    if(r&&r.ok===false&&r.msg) toast(r.msg,true); else toast('已启动底盘，等雷达/IMU 起来…');
+  }catch(e){ toast('启动失败：'+(e&&e.message||e), true); }
+  setTimeout(refresh,1200); refresh();
+}
+
+/* ---- 设置 / 状态 ---- */
+function renderSettings(s){
+  if(!s) return;
+  const setConn=$('#setConn'); if(setConn) setConn.style.display=CONN.local?'block':'none';
+  if(CONN.local){
+    const c=CONN.car||{};
+    setHtml('#setConnKv', `
+      <div class="k">当前车辆</div><div>${esc(c.name||'—')}</div>
+      <div class="k">地址</div><div class="num">${esc(c.host||'—')}:${esc(c.port||'—')}</div>
+      <div class="k">状态</div><div>${CONN.online?'<span class="tag ok">在线</span>':'<span class="tag bad">断开</span>'}</div>
+      <div class="k">车端版本</div><div>v${esc(CONN.version||s.version||'?')}</div>`);
+  }
+  const sv=$('#setVersion'); if(sv) sv.textContent='v'+esc(s.version||CONN.version||'?');
+  const sb=$('#setBase'); if(sb) sb.textContent=CONN.base||location.origin;
+  const sf=$('#setCarsFile'); if(sf) sf.textContent=CONN.hasServer?'pc/cars.json（本地服务保存）':(CONN.local?'浏览器 localStorage（无本地服务）':'车端直连（不保存车辆列表）');
+  const lt=$('#setLockTag');
+  if(lt){ lt.textContent=s.safety?'已锁':'已解锁'; lt.className='tag '+(s.safety?'ok':'warn'); }
+  const ar=$('#annotateRow'); if(ar) ar.style.display=(CONN.hasServer&&isLoopbackHost())?'':'none';
+  const ma=$('#mapAnnoBtn'); if(ma) ma.style.display=(CONN.hasServer&&isLoopbackHost())?'':'none';
+}
+async function camSet(on){
+  const r=await api('/api/camera?on='+(on?'1':'0'),{method:'POST'});
+  if(r&&r.ok===false){ toast(r.msg||'摄像头切换失败', true); }
+  else toast(on?'摄像头已恢复':'摄像头已让出给视觉脚本');
+  refresh();
+}
+on('#camOn','change',e=>camSet(e.target.checked));
+function syncCamSwitch(s){
+  const cb=$('#camOn'), tag=$('#camTag'); if(!cb) return;
+  const avail=!!s.camera, paused=!!s.camera_paused;
+  cb.disabled=!avail;
+  if(document.activeElement!==cb) cb.checked=avail && !paused;
+  if(!tag) return;
+  if(!avail){ tag.className='tag bad'; tag.textContent='不可用'; }
+  else if(paused){ tag.className='tag warn'; tag.textContent='已让出'; }
+  else { tag.className='tag ok'; tag.textContent='网页取流'; }
+}
+
+const ACTION_GROUPS=[
+  {label:'核心',open:true,keys:['car','mapstatic','loc','nav','nav_one','save_map']},
+  {label:'建图',open:false,keys:['gmapping','gmapping_rviz','cartographer','cartographer_rviz','explorer','explorer_save']},
+  {label:'比赛 / 导航',open:false,keys:['go','go_one']},
+  {label:'视觉',open:false,keys:['traffic','line_follow','crosswalk']},
+];
+function actionCard(a){
+  return `<div class="card" data-key="${esc(a.key)}">
+    <h3>${esc(a.label)}</h3><p>${esc(a.desc||'')}</p>
+    <div class="row" style="margin-top:10px">
+      <span class="state"><span class="d"></span><span class="st">未运行</span></span>
+    </div>
+    <div class="row" style="margin-top:8px;justify-content:flex-end">
+      <button class="btn sm" onclick="act('start','${esc(a.key)}',this)">启动</button>
+      <button class="btn ghost sm danger" onclick="act('stop','${esc(a.key)}',this)">停止</button>
+      <button class="btn ghost sm" onclick="showLog('${esc(a.key)}')">日志</button>
+    </div>
+  </div>`;
+}
 function renderActions(){
-  const box=$('#actions');
-  if(box.dataset.init!=='1'){
-    box.innerHTML=ACTIONS.map(a=>`
-      <div class="card" data-key="${a.key}">
-        <h3>${a.label}</h3><p>${a.desc||''}</p>
-        <div class="row wrap">
-          <span class="state"><span class="d"></span><span class="st">未运行</span></span>
-          <div class="sp"></div>
-          <button class="btn sm" onclick="act('start','${a.key}',this)">启动</button>
-          <button class="btn ghost sm danger" onclick="act('stop','${a.key}',this)">停止</button>
-          <button class="btn ghost sm" onclick="showLog('${a.key}')">日志</button>
-        </div>
-      </div>`).join('');
-    box.dataset.init='1';
+  const box=$('#actions'); if(!box) return;
+  const sig=ACTIONS.map(a=>a.key).join(',');
+  if(box.dataset.sig!==sig){
+    const byKey={}; ACTIONS.forEach(a=>byKey[a.key]=a);
+    const used=new Set();
+    const groupHtml=(label,items,open)=>items.length?`<details class="fold" ${open?'open':''}>
+      <summary>${esc(label)} <span class="mut" style="font-weight:400;font-size:12px">${items.length} 个</span>
+        <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
+      </summary>
+      <div class="foldbody"><div class="grid">${items.map(actionCard).join('')}</div></div>
+    </details>`:'';
+    let html='';
+    ACTION_GROUPS.forEach(g=>{
+      const items=g.keys.map(k=>byKey[k]).filter(Boolean);
+      items.forEach(a=>used.add(a.key));
+      html+=groupHtml(g.label,items,g.open);
+    });
+    const rest=ACTIONS.filter(a=>!used.has(a.key));
+    html+=groupHtml('其它',rest,false);
+    box.innerHTML=html;
+    box.dataset.sig=sig;
   }
   const runningKeys=ACTIONS.filter(a=>a.running||a.external).map(a=>a.key);
   ACTIONS.forEach(a=>{
@@ -849,6 +1776,7 @@ function act(what,key,btn){
     })
     .catch(refresh);
 }
+function openLog(key){ go('ctl'); setTimeout(()=>showLog(key),80); }
 /* 跳到某个程序的日志并高亮 */
 function showLog(key){
   const sel=$('#logSel');
@@ -878,19 +1806,21 @@ $('#logSel').addEventListener('change',loadLogs);
 setInterval(()=>{if($('#autoLog').checked&&$('#p-ctl').classList.contains('on'))loadLogs();},2000);
 
 function renderStat(s){
-  const u=Math.floor(s.uptime);
-  $('#statKv').innerHTML=`
-    <div class="k">主机名</div><div>${s.hostname}</div>
-    <div class="k">IP</div><div class="num">${s.ip}</div>
-    <div class="k">Web / SSH</div><div class="num">${s.web_port} / ${s.ssh_port}</div>
-    <div class="k">运行时长</div><div class="num">${Math.floor(u/3600)}h ${Math.floor(u%3600/60)}m ${u%60}s</div>
-    <div class="k">工作空间</div><div><code>${s.workspace}</code></div>
+  const up=Math.floor(s.uptime||0);
+  setHtml('#statKv',`
+    <div class="k">主机名</div><div>${esc(s.hostname)}</div>
+    <div class="k">IP</div><div class="num">${esc(s.ip)}</div>
+    <div class="k">车端版本</div><div>v${esc(s.version||'?')}</div>
+    <div class="k">Web / SSH</div><div class="num">${esc(s.web_port)} / ${esc(s.ssh_port)}</div>
+    <div class="k">运行时长</div><div class="num">${Math.floor(up/3600)}h ${Math.floor(up%3600/60)}m ${up%60}s</div>
+    <div class="k">工作空间</div><div><code>${esc(s.workspace)}</code></div>
     <div class="k">图形界面</div><div>${s.gui && s.gui.active===true?'<span class="tag warn">桌面在跑</span>':(s.gui && s.gui.active===false?'<span class="tag ok">已关闭</span>':'<span class="tag warn">查不到</span>')}</div>
     <div class="k">摄像头</div><div>${s.camera?'<span class="tag ok">可用</span>':'<span class="tag bad">不可用</span>'}</div>
     <div class="k">遥控发布</div><div>${s.teleop?'<span class="tag ok">可用</span>':'<span class="tag bad">不可用</span>'}</div>
     <div class="k">底盘驱动</div><div>${s.driver_ready?'<span class="tag ok">在跑</span>':'<span class="tag warn">未启动</span>'}</div>
-    <div class="k">地图数据</div><div>${s.map_ready?'<span class="tag ok">有</span>':'<span class="tag warn">无</span>'}</div>`;
-  $('#statProc').textContent=ACTIONS.map(a=>`${a.running?'● 运行':'○ 停止'}  ${a.label.padEnd(24,' ')}${a.running?'pid='+a.pid:''}`).join('\n');
+    <div class="k">地图数据</div><div>${s.map_ready?'<span class="tag ok">有</span>':'<span class="tag warn">无</span>'}</div>`);
+  const sp=$('#statProc');
+  if(sp) sp.textContent=ACTIONS.map(a=>`${a.running?'● 运行':'○ 停止'}  ${a.label.padEnd(24,' ')}${a.running?'pid='+a.pid:''}`).join('\n');
 }
 
 /* ---- 桌面图形界面开关 ---- */
@@ -915,18 +1845,41 @@ async function guiSet(on){
 }
 on('#guiOn','change', e=>guiSet(e.target.checked));
 
-/* ---- 摄像头 ---- */
+/* ---- 摄像头 / 感知 ---- */
 function reloadCam(){
-  const img=$('#cam'); img.src='/stream.mjpg?t='+Date.now();
-  img.onerror=()=>{$('#camMsg').textContent='摄像头不可用（检查 /dev/video 或 --no-camera）';};
-  img.onload=()=>{$('#camMsg').textContent='';};
+  const img=$('#cam'); if(!img) return;
+  img.src=u('/stream.mjpg?t='+Date.now());
+  const st=$('#camState');
+  if(st){ st.className='tag blue'; st.textContent='连接中…'; }
+  img.onerror=()=>{$('#camMsg').textContent='摄像头不可用（检查 /dev/video 或 --no-camera）'; if(st){st.className='tag bad';st.textContent='不可用';}};
+  img.onload=()=>{$('#camMsg').textContent=''; if(st){st.className='tag ok';st.textContent='实时';}};
+}
+function setCamSub(sub){
+  CAM_SUB=(sub==='perc')?'perc':'live';
+  $$('#camSeg button').forEach(b=>b.classList.toggle('on',b.dataset.sub===CAM_SUB));
+  const live=$('#camLive'), perc=$('#camPerc');
+  if(live) live.style.display=CAM_SUB==='live'?'block':'none';
+  if(perc) perc.style.display=CAM_SUB==='perc'?'block':'none';
+  const hint=$('#camSubHint');
+  if(hint) hint.textContent=CAM_SUB==='live'?'MJPEG 实时画面 · 边看边开':'红绿灯 + 人行道 · 与实时画面共用一路流';
+  if(CAM_SUB==='live'){
+    stopPerc();
+    reloadCam();
+  }else{
+    const c=$('#cam'); if(c) c.removeAttribute('src');
+    startPerc();
+  }
+}
+function stopCamStreams(){
+  stopPerc();
+  const c=$('#cam'); if(c) c.removeAttribute('src');
 }
 
 /* ---- 地图 ---- */
 function mapUrl(){
   const q=['laser='+($('#kLaser').checked?1:0),'plan='+($('#kPlan').checked?1:0),
            'robot='+($('#kRobot').checked?1:0),'t='+Date.now()];
-  return '/api/map.png?'+q.join('&');
+  return u('/api/map.png?'+q.join('&'));
 }
 let mapBusy=false;
 let MAPMETA=null;
@@ -1286,7 +2239,7 @@ function mapDiag(){
     msg='/dev/imu 在，但没有节点在发 /IMU_data（常见于开机后才插上 USB，IMU 节点启动时没打开成）。Cartographer 会一直卡在等 IMU。';
     fix=true;
   }else if(!sens.map){
-    msg='没有建图程序在发 /map。去「控制台」启动「GMapping 建图」或「Cartographer 建图」。';
+    msg='没有建图程序在发 /map。去「程序与日志」启动「GMapping 建图」或「Cartographer 建图」。';
   }else{
     msg='建图在跑但还没出图：SLAM 需要车动起来才会长出地图，慢慢走两步再看。';
   }
@@ -1373,6 +2326,17 @@ function renderGuard(s){
   const g=(s&&s.guard)||null;
   renderCal(g);
   renderNear(s);
+  const mini=$('#guardMini');
+  if(mini){
+    if(g&&g.blocked){
+      const bk=g.blocked;
+      mini.innerHTML=`⛔ <b>前方避障已拦下</b>：${esc(bk.dir||'')}方 ${esc(bk.dist??'?')} m 有障碍，所以没有往前走。`
+        +` <button class="btn sm" onclick="document.querySelector('#foldGuard').open=true">看详情</button>`;
+      mini.style.display='flex';
+    }else{
+      mini.style.display='none';
+    }
+  }
   const on=$('#guardOn'); if(!on) return;
   if(!g){
     $('#guardInfo').textContent='雷达数据还没到（要底盘/雷达在跑）';
@@ -1531,7 +2495,9 @@ async function percRefresh(){
     const C=$('#percCw');
     C.querySelector('.st').textContent='人行道 '+(m.crosswalk?'已检测':'未检测')+(m.locked?' · 锁定':'');
     C.classList.toggle('run', !!m.crosswalk);
-    $('#percNum').textContent=`raw=${m.raw} red=${m.red_score} green=${m.green_score} · 白=${m.white} 有效=${m.valid} 纸块=${m.papers} 跨度=${m.span}`;
+    const num=v=>(v===undefined||v===null||v==='')?'—':v;
+    $('#percNum').textContent=`raw=${num(m.raw)} red=${num(m.red_score)} green=${num(m.green_score)} · `
+      +`白=${num(m.white)} 有效=${num(m.valid)} 纸块=${num(m.papers)} 跨度=${num(m.span)}`;
     $('#percBadge').textContent = d.publish ? '发布中 → /road_perception' : '仅本页显示';
     let tip='';
     if(d.traffic_action) tip='⚠ 出厂的「红绿灯识别」进程也在跑，两路发布会打架，建议只留一路。';
@@ -1540,13 +2506,13 @@ async function percRefresh(){
     if(!d.active){
       percMsg('识别已暂停（本页没在看、也没在发布）。看一眼画面或勾选发布就会自动开始，省 CPU。');
     }else{
-      percMsg(tip || ('识别运行中 · 参数改动立刻生效 · '+(d.age===null?'—':d.age+'s 前的帧')));
+      percMsg(tip || ('识别运行中 · 参数改动立刻生效 · '+(d.age==null?'—':d.age+'s 前的帧')));
     }
   }catch(e){}
 }
 function startPerc(){
   const img=$('#percCam');
-  if(img && !img.getAttribute('src')) img.setAttribute('src','/stream.mjpg?perc=1&t='+Date.now());
+  if(img && !img.getAttribute('src')) img.setAttribute('src',u('/stream.mjpg?perc=1&t='+Date.now()));
   if(percTimer) clearInterval(percTimer);
   percTimer=setInterval(percRefresh,700);
   percRefresh();
@@ -1611,10 +2577,6 @@ async function raceDry(){
   if(!r.ok) toast(r.msg||'启动失败', true);
   refresh();
 }
-async function camSet(on){
-  const r=await api('/api/camera?on='+(on?'1':'0'),{method:'POST'});
-  toast(r.msg || (on?'摄像头已恢复':'摄像头已让出')); refresh();
-}
 on('#raceMode','change',async e=>{
   const on=e.target.checked;
   const r=await api('/api/race/mode?on='+(on?'1':'0'),{method:'POST'});
@@ -1646,7 +2608,7 @@ let sendBusy=false;   // 防止请求堆积：堆积会让"松手"迟到，看�
 async function send(){
   if(moveCount()===0){
     sendBusy=false;
-    try{ await fetch('/api/teleop/stop',{method:'POST'}); }catch(e){}
+    try{ await fetch(u('/api/teleop/stop'),{method:'POST'}); }catch(e){}
     return;
   }
   if(sendBusy) return;
@@ -1657,7 +2619,7 @@ async function send(){
   $('#tpMsg').textContent=msg;
   if($('#camTpMsg'))$('#camTpMsg').textContent=msg;
   try{
-    const r=await fetch('/api/teleop?lin='+lin+'&ang='+ang,{method:'POST'});
+    const r=await fetch(u('/api/teleop?lin='+lin+'&ang='+ang),{method:'POST'});
     if(!r.ok){
       let j={}; try{ j=await r.json(); }catch(e){}
       toast('遥控被服务端拒绝：'+(j.msg||('HTTP '+r.status)), true);
@@ -1687,7 +2649,7 @@ function setDir(c,on){
 function stopAll(){for(const k in MOVE)MOVE[k]=false; held=null;
   const m=$('#tpMsg'); if(m)m.textContent='已停车';
   if($('#camTpMsg'))$('#camTpMsg').textContent='已停车'; syncPress();}
-function stopNow(){stopAll();fetch('/api/teleop/stop');}
+function stopNow(){stopAll();fetch(u('/api/teleop/stop')).catch(()=>{});}
 
 /* 方向盘：遥控页 + 摄像头页共用，支持多指组合
    注意：这里刻意**不监听 pointerleave** —— 页面每 2 秒刷新状态时布局会轻微抖动，
@@ -1743,12 +2705,12 @@ function updLabels(){
   $('#trnV').textContent=`${t}（左 ${90-t}° / 右 ${90+t}°）`;
 }
 function savePrefs(){
-  localStorage.setItem('rc-spdFwd',$('#spdFwd').value);
-  localStorage.setItem('rc-spdBack',$('#spdBack').value);
-  localStorage.setItem('rc-trn',$('#trn').value);
+  lsSet('rc-spdFwd',$('#spdFwd').value);
+  lsSet('rc-spdBack',$('#spdBack').value);
+  lsSet('rc-trn',$('#trn').value);
 }
 function loadPrefs(){
-  const g=(k,d)=>{const v=localStorage.getItem(k);return v===null?d:+v;};
+  const g=(k,d)=>{const v=lsGet(k);return v===null?d:+v;};
   $('#spdFwd').value=Math.min(180,g('rc-spdFwd',44));
   $('#spdBack').value=Math.min(170,g('rc-spdBack',44));
   $('#trn').value=Math.min(80,g('rc-trn',40));
@@ -1788,15 +2750,19 @@ window.addEventListener('blur',()=>{for(const k in kDown)kDown[k]=false; if(move
 /* 遥控页或摄像头页都持续下发，避免组合指令被看门狗回中（0.1s 一次，比看门狗 0.3s 密 3 倍）*/
 setInterval(()=>{
   if(!moveCount())return;
-  if($('#p-drive').classList.contains('on')||$('#p-cam').classList.contains('on'))send();
+  const onDrive=$('#p-drive').classList.contains('on');
+  const onCamLive=$('#p-cam').classList.contains('on')&&CAM_SUB==='live';
+  if(onDrive||onCamLive)send();
 },100);
 
 /* ---- 安全锁 + 点动 ---- */
 function updateLock(s){
   const on=$('#safety').checked, t=$('#lockTag');
-  t.textContent=on?'已锁':'已解锁';
-  t.className='tag '+(on?'ok':'warn');
-  $('#lockBar').style.background=on?'':'var(--warn-bg)';
+  if(t){ t.textContent=on?'已锁':'已解锁'; t.className='tag '+(on?'ok':'warn'); }
+  const st=$('#setLockTag');
+  if(st){ st.textContent=on?'已锁':'已解锁'; st.className='tag '+(on?'ok':'warn'); }
+  const bar=$('#lockBar');
+  if(bar) bar.style.background=on?'':'var(--warn-bg)';
   ['#safetyWarn','#safetyWarnCam'].forEach(id=>{
     const w=$(id); if(w) w.style.display=on?'none':'block';
   });
@@ -1810,7 +2776,7 @@ function updateLock(s){
 }
 function setSafety(on){  const cb=$('#safety'); if(cb) cb.checked=!!on;
   updateLock();
-  fetch('/api/safety?on='+(on?1:0),{method:'POST'}).catch(e=>toast('安全锁设置失败：'+e.message,true));
+  fetch(u('/api/safety?on='+(on?1:0)),{method:'POST'}).catch(e=>toast('安全锁设置失败：'+e.message,true));
 }
 /* ---- 直行微调（舵机中位偏差：前进跑偏时用）---- */
 function trimLabel(){
@@ -1971,7 +2937,7 @@ on('#nearThr','change',nearSet);
 /* ---- 雷达扫描图（服务端画的俯视图）---- */
 function scanURL(){
   const el=$('#scanView');
-  return '/api/scan.png?m='+encodeURIComponent(el?el.value:3)+'&t='+Date.now();
+  return u('/api/scan.png?m='+encodeURIComponent(el?el.value:3)+'&t='+Date.now());
 }
 function scanShot(){
   const im=$('#scanImg'); if(im) im.src=scanURL();
@@ -1979,7 +2945,8 @@ function scanShot(){
 let scanBusy=false, scanFallback=null;
 function scanTick(){
   const cb=$('#scanLive'); if(!cb||!cb.checked) return;
-  if(!($('#p-drive').classList.contains('on')||$('#p-cam').classList.contains('on'))) return;
+  if(!$('#p-drive').classList.contains('on')) return;
+  const fold=$('#foldScan'); if(fold&&!fold.open) return;
   if(scanBusy) return;          // 上一张还没回来就跳过（服务端画一张要几百 ms，堆请求会把 status 拖超时）
   const im=$('#scanImg'); if(!im) return;
   scanBusy=true;
@@ -2001,7 +2968,7 @@ $('#safety').addEventListener('change',()=>{ setSafety($('#safety').checked); })
 function jog(d){
   const spd=+(d==='fwd'?$('#spdFwd').value:$('#spdBack').value);
   const ms=jogMsNow();
-  fetch(`/api/jog?dir=${d}&ms=${ms}&spd=${spd}`,{method:'POST'});
+  fetch(u(`/api/jog?dir=${d}&ms=${ms}&spd=${spd}`),{method:'POST'});
   $('#tpMsg').textContent=`点动${d==='fwd'?'前进':'后退'} · PWM ${spd} · ${(ms/1000).toFixed(2)}s`;
 }
 
@@ -2054,7 +3021,7 @@ async function ackNotice(){
 on('#remoteAllow','change',setRemote);
 
 /* ---- 启动 ---- */
-refresh(); setInterval(refresh,2000);
+boot();
 </script>
 <!-- 提醒弹窗（助手用来叫人）-->
 <div id="noticeModal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.45);align-items:center;justify-content:center">

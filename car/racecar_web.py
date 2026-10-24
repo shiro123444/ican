@@ -11,6 +11,7 @@ racecar_web.py —— 无人车车端 Web 控制台（零第三方依赖）
   * 触发 save.sh 保存地图、ros go.py / go_one.py
   * 查看每个进程的实时日志
   * UDP 广播自身 IP，配合 racecar_find.py 在 PC 上自动发现设备
+  * 供 PC 本地控制台（pc/local_console.py）跨源直连：CORS + /api/ping + /favicon.ico
 
 UI 在 racecar_ui.html（与脚本同目录，可单独改，不用重启服务）。
 除 OpenCV / rclpy / numpy 外不依赖任何第三方库；缺哪个就自动禁用对应功能。
@@ -39,6 +40,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 # ---------------------------------------------------------------------------
 # 全局配置（main 里填充）
 # ---------------------------------------------------------------------------
+UI_VERSION = 2          # 前端/本地控制台用来判断车端接口是否太旧
+
 CONFIG = {
     "workspace": os.path.expanduser("~/racecar"),
     "camera_index": 20,
@@ -2314,7 +2317,7 @@ DRIFT_SAMPLES = deque(maxlen=40)   # 直行自测样本：每次"手动直行一
 # ---------------------------------------------------------------------------
 # 远程动作闸门 + 提醒弹窗（2026-10-15 撞墙/顶箱事故后加）
 #   1) REMOTE_LOCK：凡是"会让车动"的指令，如果来自本机 127.0.0.1（也就是 ssh 进来
-#      的助手），默认**一律拒绝**。必须在遥控页点「允许远程动作」才放行，而且：
+#      的助手），默认**一律拒绝**。必须在「设置 → 安全」打开「允许远程动作」才放行，而且：
 #        · 只有非本机客户端（人在浏览器上）能点这个开关 —— 助手自己点不了；
 #        · N 秒后自动失效，不会一直开着。
 #   2) NOTICE：助手可以发一条"提醒"，网页会弹窗 + 响一声，用来叫醒人。
@@ -2888,6 +2891,23 @@ def make_handler(camera, bridge):
         def log_message(self, *args):
             return
 
+        def end_headers(self):
+            # 本地控制台（pc/local_console.py）是跨源直连车端的：
+            # 状态/地图/日志要能读，MJPEG 和 PNG 由 <img> 加载不受影响。
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Max-Age", "600")
+            if self.headers.get("Access-Control-Request-Private-Network") == "true":
+                self.send_header("Access-Control-Allow-Private-Network", "true")
+            super().end_headers()
+
+        def do_OPTIONS(self):
+            # 预检：本地页面访问局域网地址时浏览器会先问一句
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def _send(self, code, body, ctype="application/json; charset=utf-8"):
             if isinstance(body, str):
                 body = body.encode("utf-8")
@@ -2913,7 +2933,7 @@ def make_handler(camera, bridge):
             print(f"[remote] 拒绝远程{what}（来自 {host}，未授权）", flush=True)
             return self._json(
                 {"ok": False, "remote_blocked": True,
-                 "msg": "远程动作未授权：请在遥控页点「允许远程动作」再让我动"
+                 "msg": "远程动作未授权：请在「设置 → 安全」打开「允许远程动作」再让我动"
                         "（只有你在浏览器上能开，且会自动失效）"}, 403)
 
         def _q(self):
@@ -2948,6 +2968,7 @@ def make_handler(camera, bridge):
             snap = proc_snapshot()
             return {
                 "hostname": socket.gethostname(),
+                "version": UI_VERSION,
                 "ip": local_ip(),
                 "web_port": CONFIG["http_port"],
                 "ssh_port": CONFIG["ssh_port"],
@@ -3005,6 +3026,29 @@ def make_handler(camera, bridge):
 
             if path in ("/", "/index.html"):
                 return self._send_ui()
+            if path == "/favicon.ico":
+                ui_dir = os.path.dirname(CONFIG.get("ui_file") or os.path.abspath(__file__))
+                try:
+                    with open(os.path.join(ui_dir, "favicon.ico"), "rb") as fh:
+                        data = fh.read()
+                except OSError:
+                    return self._send(204, b"", "image/x-icon")
+                return self._send(200, data, "image/x-icon")
+            if path == "/api/ping":
+                # 轻量握手：本地控制台连接/切换车辆时只问这个，不拉整份 status
+                return self._json({
+                    "ok": True,
+                    "hostname": socket.gethostname(),
+                    "ip": local_ip(),
+                    "web_port": CONFIG["http_port"],
+                    "ssh_port": CONFIG["ssh_port"],
+                    "version": UI_VERSION,
+                    "uptime": round(time.time() - CONFIG["started_at"], 1),
+                })
+            if path == "/local/health":
+                # 本地控制台用它识别“我在本地版”；车端明确回 mode=car，
+                # 这样车端页面启动时不会先吃一个 404。
+                return self._json({"ok": True, "mode": "car", "version": UI_VERSION})
             if path == "/api/status":
                 return self._json(self._status_obj())
             if path == "/api/logs":

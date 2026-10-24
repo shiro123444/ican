@@ -8,13 +8,15 @@
 
 ```
 racecar/
-├─ car/          车端镜像 → 部署后 = /home/bianbu/racecar（50 个文件，扁平）
-│   ├─ racecar_web.py / racecar_ui.html / web_start.sh / web_stop.sh
+├─ car/          车端镜像 → 部署后 = /home/bianbu/racecar（51 个文件，扁平）
+│   ├─ racecar_web.py / racecar_ui.html / favicon.ico / web_start.sh / web_stop.sh
 │   ├─ deploy_check.sh / verify_*.sh / wrapup.sh / state_check.sh
 │   ├─ *_probe.py / scan_*.py / adc_*.py / servo_*.py / *_test.py
 │   └─ yolo_traffic_light_node.py
 ├─ pc/           电脑端工具
 │   ├─ deploy.ps1          一键部署 car/ → 车
+│   ├─ local_console.py    本地控制台服务（多车 + 自动发现 + 连接测试）
+│   ├─ 启动控制台.cmd      双击启动本地控制台 → 127.0.0.1:8090
 │   ├─ racecar_find.py     局域网自动找车
 │   ├─ forward_start.ps1 / forward_stop.ps1 / lan_relay.py   8088 端口中继
 │   └─ notify_pc.ps1 / patch_go_multi_lap.py
@@ -40,7 +42,11 @@ python map_anno\car_doctor.py        # 或双击 map_anno\car_doctor.cmd
 # 3) 打开标注工具
 map_anno\启动标注.cmd                # → http://127.0.0.1:8099
 
-# 4) 部署到车（默认只预览，-Go 才真传）
+# 4) 本地控制台（可选：连多台车 / 自动发现）
+pc\启动控制台.cmd                    # → http://127.0.0.1:8090
+#    车端版直接浏览器打开 http://<车IP>:8088，功能一致
+
+# 5) 部署到车（默认只预览，-Go 才真传）
 pc\deploy.ps1
 pc\deploy.ps1 -Go -Check
 ```
@@ -53,6 +59,7 @@ pc\deploy.ps1 -Go -Check
 |---|---|
 | 车端连接自检 | `python map_anno\car_doctor.py` |
 | 本地标注 / 地图管理 | `map_anno\启动标注.cmd` → `127.0.0.1:8099` |
+| 本地控制台（多车） | `pc\启动控制台.cmd` → `127.0.0.1:8090` |
 | 部署 car/ 到车 | `pc\deploy.ps1 -Go` |
 | 局域网找车 | `python pc\racecar_find.py --watch` |
 | 8088 控制台端口中继 | `powershell -File pc\forward_start.ps1` |
@@ -65,7 +72,7 @@ pc\deploy.ps1 -Go -Check
 
 | 文档 | 内容 |
 |---|---|
-| `docs/web控制台使用说明.md` | 车端 Web 控制台（7 个页签）、接口、部署与自检 |
+| `docs/web控制台使用说明.md` | 车端 Web 控制台（新页面结构、本地版、接口、部署与自检） |
 | `docs/上位机-STM32协议对照表.md` | ROS ↔ STM32 串口帧、校验、速度映射（逐字节） |
 | `docs/iCAN挑战赛_任务方案.md` | 规则拆解 + 三任务方案 + 代码级坑清单 |
 | `docs/无人车出厂源码学习手册.md` | 厂商源码结构、建图/导航/感知链路 |
@@ -90,4 +97,5 @@ pc\deploy.ps1 -Go -Check
 
 - 车端推拉依赖 **PuTTY（plink / pscp）**，目前是 Windows 优先；Linux/macOS 队友可以装 PuTTY，或把 `serve.py` 的调用改成 `ssh`/`scp`。
 - `map_anno/serve.py` 只绑 `127.0.0.1`，不对外网开放。
+- **本地控制台**（`pc/local_console.py`）直连车端需要新版 `car/racecar_web.py`（CORS + `/api/ping`）；旧版车端仍可直接用浏览器开 `http://<车IP>:8088`，但本地版会提示先部署。
 - `map_anno/selftest.mjs` 需要本机 Chrome + Node，仅用于 UI 自测，不影响标注。
