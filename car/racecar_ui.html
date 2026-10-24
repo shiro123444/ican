@@ -65,7 +65,12 @@ code,pre{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace}
 ::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:99px;border:2px solid transparent;background-clip:content-box}
 button{font:inherit}
 
-/* ===== 骨架 ===== */
+.ic{width:20px;height:20px;flex:none}
+.si{width:14px;height:14px;vertical-align:-2px;flex:none;margin-right:4px}
+.brand .logo .ic{width:20px;height:20px}
+.moreSheet .ic{width:18px;height:18px;opacity:.85}
+.iconbtn .ic{width:18px;height:18px}
+/* 骨架 */
 .app{display:flex;min-height:100vh}
 .side{width:var(--side-w);flex:none;background:var(--bg-side);padding:12px;
   position:sticky;top:0;height:100vh;overflow:auto}
@@ -189,6 +194,8 @@ pre.log{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-
   cursor:pointer;box-shadow:var(--sh1);transition:background-color .1s ease,transform .1s ease;
   -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 .dpad button:active,.dpad button.press{background:var(--primary);color:var(--on-primary);transform:scale(.96)}
+.dpad button svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.dpad.sm button svg{width:20px;height:20px}
 .dpad .empty{visibility:hidden}
 .dpad.sm{grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,52px);gap:8px;margin:12px auto}
 .dpad.sm button{font-size:18px;border-radius:12px}
@@ -355,10 +362,29 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true" focusable="false">
+  <symbol id="i-gauge" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13a8 8 0 0 1 16 0"/><path d="M12 13l4-3"/><path d="M3 17h18"/><circle cx="12" cy="13" r="1.2" fill="currentColor" stroke="none"/></g></symbol>
+  <symbol id="i-steer" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.2"/><path d="M12 14.2V21M4.2 12h5.6M14.2 12h5.6"/></g></symbol>
+  <symbol id="i-car" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15.5h16"/><path d="M5.5 15.5l1.6-4.8A2 2 0 0 1 9 9.3h6a2 2 0 0 1 1.9 1.4l1.6 4.8"/><circle cx="7" cy="17.5" r="1.4"/><circle cx="17" cy="17.5" r="1.4"/></g></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></g></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></g></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4M5 4h11l-1.8 4L16 12H5"/></g></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 10h8M8 14h5"/></g></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1Z"/></g></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></g></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 4.2 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><circle cx="12" cy="17" r=".8" fill="currentColor" stroke="none"/></g></symbol>
+  <symbol id="i-ban" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></g></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8 12.5l2.7 2.7L16.5 9"/></g></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10" width="15" height="10" rx="2.5"/><path d="M8 10V7.5a4 4 0 0 1 8 0V10"/></g></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 9a5.5 5.5 0 0 1 11 0c0 4 1.5 5.5 1.5 5.5H5S6.5 13 6.5 9Z"/><path d="M10 18.5a2.2 2.2 0 0 0 4 0"/></g></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></g></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></g></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none"/></g></symbol>
+</svg>
 <div class="app">
   <aside class="side">
     <div class="brand">
-      <div class="logo">🏎</div>
+      <div class="logo"><svg class="ic" aria-hidden="true"><use href="#i-car"/></svg></div>
       <div><b>Racecar</b><span id="brandSub">车端控制台</span></div>
     </div>
     <nav class="nav" id="nav">
@@ -389,7 +415,7 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
     </header>
 
     <div class="warnbox" id="connBanner" style="display:none">
-      <span>⚠ 和车辆的连接断了。</span>
+      <span><svg class="si" aria-hidden="true"><use href="#i-warn"/></svg>和车辆的连接断了。</span>
       <button class="btn sm" onclick="reconnect()">重连</button>
       <button class="btn ghost sm" onclick="openCars()">切换车辆</button>
     </div>
@@ -593,16 +619,16 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
               <kbd>W</kbd>+<kbd>A</kbd> 左前弧线、<kbd>S</kbd>+<kbd>D</kbd> 右后弧线，<kbd>空格</kbd> 停车。
             </div>
             <div class="dpad sm" id="dpadCam">
-              <button class="empty"></button><button data-c="fwd">▲</button><button class="empty"></button>
-              <button data-c="left">◀</button><button data-c="stop">■</button><button data-c="right">▶</button>
-              <button class="empty"></button><button data-c="back">▼</button><button class="empty"></button>
+              <button class="empty"></button><button data-c="fwd"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14l6-6 6 6"/></svg></button><button class="empty"></button>
+              <button data-c="left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button><button data-c="stop"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button><button data-c="right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6l6 6-6 6"/></svg></button>
+              <button class="empty"></button><button data-c="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10l6 6 6-6"/></svg></button><button class="empty"></button>
             </div>
             <div class="row" style="justify-content:center">
               <button class="btn danger sm" onclick="stopNow()">立即停车</button>
               <span class="mut" style="font-size:12.5px">速度/转向沿用「遥控」页滑条 · 安全锁同样生效</span>
             </div>
             <div class="warnbox" id="safetyWarnCam" style="display:none;margin-top:8px">
-              <span>⚠️ <b>安全锁已关闭</b>：按住会一直走、不会自动停。</span>
+              <span><svg class="si" aria-hidden="true"><use href="#i-warn"/></svg><b>安全锁已关闭</b>：按住会一直走、不会自动停。</span>
               <button class="btn sm" onclick="setSafety(true)">重新锁上</button>
             </div>
           </div>
@@ -683,7 +709,7 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
       <!-- 遥控 -->
       <section class="panel" id="p-drive">
         <div class="warnbox" id="driveWarn" style="display:none">
-          <span>⚠️ <b>底盘驱动没在跑</b>，只发遥控指令车不会动。</span>
+          <span><svg class="si" aria-hidden="true"><use href="#i-warn"/></svg><b>底盘驱动没在跑</b>，只发遥控指令车不会动。</span>
           <button class="btn sm" onclick="act('start','car',this)">启动 car.sh</button>
         </div>
 
@@ -698,7 +724,7 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
             <span class="tag ok" id="lockTag">已锁</span>
           </div>
           <div class="warnbox" id="safetyWarn" style="display:none;margin-top:10px">
-            <span>⚠️ <b>安全锁已关闭</b>：按住方向键/方向盘会<b>一直走、不会自动停</b>（车不会帮你刹车）。
+            <span><svg class="si" aria-hidden="true"><use href="#i-warn"/></svg><b>安全锁已关闭</b>：按住方向键/方向盘会<b>一直走、不会自动停</b>（车不会帮你刹车）。
               <span class="mut" id="safetyOffInfo"></span></span>
             <button class="btn sm" onclick="setSafety(true)">重新锁上</button>
           </div>
@@ -720,9 +746,9 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
             <div class="dirnow"><b id="dirNow">停车</b><span id="dirSub">未按方向</span></div>
           </div>
           <div class="dpad" id="dpad">
-            <button class="empty"></button><button data-c="fwd">▲</button><button class="empty"></button>
-            <button data-c="left">◀</button><button data-c="stop">■</button><button data-c="right">▶</button>
-            <button class="empty"></button><button data-c="back">▼</button><button class="empty"></button>
+            <button class="empty"></button><button data-c="fwd"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14l6-6 6 6"/></svg></button><button class="empty"></button>
+            <button data-c="left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button><button data-c="stop"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button><button data-c="right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6l6 6-6 6"/></svg></button>
+            <button class="empty"></button><button data-c="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10l6 6 6-6"/></svg></button><button class="empty"></button>
           </div>
           <div class="row" style="justify-content:center;margin-bottom:8px">
             <button class="btn ghost sm" onclick="jog('fwd')">点动前进</button>
@@ -1017,7 +1043,7 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
 <div class="connectScreen" id="connectScreen">
   <div class="connect">
     <div class="row" style="margin-bottom:18px">
-      <div class="logo" style="width:40px;height:40px;border-radius:12px;background:var(--primary);color:var(--on-primary);display:grid;place-items:center;font-size:20px">🏎</div>
+      <div class="logo" style="width:40px;height:40px;border-radius:12px;background:var(--primary);color:var(--on-primary);display:grid;place-items:center"><svg class="ic" style="width:22px;height:22px" aria-hidden="true"><use href="#i-car"/></svg></div>
       <div><b style="font-size:16px">Racecar 本地控制台</b><div class="mut">连接车端 Web 控制台 · 车辆信息保存在本机</div></div>
     </div>
     <div class="card">
@@ -1049,7 +1075,7 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
 <!-- 车辆管理 -->
 <div class="modal" id="carModal">
   <div class="sheet">
-    <div class="row"><h3>车辆</h3><div class="sp"></div><button class="iconbtn" onclick="closeCars()" title="关闭">✕</button></div>
+    <div class="row"><h3>车辆</h3><div class="sp"></div><button class="iconbtn" onclick="closeCars()" title="关闭"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <p class="mut" style="margin-top:4px">保存多台车，随时切换；不会保存密码。</p>
     <div class="carlist" id="carListModal"></div>
     <div class="discoverList" id="discoverListModal"></div>
@@ -1082,12 +1108,12 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
 <!-- 移动端更多 -->
 <div class="scrim" id="scrim" onclick="closeMore()"></div>
 <div class="moreSheet" id="moreSheet">
-  <div class="mhead">更多<div class="sp" style="flex:1"></div><button class="iconbtn" style="width:30px;height:30px" onclick="closeMore()">✕</button></div>
-  <button onclick="go('race');closeMore()">🏁 比赛</button>
-  <button onclick="go('ctl');closeMore()">🧩 程序与日志</button>
-  <button onclick="go('set');closeMore()">⚙️ 设置与状态</button>
-  <button onclick="openCars();closeMore()" id="moreCarsBtn">🚗 切换车辆</button>
-  <button class="danger" onclick="stopNow();closeMore()">■ 立即停车</button>
+  <div class="mhead">更多<div class="sp" style="flex:1"></div><button class="iconbtn" style="width:30px;height:30px" onclick="closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <button onclick="go('race');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg>比赛</button>
+  <button onclick="go('ctl');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg>程序与日志</button>
+  <button onclick="go('set');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg>设置与状态</button>
+  <button onclick="openCars();closeMore()" id="moreCarsBtn"><svg class="ic" aria-hidden="true"><use href="#i-car"/></svg>切换车辆</button>
+  <button class="danger" onclick="stopNow();closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-stop"/></svg>立即停车</button>
 </div>
 
 <script>
@@ -1111,6 +1137,8 @@ function lsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
 function lsDel(k){ try{ localStorage.removeItem(k); }catch(e){} }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function setHtml(sel,html){ const el=$(typeof sel==='string'?sel:sel); if(!el) return; if(el.dataset.h!==html){ el.innerHTML=html; el.dataset.h=html; } }
+function ic(name,cls){ return `<svg class="ic ${cls||''}" aria-hidden="true"><use href="#i-${name}"/></svg>`; }
+function si(name,cls){ return `<svg class="si ${cls||''}" aria-hidden="true"><use href="#i-${name}"/></svg>`; }
 function fmtUptime(sec){
   sec=Math.max(0,+sec||0);
   const h=Math.floor(sec/3600), m=Math.floor(sec%3600/60), s=Math.floor(sec%60);
@@ -1625,14 +1653,14 @@ function renderDash(s){
   const sb=$('#dashStartBtn'); if(sb) sb.style.display=ready?'none':'';
 
   const q=[
-    ['drive','🚗','遥控','go(\'drive\')'],
-    ['map','🗺️','建图','go(\'map\')'],
-    ['cam','📷','摄像头','go(\'cam\')'],
-    ['race','🏁','比赛','go(\'race\')'],
-    ['ctl','🧩','程序','go(\'ctl\')'],
+    ['drive','steer','遥控','go(\'drive\')'],
+    ['map','map','建图','go(\'map\')'],
+    ['cam','camera','摄像头','go(\'cam\')'],
+    ['race','flag','比赛','go(\'race\')'],
+    ['ctl','grid','程序','go(\'ctl\')'],
   ];
-  let qh=q.map(([k,ic,label,fn])=>`<button class="quick" onclick="${fn}"><span style="font-size:17px">${ic}</span><b>${label}</b></button>`).join('');
-  if(CONN.hasServer && isLoopbackHost()) qh+=`<button class="quick" onclick="openAnnotate()"><span style="font-size:17px">✏️</span><b>地图标注</b></button>`;
+  let qh=q.map(([k,icon,label,fn])=>`<button class="quick" onclick="${fn}">${ic(icon)}<b>${label}</b></button>`).join('');
+  if(CONN.hasServer && isLoopbackHost()) qh+=`<button class="quick" onclick="openAnnotate()">${ic('pencil')}<b>地图标注</b></button>`;
   setHtml('#dashQuick', qh);
 
   const run=(ACTIONS||[]).filter(a=>a.running||a.external);
@@ -1645,7 +1673,7 @@ function renderDash(s){
 
   let ah='';
   const warns=(s.problems&&s.problems.warn)||[];
-  if(warns.length) ah+=`<div class="alertItem bad"><span>⚠ ${esc(warns.join('；'))}</span></div>`;
+  if(warns.length) ah+=`<div class="alertItem bad"><span>${si('warn')} ${esc(warns.join('；'))}</span></div>`;
   if(!ready) ah+=`<div class="alertItem bad"><span>底盘驱动未运行，遥控不会让车动。</span><button class="btn sm" onclick="quickStartCar(this)">启动</button></div>`;
   if(s.camera && s.camera_paused) ah+=`<div class="alertItem"><span>摄像头已让出给视觉脚本。</span><button class="btn sm" onclick="go('set')">去设置</button></div>`;
   if(s.remote&&s.remote.allow) ah+=`<div class="alertItem info"><span>远程动作已授权，${Math.round((s.remote.left||0)/60)} 分钟后自动失效。</span><button class="btn sm" onclick="go('set')">去关闭</button></div>`;
@@ -1762,7 +1790,7 @@ function renderActions(){
     if(cr){
       if(!w){ w=document.createElement('div'); w.className='conflict mut';
         w.style.cssText='margin-top:8px;font-size:12.5px;color:var(--warn-ink)'; c.appendChild(w); }
-      w.textContent='⚠ '+cr;
+      w.innerHTML=si('warn')+' '+esc(cr);
     }else if(w){ w.remove(); }
   });
 }
@@ -2271,7 +2299,7 @@ function dupCheck(s){
   const p=(s&&s.problems)||{};
   const warns=p.warn||[], infos=p.info||[];
   if(warns.length){
-    $('#dupMsg').innerHTML='⚠ 真的重复了：'+warns.join('；')
+    $('#dupMsg').innerHTML=si('warn')+' 真的重复了：'+esc(warns.join('；'))
       +'。两套驱动会互相抢 <code>/scan</code>、<code>/car_cmd_vel</code>，地图和底盘都会不正常。';
     box.style.display='flex';
   }else{
@@ -2317,8 +2345,8 @@ function renderSrvLast(s){
   const what = tl.kind==='stop' ? '停车（中值）'
     : (tl.kind==='jog' ? `点动 PWM ${tl.lin}` : `遥控 PWM ${tl.lin} / 舵机 ${tl.ang}`);
   const lk=(s&&s.lock)||null;
-  const lockTip = lk && lk.latched ? '  ⛔安全锁锁存中：得先松手（发一次中值）才能再动' : '';
-  el.textContent = `服务端最近收到：${what}（${tl.age}s 前 · 来自 ${tl.src}）${lockTip}`;
+  const lockTip = lk && lk.latched ? '  '+si('lock')+'安全锁锁存中：得先松手（发一次中值）才能再动' : '';
+  el.innerHTML = `服务端最近收到：${esc(what)}（${esc(tl.age)}s 前 · 来自 ${esc(tl.src)}）${lockTip}`;
   el.style.color = (lk && lk.latched) ? 'var(--danger)' : (tl.age < 2 ? 'var(--ok-ink)' : 'var(--ink-3)');
 }
 function renderGuard(s){
@@ -2330,7 +2358,7 @@ function renderGuard(s){
   if(mini){
     if(g&&g.blocked){
       const bk=g.blocked;
-      mini.innerHTML=`⛔ <b>前方避障已拦下</b>：${esc(bk.dir||'')}方 ${esc(bk.dist??'?')} m 有障碍，所以没有往前走。`
+      mini.innerHTML=`${si('ban')} <b>前方避障已拦下</b>：${esc(bk.dir||'')}方 ${esc(bk.dist??'?')} m 有障碍，所以没有往前走。`
         +` <button class="btn sm" onclick="document.querySelector('#foldGuard').open=true">看详情</button>`;
       mini.style.display='flex';
     }else{
@@ -2354,7 +2382,7 @@ function renderGuard(s){
   if(bP && document.activeElement!==bP) bP.value=g.brake_pwm;
   if(bS && document.activeElement!==bS) bS.value=g.brake_sec;
   const bSt=$('#brakeState');
-  if(bSt) bSt.textContent=(g.brake_active?'⛔ 正在刹　':'')+'累计 '+(g.brake_count??0)+' 次';
+  if(bSt) bSt.innerHTML=(g.brake_active?si('ban')+' 正在刹　':'')+'累计 '+(g.brake_count??0)+' 次';
   const f=(g.front===null||g.front===undefined)?'—':g.front+' m';
   const b=(g.rear===null||g.rear===undefined)?'—':g.rear+' m';
   const fraw=(g.front_raw===null||g.front_raw===undefined)?'':`（原始 ${g.front_raw}）`;
@@ -2375,12 +2403,12 @@ function renderGuard(s){
     const m=allD.reduce((p,c)=>(c[2]<p[2]?c:p));
     nearTip=`　全车最近回波：${m[1]} ${m[2]} m`;
   }
-  $('#scan8').textContent='雷达八方向最近（按车体方向·净距）：'
+  $('#scan8').innerHTML='雷达八方向最近（按车体方向·净距）：'
     + DIR8.map(([a,n])=>`${n}:${(s8[String(a)]==null)?'—':s8[String(a)]+'m'}`).join(' · ')
     + nearTip
     + '　自检：把箱子放在车头正前约 <b>0.5m（别贴住）</b>，看「车头 0°」是否掉到 0.5 左右——是→朝向正确；'
     + '若掉的是别的格，就把上面「雷达朝向」按差值改（如掉在「车尾 180°」就设 180°）。'
-    + '　⚠ 雷达量程从 <b>0.2m</b> 起，比这更近的看不见。'
+    + '　'+si('warn')+' 雷达量程从 <b>0.2m</b> 起，比这更近的看不见。'
     + '　“贴住”和“没贴住”数值差一截是正常的（差的就是雷达装进车壳里的那段距离）——'
     + '把东西贴住某一侧、点上面「贴住校准」，这一侧就会改成<b>净距</b>（贴住＝0）。';
   const w=$('#guardWarn');
@@ -2388,8 +2416,8 @@ function renderGuard(s){
     const bk=g.blocked;
     const ang=(bk.angle===undefined||bk.angle===null)?`±${g.angle}°`:`±${bk.angle}°`;
     const d=(bk.dist===undefined||bk.dist===null)?'？':`${bk.dist} m`;
-    $('#guardMsg').textContent=`⛔ 已拦下：${bk.dir}方 净距 ${d} 有障碍`
-      +`（${bk.why||`${bk.points??'?'} 个回波点落在 ${ang} / ${g.dist} m 扇形内`}），所以没有往前走。`;
+    $('#guardMsg').innerHTML=`${si('ban')} 已拦下：${esc(bk.dir)}方 净距 ${esc(d)} 有障碍`
+      +`（${esc(bk.why||`${bk.points??'?'} 个回波点落在 ${ang} / ${g.dist} m 扇形内`)}），所以没有往前走。`;
     w.style.display='flex';
   }else{
     w.style.display='none';
@@ -2455,7 +2483,7 @@ const PERC_SPEC=[
   ['性能',[['rate','识别帧率',1]]],
 ];
 let percTimer=null;
-function percMsg(t){const el=$('#percMsg'); if(el) el.textContent=t;}
+function percMsg(t){const el=$('#percMsg'); if(el) el.innerHTML=t;}
 function renderPercParams(params){
   const box=$('#percParams'); if(!box||!params) return;
   if(box.dataset.init!=='1'){
@@ -2500,8 +2528,8 @@ async function percRefresh(){
       +`白=${num(m.white)} 有效=${num(m.valid)} 纸块=${num(m.papers)} 跨度=${num(m.span)}`;
     $('#percBadge').textContent = d.publish ? '发布中 → /road_perception' : '仅本页显示';
     let tip='';
-    if(d.traffic_action) tip='⚠ 出厂的「红绿灯识别」进程也在跑，两路发布会打架，建议只留一路。';
-    else if(d.road_publishers>1) tip='⚠ /road_perception 上有 '+d.road_publishers+' 个发布者。';
+    if(d.traffic_action) tip=si('warn')+' 出厂的「红绿灯识别」进程也在跑，两路发布会打架，建议只留一路。';
+    else if(d.road_publishers>1) tip=si('warn')+' /road_perception 上有 '+d.road_publishers+' 个发布者。';
     else if(d.topic) tip='话题上：'+JSON.stringify(d.topic)+'（'+d.topic_age+'s 前）';
     if(!d.active){
       percMsg('识别已暂停（本页没在看、也没在发布）。看一眼画面或勾选发布就会自动开始，省 CPU。');
@@ -2615,9 +2643,9 @@ async function send(){
   sendBusy=true;
   const {lin,ang}=cmd();
   const low = Math.abs(lin-1500)>0 && Math.abs(lin-1500)<44;
-  const msg=`${DIRNAME[dirKey()]} · PWM ${lin} · 舵机 ${ang}`+(low?' ⚠ 速度低于起步阈值(≈44)，可能不动':'');
-  $('#tpMsg').textContent=msg;
-  if($('#camTpMsg'))$('#camTpMsg').textContent=msg;
+  const msg=`${DIRNAME[dirKey()]} · PWM ${lin} · 舵机 ${ang}`+(low?' '+si('warn')+' 速度低于起步阈值(≈44)，可能不动':'');
+  $('#tpMsg').innerHTML=msg;
+  if($('#camTpMsg'))$('#camTpMsg').innerHTML=msg;
   try{
     const r=await fetch(u('/api/teleop?lin='+lin+'&ang='+ang),{method:'POST'});
     if(!r.ok){
@@ -2637,7 +2665,7 @@ function renderDir(){
   const s=$('#dirSub');
   if(s){ const {lin,ang}=cmd();
     const low = Math.abs(lin-1500)>0 && Math.abs(lin-1500)<44;
-    s.textContent=(k==='stop')?'未按方向':`PWM ${lin} · 舵机 ${ang}`+(low?' · ⚠ 速度太低可能不动':''); }
+    s.innerHTML=(k==='stop')?'未按方向':`PWM ${lin} · 舵机 ${ang}`+(low?' · '+si('warn')+' 速度太低可能不动':''); }
 }
 function syncPress(){$$('[data-c]').forEach(b=>{const c=b.dataset.c;
   b.classList.toggle('press', c!=='stop'&&!!MOVE[c]);});renderDir();}
@@ -2910,7 +2938,7 @@ function renderNear(s){
   }
   const c=n.blocked?'var(--danger)':'var(--ok-ink)';
   el.innerHTML=`画面中下部偏离地面基线 <b style="color:${c}">score ${n.score}</b> / 阈值 ${n.thr}`
-    +` ${n.blocked?'⛔ <b>判到近障</b>':'✅ 前方空'}`
+    +` ${n.blocked?si('ban')+' <b>判到近障</b>':si('check')+' 前方空'}`
     +(n.enable?' · <b>已启用：拦前进</b>':' · 只报警（勾选框才拦）')
     +` · 帧龄 ${n.age}s`+(n.learning?' · 学习中…':'');
 }
@@ -2979,12 +3007,12 @@ function renderRemote(s){
   if(r){
     if(document.activeElement!==cb) cb.checked=!!r.allow;
     const left=$('#remoteLeft');
-    if(left) left.textContent = r.allow ? `✅ 已允许（还有 ${Math.round(r.left/60)} 分钟自动关）` : '🔒 现在禁止（默认）';
+    if(left) left.innerHTML = r.allow ? `${si('check')} 已允许（还有 ${Math.round(r.left/60)} 分钟自动关）` : `${si('lock')} 现在禁止（默认）`;
   }
   const n=s&&s.notice;
   const pc=$('#pcNotice');
   if(pc){
-    if(n&&!n.acked&&n.msg){ pc.textContent='🔔 助手提醒：'+n.msg; pc.style.display='block'; }
+    if(n&&!n.acked&&n.msg){ pc.innerHTML=si('bell')+' 助手提醒：'+esc(n.msg); pc.style.display='block'; }
     else { pc.style.display='none'; }
   }
   if(n){
@@ -3026,7 +3054,7 @@ boot();
 <!-- 提醒弹窗（助手用来叫人）-->
 <div id="noticeModal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.45);align-items:center;justify-content:center">
   <div style="background:#fff;color:#18140f;max-width:520px;margin:16px;border-radius:14px;padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.35)">
-    <div style="font-size:15px;font-weight:700;margin-bottom:8px">🔔 助手提醒</div>
+    <div style="font-size:15px;font-weight:700;margin-bottom:8px"><svg class="si" style="width:16px;height:16px" aria-hidden="true"><use href="#i-bell"/></svg>助手提醒</div>
     <div id="noticeMsg" style="font-size:14px;line-height:1.6;white-space:pre-wrap"></div>
     <div class="row" style="margin-top:16px;justify-content:flex-end">
       <button class="btn" onclick="ackNotice()">知道了</button>
