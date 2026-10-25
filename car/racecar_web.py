@@ -23,12 +23,18 @@ UI 在 racecar_ui.html（与脚本同目录，可单独改，不用重启服务�
 """
 
 import argparse
+import base64
 import glob
+import gzip
+import hashlib
 import json
 import math
 import os
+import re
+import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -36,6 +42,16 @@ import time
 import urllib.parse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+try:                     # POSIX only：车上是 Linux，PC 上只做语法检查
+    import fcntl
+    import pty
+    import select
+    import termios
+    _PTY_OK = True
+except ImportError:      # pragma: no cover - Windows 上跑不到
+    fcntl = pty = select = termios = None  # type: ignore[assignment]
+    _PTY_OK = False
 
 # ---------------------------------------------------------------------------
 # 全局配置（main 里填充）
@@ -719,6 +735,10 @@ class RosBridge:
         self._lin = 1500.0
         self._ang = 90.0
         self._last_cmd = 0.0
+        # 遥控“说话窗口”：有人操作时持续发；松开后只补一小段中值，然后闭嘴。
+        # 不能一直 20 Hz 发中值，否则会和 /car_cmd_vel 的循迹/导航抢底盘
+        # （驱动是“最后一条消息赢”，表现为轮子左右抖、车不走）。
+        self._pub_until = 0.0
         self._move_start = 0.0       # 连续非中值指令的起始时刻（安全限时用）
         self._capped = False
         self._latched = False        # 安全锁触发后保持停车，直到收到中值
@@ -1518,10 +1538,12 @@ class RosBridge:
                 self._m_yaw_end = self._imu_yaw
                 self._m_oyaw_end = self._odom_yaw
 
-        m = self.Twist()
-        m.linear.x = float(lin)
-        m.angular.z = float(ang + self.steer_trim)
-        self.pub.publish(m)
+        # 空闲时不要一直发中值去覆盖 /car_cmd_vel（循迹/导航）。
+        if now <= self._pub_until:
+            m = self.Twist()
+            m.linear.x = float(lin)
+            m.angular.z = float(ang + self.steer_trim)
+            self.pub.publish(m)
 
     @staticmethod
     def _is_neutral(lin, ang):
@@ -1532,6 +1554,8 @@ class RosBridge:
         neutral = self._is_neutral(lin, ang)
         now = time.monotonic()
         with self._lock:
+            # 有人操作：从这一刻起持续发；松开后再补 0.35 s 中值，让底盘确实停住。
+            self._pub_until = now + CONFIG.get("cmd_timeout", 0.6) + 0.35
             if neutral:
                 self._latched = False
                 self._move_start = 0.0
@@ -1979,20 +2003,27 @@ def follow_cmd(q):
     csv_q = os.path.basename(q.get("csv") or os.path.basename(default_route()))
     csv_path = os.path.join(scripts_dir(), csv_q)
     try:
-        vc = float(q.get("vcruise") or 0.15)
+        vc = float(q.get("vcruise") or 0.60)
     except ValueError:
-        vc = 0.15
-    vc = max(0.10, min(0.20, vc))
+        vc = 0.60
+    vc = max(0.10, min(0.80, vc))
     try:
         maxd = float(q.get("max_dist") or 0.0)
     except ValueError:
         maxd = 0.0
+    try:
+        maxt = float(q.get("max_travel") or 0.0)
+    except ValueError:
+        maxt = 0.0
     cmd = [sys.executable, "-u", os.path.join(scripts_dir(), "waypoint_follower.py"),
            "--route", csv_path,
            "--params", os.path.join(scripts_dir(), "car_params.json"),
            "--vcruise", "%.2f" % vc,
            "--status-file", FOLLOW_STATUS_FILE, "--log-csv", FOLLOW_LOG_CSV]
-    if maxd > 0:
+    if maxt > 0:
+        # 从当前位置起算走了多远（起点不在 s=0 时用这个）
+        cmd += ["--max-travel", "%.2f" % maxt]
+    elif maxd > 0:
         cmd += ["--max-dist", "%.2f" % maxd]
     if q.get("dry", "0") == "1":
         cmd.append("--dry")
@@ -2039,8 +2070,19 @@ def follow_preflight(q, br):
         maxd = float(q.get("max_dist") or 0.0)
     except ValueError:
         maxd = 0.0
+    try:
+        maxt = float(q.get("max_travel") or 0.0)
+    except ValueError:
+        maxt = 0.0
     info["max_dist"] = maxd
+    info["max_travel"] = maxt
     info["remaining"] = round(max(0.0, proj["total"] - proj["s"]), 2)
+    if maxt > 0:
+        info["will_run"] = round(min(maxt, info["remaining"]), 2)
+    elif maxd > 0:
+        info["will_run"] = round(max(0.0, maxd - proj["s"]), 2)
+    else:
+        info["will_run"] = info["remaining"]
     info["front"] = scan_front_min(br)
     if info["front"] is not None and info["front"] < 0.45:
         return False, "正前方 %.2f m 有东西（<0.45 m）—— 先把车挪开或换个方向" % info["front"], info
@@ -2275,11 +2317,597 @@ def build_actions(ws):
          "黄线双边巡线，任务二/三用；会占用摄像头"),
         ("crosswalk", "人行道识别 (person.py)", ros("exec python3 -u " + os.path.join(ws, "src/racecar/scripts/person.py")),
          "白色 A4 纸人行道检测；会占用摄像头"),
+        ("viz_rviz", "可视化 · 真实 RViz2", sh("viz_rviz.sh"),
+         "Xvfb + RViz2 + noVNC，浏览器里操作原版界面（只读）"),
+        ("viz_foxglove", "可视化 · Foxglove 桥 (8765)", sh("viz_foxglove.sh"),
+         "Lichtblick/Foxglove 连接；默认只读，浏览器发布需单独授权"),
+        ("viz_rosbridge", "可视化 · Rosbridge (9090)", sh("viz_rosbridge.sh"),
+         "兼容旧工具；必须先授权浏览器发布（10 分钟自动关）"),
     ]
     return {e[0]: ManagedProcess(*e, sig=action_signature(e[2])) for e in entries}
 
 
 PROCESSES = {}
+
+
+def _viz_action(key):
+    p = PROCESSES.get(key)
+    if p is None:
+        return {"running": False, "external": False, "pid": None}
+    return p.status()
+
+
+def viz_state():
+    """可视化入口的状态：给网页「可视化」页直接渲染。"""
+    ip = local_ip()
+    rviz_ok = bool(
+        shutil.which("Xvfb") and shutil.which("x11vnc")
+        and (os.path.exists("/opt/ros/humble/bin/rviz2") or shutil.which("rviz2"))
+        and os.path.isdir("/usr/share/novnc"))
+    fg_ok = os.path.exists(os.path.expanduser("~/foxglove_ws/install/setup.bash"))
+    rb_ok = os.path.isdir("/opt/ros/humble/share/rosbridge_server")
+    rv = _viz_action("viz_rviz")
+    fg = _viz_action("viz_foxglove")
+    rb = _viz_action("viz_rosbridge")
+    vnc_host = ip or socket.gethostname()
+    rv_running = bool(rv.get("running") or rv.get("external")
+                      or proc_running("rviz2 -d"))
+    fg_running = bool(fg.get("running") or fg.get("external")
+                      or proc_running("lib/foxglove_bridge/foxglove_bridge"))
+    rb_running = bool(rb.get("running") or rb.get("external")
+                      or proc_running("rosbridge_websocket"))
+    return {
+        "ip": ip,
+        "rviz": {
+            "running": rv_running,
+            "external": bool(rv.get("external")), "available": rviz_ok,
+            "pid": rv.get("pid"), "port": 6080,
+            "url": ("http://%s:6080/vnc.html?host=%s&port=5900"
+                    "&autoconnect=1&resize=scale" % (vnc_host, vnc_host)),
+        },
+        "foxglove": {
+            "running": fg_running,
+            "external": bool(fg.get("external")), "available": fg_ok,
+            "pid": fg.get("pid"), "port": 8765,
+            "url": "ws://%s:8765" % vnc_host,
+        },
+        "rosbridge": {
+            "running": rb_running,
+            "external": bool(rb.get("external")), "available": rb_ok,
+            "pid": rb.get("pid"), "port": 9090,
+            "url": "ws://%s:9090" % vnc_host,
+        },
+        "publish": viz_publish_state(),
+    }
+
+
+VIZ_DIR = os.path.join(os.path.expanduser("~"), ".racecar-viz")
+
+
+# ---------------------------------------------------------------------------
+# 浏览器终端（2026-10-24 加）
+#   xterm.js <--WebSocket--> racecar_web.py <--PTY--> tmux/bash
+#
+# 安全说明：终端 = 一个不需要密码的 shell（服务进程本身就是 bianbu），
+# 会绕过网页安全锁和避障。所以默认关闭，必须在网页上手动授权；
+# 授权时长可选（10 分钟 ~ 4 小时 / 手动关闭），到期只断开输入，
+# 不杀 tmux 里的进程（避免跑车途中被强杀导致失控）。
+#
+# 多标签页：每个标签对应一个 tmux 会话（racecar-web / racecar-2 / ...），
+# 互不干扰；WebSocket 用 ?session=<name> 指定。
+# ---------------------------------------------------------------------------
+TERM_QUICK_FILE = os.path.join(VIZ_DIR, "quickcmds.json")
+TERM_AUDIT_FILE = os.path.join(VIZ_DIR, "term_audit.log")
+TERM_AUTH_FILE = "/tmp/racecar_term_auth.json"
+TERM_SESSION = "racecar-web"
+TERM_SESSION_RE = re.compile(r"^racecar-[a-z0-9][a-z0-9-]{0,23}$")
+TERM_ASSETS = ("xterm.js", "xterm.css", "addon-fit.js")
+TERM_MAX_CONNS = 8
+TERM_MAX_SESSIONS = 8
+TERM = {"allow": False, "until": 0.0, "sec": 3600.0, "forever": False,
+        "lock": threading.Lock()}
+TERM_CONNS = set()
+TERM_CONNS_LOCK = threading.Lock()
+_WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+DEFAULT_QUICKCMDS = {
+    "groups": [
+        {"name": "状态", "items": [
+            {"label": "话题列表", "cmd": "ros2 topic list"},
+            {"label": "节点列表", "cmd": "ros2 node list"},
+            {"label": "scan 频率", "cmd": "ros2 topic hz /scan"},
+            {"label": "看 web.log", "cmd": "tail -n 80 ~/racecar/web.log"},
+            {"label": "磁盘 / 内存", "cmd": "df -h ~; free -h"},
+        ]},
+        {"name": "导航 · 跑车", "items": [
+            {"label": "启动底盘", "cmd": "bash ~/racecar/car.sh", "danger": True,
+             "desc": "启动底盘驱动、雷达、IMU、RF2O"},
+            {"label": "启动导航", "cmd": "bash ~/racecar/nav.sh", "danger": True,
+             "desc": "Run_car + Nav2，车会自己动"},
+        ]},
+        {"name": "系统", "items": [
+            {"label": "网络 / 端口", "cmd": "ip -brief addr; ss -ltn"},
+            {"label": "负载前 8", "cmd": "uptime; ps -eo pcpu,pmem,args --sort=-pcpu | head -8"},
+        ]},
+    ]
+}
+
+
+def _term_fmt_left(left):
+    left = max(0, int(left))
+    if left >= 3600:
+        return "%d:%02d:%02d" % (left // 3600, (left % 3600) // 60, left % 60)
+    return "%02d:%02d" % (left // 60, left % 60)
+
+
+def term_state():
+    now = time.time()
+    with TERM["lock"]:
+        allow = bool(TERM["allow"]) and (TERM["forever"] or TERM["until"] > now)
+        if TERM["allow"] and not allow:
+            # 到期了，顺便把内存状态清掉（文件里留旧值没关系，启动时会再判断）
+            TERM["allow"] = False
+            TERM["forever"] = False
+            TERM["until"] = 0.0
+        forever = bool(TERM["forever"]) and allow
+        left = 0.0 if forever else (max(0.0, TERM["until"] - now) if allow else 0.0)
+        sec = 0.0 if forever else TERM["sec"]
+    with TERM_CONNS_LOCK:
+        conns = len(TERM_CONNS)
+    return {
+        "allow": allow,
+        "forever": forever,
+        "left": round(left, 1),
+        "left_text": "手动关闭" if forever else _term_fmt_left(left),
+        "sec": sec,
+        "session": TERM_SESSION,
+        "tmux": bool(shutil.which("tmux")),
+        "available": bool(_PTY_OK),
+        "user": os.environ.get("USER") or os.environ.get("LOGNAME") or "bianbu",
+        "connections": conns,
+        "max_connections": TERM_MAX_CONNS,
+    }
+
+
+def term_allowed():
+    return term_state()["allow"]
+
+
+def term_audit(text):
+    """审计：只记连接/授权/快速命令，不记手敲的内容（避免把 sudo 密码写进去）。"""
+    try:
+        os.makedirs(VIZ_DIR, exist_ok=True)
+        try:
+            if os.path.getsize(TERM_AUDIT_FILE) > 2 * 1024 * 1024:
+                for i in (2, 1):
+                    src = TERM_AUDIT_FILE + (".%d" % i if i else "")
+                    dst = TERM_AUDIT_FILE + ".%d" % (i + 1)
+                    if os.path.exists(src):
+                        os.replace(src, dst)
+                os.replace(TERM_AUDIT_FILE, TERM_AUDIT_FILE + ".1")
+        except OSError:
+            pass
+        with open(TERM_AUDIT_FILE, "a", encoding="utf-8") as fh:
+            fh.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+    except OSError:
+        pass
+
+
+def term_log(msg, host=""):
+    print("[term] %s%s" % (msg, ("（%s）" % host) if host else ""), flush=True)
+    term_audit(("%s " % host if host else "") + msg)
+
+
+def _term_save_auth():
+    obj = {"allow": bool(TERM["allow"]), "until": float(TERM["until"]),
+           "sec": float(TERM["sec"]), "forever": bool(TERM["forever"])}
+    try:
+        os.makedirs(VIZ_DIR, exist_ok=True)
+        tmp = TERM_AUTH_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(obj, fh)
+        os.replace(tmp, TERM_AUTH_FILE)
+    except OSError:
+        pass
+
+
+def _term_load_auth():
+    """授权跨 web 服务重启保留，但放 /tmp：车重启后自动清零。"""
+    try:
+        with open(TERM_AUTH_FILE, "r", encoding="utf-8") as fh:
+            obj = json.load(fh)
+    except (OSError, ValueError):
+        return
+    if not obj.get("allow"):
+        return
+    forever = bool(obj.get("forever"))
+    try:
+        until = float(obj.get("until") or 0)
+    except (TypeError, ValueError):
+        until = 0.0
+    if forever or until > time.time():
+        with TERM["lock"]:
+            TERM["allow"] = True
+            TERM["forever"] = forever
+            TERM["until"] = 0.0 if forever else until
+            try:
+                TERM["sec"] = float(obj.get("sec") or 0) or 3600.0
+            except (TypeError, ValueError):
+                TERM["sec"] = 3600.0
+
+
+_term_load_auth()
+
+
+def set_term_allow(allow, sec=None, forever=False, host=""):
+    now = time.time()
+    with TERM["lock"]:
+        if allow:
+            forever = bool(forever) or (sec is not None and float(sec) <= 0)
+            if forever:
+                TERM["forever"] = True
+                TERM["until"] = 0.0
+                TERM["sec"] = 0.0
+            else:
+                TERM["forever"] = False
+                if sec:
+                    TERM["sec"] = max(60.0, min(604800.0, float(sec)))
+                elif not TERM["sec"]:
+                    TERM["sec"] = 3600.0
+                TERM["until"] = now + TERM["sec"]
+            TERM["allow"] = True
+        else:
+            TERM["allow"] = False
+            TERM["forever"] = False
+            TERM["until"] = 0.0
+        forever = bool(TERM["forever"])
+        left = 0.0 if forever else (max(0.0, TERM["until"] - now) if allow else 0.0)
+    _term_save_auth()
+    term_log("终端授权 -> %s（%s）" % (
+        "允许" if allow else "禁止",
+        "手动关闭" if forever else _term_fmt_left(left)), host)
+    return {"allow": bool(allow), "forever": forever, "left": round(left, 1),
+            "left_text": "手动关闭" if forever else _term_fmt_left(left),
+            "sec": TERM["sec"]}
+
+
+def term_valid_session(name):
+    return bool(TERM_SESSION_RE.match(name or ""))
+
+
+def term_sessions():
+    """列出我们自己的 tmux 会话（racecar-*）。"""
+    tmux = shutil.which("tmux")
+    if not tmux:
+        return []
+    try:
+        r = subprocess.run(
+            [tmux, "list-sessions", "-F",
+             "#{session_name}\t#{session_attached}\t#{session_created}"
+             "\t#{session_activity}\t#{pane_current_command}"],
+            timeout=3, capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if r.returncode != 0:
+        return []
+    out = []
+    for line in (r.stdout or "").splitlines():
+        parts = line.split("\t")
+        if not parts or not term_valid_session(parts[0]):
+            continue
+        attached = 0
+        created = 0
+        activity = 0
+        if len(parts) > 1:
+            try:
+                attached = int(parts[1])
+            except ValueError:
+                attached = 0
+        if len(parts) > 2:
+            try:
+                created = int(parts[2])
+            except ValueError:
+                created = 0
+        if len(parts) > 3:
+            try:
+                activity = int(parts[3])
+            except ValueError:
+                activity = 0
+        out.append({"name": parts[0], "attached": attached,
+                    "created": created, "activity": activity,
+                    "current": (parts[4].strip() if len(parts) > 4 else "")})
+    out.sort(key=lambda x: (x["created"] or 0, x["name"]))
+    return out
+
+
+def _qc_clean(obj):
+    groups = []
+    for g in (obj.get("groups") or [])[:12]:
+        if not isinstance(g, dict):
+            continue
+        name = str(g.get("name") or "常用")[:30]
+        items = []
+        for it in (g.get("items") or [])[:40]:
+            if not isinstance(it, dict):
+                continue
+            cmd = str(it.get("cmd") or "").strip()
+            if not cmd:
+                continue
+            items.append({
+                "label": str(it.get("label") or cmd)[:40],
+                "cmd": cmd[:2000],
+                "danger": bool(it.get("danger")),
+                "desc": str(it.get("desc") or "")[:120],
+            })
+        if items:
+            groups.append({"name": name, "items": items})
+    return {"groups": groups}
+
+
+def load_quickcmds():
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (TERM_QUICK_FILE, os.path.join(here, "term_quickcmds.json")):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                return _qc_clean(json.load(fh))
+        except (OSError, ValueError):
+            continue
+    return _qc_clean(DEFAULT_QUICKCMDS)
+
+
+def qc_is_danger(cmd):
+    try:
+        for group in load_quickcmds()["groups"]:
+            for item in group["items"]:
+                if item["cmd"] == cmd and item["danger"]:
+                    return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def save_quickcmds(obj):
+    clean = _qc_clean(obj if isinstance(obj, dict) else {})
+    if not clean["groups"]:
+        raise ValueError("至少要有一组命令")
+    os.makedirs(VIZ_DIR, exist_ok=True)
+    tmp = TERM_QUICK_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(clean, fh, ensure_ascii=False, indent=2)
+    os.replace(tmp, TERM_QUICK_FILE)
+    return clean
+
+
+def ws_accept_key(key):
+    return base64.b64encode(
+        hashlib.sha1(key.encode("ascii", "ignore") + _WS_GUID).digest()
+    ).decode("ascii")
+
+
+def ws_frame(opcode, payload=b""):
+    """服务端 -> 客户端（不掩码）。"""
+    if isinstance(payload, str):
+        payload = payload.encode("utf-8")
+    n = len(payload)
+    if n < 126:
+        head = struct.pack("!BB", 0x80 | opcode, n)
+    elif n < 65536:
+        head = struct.pack("!BBH", 0x80 | opcode, 126, n)
+    else:
+        head = struct.pack("!BBQ", 0x80 | opcode, 127, n)
+    return head + payload
+
+
+def ws_parse_frames(buf):
+    """从 bytearray 里取出完整的帧；不完整的留在 buf 里。
+    返回 [(fin, opcode, payload), ...]。"""
+    out = []
+    while len(buf) >= 2:
+        b1, b2 = buf[0], buf[1]
+        ln = b2 & 0x7F
+        off = 2
+        if ln == 126:
+            if len(buf) < 4:
+                break
+            ln = struct.unpack_from("!H", buf, 2)[0]
+            off = 4
+        elif ln == 127:
+            if len(buf) < 10:
+                break
+            ln = struct.unpack_from("!Q", buf, 2)[0]
+            off = 10
+        if ln > (1 << 20):
+            raise ValueError("WebSocket 帧太大（>1MB）")
+        masked = bool(b2 & 0x80)
+        need = off + (4 if masked else 0) + ln
+        if len(buf) < need:
+            break
+        mask = bytes(buf[off:off + 4]) if masked else b""
+        start = off + (4 if masked else 0)
+        payload = bytes(buf[start:start + ln])
+        del buf[:need]
+        if masked:
+            payload = bytes(c ^ mask[i & 3] for i, c in enumerate(payload))
+        out.append((bool(b1 & 0x80), b1 & 0x0F, payload))
+    return out
+
+
+def term_kill_session(name=TERM_SESSION):
+    if not term_valid_session(name):
+        return False, "会话名不合法"
+    tmux = shutil.which("tmux")
+    if not tmux:
+        return False, "没有 tmux"
+    try:
+        r = subprocess.run([tmux, "kill-session", "-t", name], timeout=5,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, "结束会话失败：%s" % exc
+    if r.returncode == 0:
+        return True, "已结束会话 %s" % name
+    return False, "没有这个会话（可能已经退出）"
+
+
+def term_boot_script(cwd):
+    return ("source /opt/ros/humble/setup.bash 2>/dev/null; "
+            "source '%s/install/setup.bash' 2>/dev/null; exec bash -l" % cwd)
+
+
+def term_style_session(tmux, name, retries=1):
+    """只改这个会话的状态栏，不动用户自己的 tmux 全局配置。"""
+    opts = (
+        ("status-style", "bg=#1f2937 fg=#9aa4b2"),
+        ("status-left", " #[bold]#S | "),
+        ("status-left-length", "30"),
+        ("status-right", " %H:%M "),
+    )
+    for _ in range(max(1, retries)):
+        try:
+            rc = 0
+            for opt, val in opts:
+                r = subprocess.run(
+                    [tmux, "set-option", "-t", name, opt, val],
+                    timeout=2, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL)
+                rc |= (r.returncode != 0)
+            if rc == 0:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+        time.sleep(0.1)
+    return False
+
+
+def term_new_session(cols=120, rows=32):
+    """新建一个全新的 tmux 会话（不复用同名旧会话），返回 (name, msg)。"""
+    tmux = shutil.which("tmux")
+    if not tmux:
+        return None, "没有 tmux，无法新建后台会话"
+    try:
+        cols = max(20, min(int(cols or 120), 400))
+        rows = max(6, min(int(rows or 32), 200))
+    except (TypeError, ValueError):
+        cols, rows = 120, 32
+    used = {s["name"] for s in term_sessions()}
+    if len(used) >= TERM_MAX_SESSIONS:
+        return None, "会话已有 %d 个（上限 %d），先在「会话管理」里结束不用的" % (
+            len(used), TERM_MAX_SESSIONS)
+    cwd = CONFIG.get("workspace") or os.path.expanduser("~")
+    boot = term_boot_script(cwd)
+    candidates = ["racecar-web"] + ["racecar-%d" % i for i in range(2, 100)]
+    for name in candidates:
+        if name in used:
+            continue
+        try:
+            r = subprocess.run(
+                [tmux, "-u", "new-session", "-d", "-s", name,
+                 "-c", cwd, "-x", str(cols), "-y", str(rows),
+                 "bash", "-lc", boot],
+                timeout=5, stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE, text=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return None, "新建会话失败：%s" % exc
+        if r.returncode == 0:
+            used.add(name)
+            term_style_session(tmux, name)
+            return name, "已新建会话 %s" % name
+        # 可能刚好被别的浏览器抢先建了同名会话，换下一个名字再试
+        used.add(name)
+    return None, "新建会话失败：没有可用名字"
+
+
+class TermSession:
+    """一个 WebSocket 连接对应一个 PTY；tmux 让会话在刷新后还在。"""
+
+    def __init__(self, name, cols=120, rows=32):
+        if not _PTY_OK:
+            raise RuntimeError("当前系统不支持 PTY")
+        self.name = name
+        self.closed = False
+        self.lock = threading.Lock()
+        self.cols = max(20, min(int(cols or 120), 400))
+        self.rows = max(6, min(int(rows or 32), 200))
+        self.master, slave = pty.openpty()
+        self._set_size(slave, self.cols, self.rows)
+
+        cwd = CONFIG.get("workspace") or os.path.expanduser("~")
+        env = os.environ.copy()
+        env["TERM"] = "xterm-256color"
+        env["COLORTERM"] = "truecolor"
+        env.setdefault("LANG", "C.UTF-8")
+        self.tmux = bool(shutil.which("tmux"))
+        if self.tmux:
+            boot = term_boot_script(cwd)
+            cmd = [shutil.which("tmux"), "-u", "new-session", "-A",
+                   "-s", name, "-c", cwd,
+                   "-x", str(self.cols), "-y", str(self.rows),
+                   "bash", "-lc", boot]
+        else:
+            cmd = ["bash", "-l"]
+        self.proc = subprocess.Popen(
+            cmd, stdin=slave, stdout=slave, stderr=slave,
+            start_new_session=True, cwd=cwd, env=env, close_fds=True)
+        os.close(slave)
+        if self.tmux:
+            # 刚 Popen 时 tmux server 可能还没起来，失败就重试几次。
+            term_style_session(shutil.which("tmux"), name, retries=12)
+
+    @staticmethod
+    def _set_size(fd, cols, rows):
+        try:
+            fcntl.ioctl(fd, termios.TIOCSWINSZ,
+                        struct.pack("HHHH", rows, cols, 0, 0))
+        except OSError:
+            pass
+
+    def read(self):
+        return os.read(self.master, 65536)
+
+    def write(self, data):
+        if self.closed or not data:
+            return
+        with self.lock:
+            try:
+                os.write(self.master, data)
+            except OSError:
+                pass
+
+    def resize(self, cols, rows):
+        self.cols = max(20, min(int(cols or 120), 400))
+        self.rows = max(6, min(int(rows or 32), 200))
+        self._set_size(self.master, self.cols, self.rows)
+        # Popen 是用 start_new_session 起的，没有控制终端，
+        # 内核不会因为 winsize 变化自动发 SIGWINCH；手动通知 tmux/bash。
+        try:
+            os.killpg(os.getpgid(self.proc.pid), signal.SIGWINCH)
+        except OSError:
+            pass
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            os.close(self.master)
+        except OSError:
+            pass
+        if self.tmux:
+            # 只结束 tmux 客户端（detach）；tmux 里的进程继续跑
+            try:
+                self.proc.terminate()
+                self.proc.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    self.proc.kill()
+                except OSError:
+                    pass
+        else:
+            try:
+                os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+                time.sleep(0.3)
+                os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -2343,7 +2971,7 @@ def remote_state():
 def set_remote(allow, sec=None):
     with REMOTE_LOCK["lock"]:
         if sec:
-            REMOTE_LOCK["sec"] = float(sec)
+            REMOTE_LOCK["sec"] = max(60.0, min(7200.0, float(sec)))
         REMOTE_LOCK["allow"] = bool(allow)
         REMOTE_LOCK["until"] = (time.time() + REMOTE_LOCK["sec"]) if allow else 0.0
         left = max(0.0, REMOTE_LOCK["until"] - time.time())
@@ -2351,6 +2979,139 @@ def set_remote(allow, sec=None):
               flush=True)
         return {"allow": bool(allow), "left": round(left, 1),
                 "sec": REMOTE_LOCK["sec"]}
+
+
+# ---------------------------------------------------------------------------
+# 可视化（2026-10-24 加）
+#   · RViz2 转发：Xvfb + rviz2 + x11vnc/noVNC，车端脚本 viz_rviz.sh
+#   · Foxglove 桥（8765）：默认只读（client_topic_whitelist=[]）
+#   · rosbridge（9090）：无法限制发布，必须先授权
+#   「浏览器发布」和「允许远程动作」同一套路：只有浏览器能开、N 秒后自动失效；
+#   到期后看门狗停掉 rosbridge，并把 foxglove 重启为只读。
+# ---------------------------------------------------------------------------
+VIZ_UNTIL_FILE = os.path.join(VIZ_DIR, "publish_until")
+VIZ = {"sec": 600.0, "lock": threading.Lock()}
+
+
+def _viz_read_until():
+    try:
+        with open(VIZ_UNTIL_FILE, "r", encoding="utf-8") as fh:
+            return float((fh.read() or "0").strip())
+    except (OSError, ValueError):
+        return 0.0
+
+
+def viz_publish_state():
+    with VIZ["lock"]:
+        left = max(0.0, _viz_read_until() - time.time())
+        return {"allow": left > 0, "left": round(left, 1), "sec": VIZ["sec"]}
+
+
+def viz_publish_allowed():
+    return viz_publish_state()["allow"]
+
+
+def set_viz_publish(allow, sec=None):
+    with VIZ["lock"]:
+        if sec:
+            VIZ["sec"] = max(30.0, min(1800.0, float(sec)))
+        until = (time.time() + VIZ["sec"]) if allow else 0.0
+        try:
+            os.makedirs(VIZ_DIR, exist_ok=True)
+            with open(VIZ_UNTIL_FILE, "w", encoding="utf-8") as fh:
+                fh.write("%.0f\n" % until)
+        except OSError as exc:
+            print(f"[viz] 写发布授权文件失败：{exc}", flush=True)
+        left = max(0.0, until - time.time())
+        print(f"[viz] 浏览器发布 -> {'允许' if allow else '禁止'}（{left:.0f}s）",
+              flush=True)
+        return {"allow": bool(allow) and left > 0, "left": round(left, 1),
+                "sec": VIZ["sec"]}
+
+
+def viz_kill_leftovers(key):
+    """脚本退出后补一刀：启动/停止过程中抢跑的子进程（尤其 ros2 launch）可能活下来。
+    返回杀掉的特征数，方便接口告诉用户“已清理残留”。"""
+    pats = {
+        "viz_rosbridge": ("rosbridge_websocket", "ros2 launch rosbridge_server"),
+        "viz_foxglove": ("lib/foxglove_bridge/foxglove_bridge",),
+        "viz_rviz": ("Xvfb :99", "rviz2 -d", "x11vnc -display :99"),
+    }
+    killed = 0
+    for pat in pats.get(key, ()):
+        try:
+            r = subprocess.run(["pkill", "-f", pat], timeout=5,
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+            time.sleep(0.2)
+            # rosbridge 会忽略 SIGTERM，补 SIGKILL
+            r2 = subprocess.run(["pkill", "-9", "-f", pat], timeout=5,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+            if r.returncode == 0 or r2.returncode == 0:
+                killed += 1
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return killed
+
+
+def viz_late_cleanup(key, seconds=25.0):
+    """ros2 launch 很慢：停止时子节点可能还没起来，过几秒才 bind 端口。
+    后台盯一段时间，只要没有重新启动就把残留清掉。"""
+    def run():
+        end = time.time() + seconds
+        while time.time() < end:
+            time.sleep(2.0)
+            p = PROCESSES.get(key)
+            if p and (p.running() or p.external_running()):
+                return
+            viz_kill_leftovers(key)
+    threading.Thread(target=run, daemon=True).start()
+
+
+def viz_watchdog(interval=2.0):
+    """授权到期后收掉发布能力：停 rosbridge；foxglove 只在发布模式下重启为只读。"""
+    last = None
+    while True:
+        time.sleep(interval)
+        try:
+            if viz_publish_allowed():
+                last = True
+                continue
+            if last is False:
+                continue
+            last = False
+            p = PROCESSES.get("viz_rosbridge")
+            if p and (p.running() or p.external_running()
+                      or proc_running("rosbridge_websocket")):
+                if p.running():
+                    p.stop()
+                elif p.external_running():
+                    p.stop_external()
+                viz_kill_leftovers("viz_rosbridge")
+                viz_late_cleanup("viz_rosbridge")
+                print("[viz] 发布授权已过期，停止 rosbridge", flush=True)
+            p = PROCESSES.get("viz_foxglove")
+            if p and (p.running() or p.external_running()
+                      or proc_running("lib/foxglove_bridge/foxglove_bridge")):
+                mode = ""
+                try:
+                    with open(os.path.join(VIZ_DIR, "foxglove_mode"),
+                              "r", encoding="utf-8") as fh:
+                        mode = fh.read().strip()
+                except OSError:
+                    pass
+                if mode == "publish":
+                    if p.running():
+                        p.stop()
+                    else:
+                        p.stop_external()
+                    time.sleep(0.5)
+                    ok, msg = p.start()
+                    print(f"[viz] 发布授权已过期，foxglove 重启为只读：{msg}",
+                          flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[viz] 看门狗异常：{exc}", flush=True)
 
 
 def push_notice(msg, level="info"):
@@ -2908,13 +3669,24 @@ def make_handler(camera, bridge):
             self.send_header("Content-Length", "0")
             self.end_headers()
 
-        def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        def _send(self, code, body, ctype="application/json; charset=utf-8",
+                  cache="no-store", gzip_ok=False):
             if isinstance(body, str):
                 body = body.encode("utf-8")
+            use_gzip = bool(
+                gzip_ok and len(body) >= 1024
+                and "gzip" in (self.headers.get("Accept-Encoding") or "").lower())
+            if use_gzip:
+                # 车机 Wi-Fi 实测 283KB 要 4~5 秒，gzip 后 ~70KB，
+                # 页面/终端第一次打开快很多。
+                body = gzip.compress(body, 6)
             self.send_response(code)
+            if use_gzip:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.end_headers()
             self.wfile.write(body)
 
@@ -2945,6 +3717,226 @@ def make_handler(camera, bridge):
                     k, v = kv.split("=", 1)
                     out[k] = v
             return out
+
+        # ---- 浏览器终端 ----
+        def _origin_ok(self):
+            """挡掉别的网站偷偷调终端接口（CSRF）。本地控制台/车端页面放行。"""
+            origin = self.headers.get("Origin")
+            if not origin:
+                return True
+            try:
+                host = urllib.parse.urlsplit(origin).hostname
+            except ValueError:
+                return False
+            if not host:
+                return False
+            if host in ("127.0.0.1", "localhost", "::1"):
+                return True
+            if host == local_ip():
+                return True
+            return host == (self.headers.get("Host") or "").split(":")[0].strip("[]")
+
+        def _json_body(self, limit=200000):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return None
+            if n <= 0 or n > limit:
+                return None
+            try:
+                return json.loads(self.rfile.read(n).decode("utf-8"))
+            except (OSError, ValueError, UnicodeDecodeError):
+                return None
+
+        def _ws_send(self, opcode, payload=b""):
+            if getattr(self, "_ws_closed", False):
+                return
+            try:
+                self.connection.sendall(ws_frame(opcode, payload))
+            except OSError:
+                # 发送失败（慢客户端/断网）就不要继续假装连接还在：
+                # 立刻关掉，循环下一轮会退出，释放连接名额。
+                self._ws_closed = True
+                try:
+                    self.connection.close()
+                except OSError:
+                    pass
+
+        def _ws_input(self, sess, opcode, payload):
+            if opcode == 0x1:
+                try:
+                    msg = json.loads(payload.decode("utf-8"))
+                except (ValueError, UnicodeDecodeError):
+                    return
+                if not isinstance(msg, dict):
+                    return
+                kind = msg.get("t")
+                if kind == "resize":
+                    try:
+                        sess.resize(int(msg.get("cols") or 120),
+                                    int(msg.get("rows") or 32))
+                    except (TypeError, ValueError):
+                        pass
+                elif kind == "quick":
+                    cmd = str(msg.get("cmd") or "")[:2000].replace("\r", "").strip()
+                    if not cmd:
+                        return
+                    host = self.client_address[0]
+                    if qc_is_danger(cmd) and msg.get("confirm") != "确认":
+                        self._ws_send(0x1, json.dumps(
+                            {"t": "denied", "msg": "危险命令需要确认"},
+                            ensure_ascii=False))
+                        return
+                    term_log("快速命令：%s" % cmd, host)
+                    sess.write((cmd + "\r").encode("utf-8"))
+                return
+            if opcode == 0x2:
+                sess.write(payload)
+
+        def _ws_loop(self, sess, host):
+            sock = self.connection
+            sock.settimeout(0.5)
+            buf = bytearray()
+            frag = None
+            last_ping = time.time()
+            last_rx = time.time()
+            self._ws_closed = False
+            try:
+                while True:
+                    if self._ws_closed:
+                        break
+                    if not term_allowed():
+                        self._ws_send(0x1, json.dumps(
+                            {"t": "expired", "msg": "终端授权到期"},
+                            ensure_ascii=False))
+                        break
+                    if time.time() - last_rx > 180:
+                        # 浏览器会回 pong；3 分钟什么都没有 = 掉线/休眠，
+                        # 主动收掉，避免占着 8 个连接名额。
+                        self._ws_send(0x8, struct.pack("!H", 1001))
+                        break
+                    try:
+                        r, _, _ = select.select([sock, sess.master], [], [], 0.5)
+                    except (OSError, ValueError):
+                        break
+                    if sess.master in r:
+                        try:
+                            data = sess.read()
+                        except OSError:
+                            break
+                        if not data:
+                            break
+                        self._ws_send(0x2, data)
+                    if sock in r:
+                        try:
+                            chunk = sock.recv(65536)
+                        except socket.timeout:
+                            chunk = None
+                        except OSError:
+                            break
+                        if chunk == b"":
+                            break
+                        if chunk:
+                            buf.extend(chunk)
+                            last_rx = time.time()
+                        for fin, op, payload in ws_parse_frames(buf):
+                            if op == 0x8:
+                                self._ws_send(0x8, payload[:2])
+                                return
+                            if op == 0x9:
+                                self._ws_send(0xA, payload)
+                                continue
+                            if op == 0xA:
+                                continue
+                            if op == 0x0 and frag is not None:
+                                fop, parts = frag
+                                parts.append(payload)
+                                if fin:
+                                    frag = None
+                                    self._ws_input(sess, fop, b"".join(parts))
+                                continue
+                            if not fin:
+                                frag = (op, [payload])
+                                continue
+                            self._ws_input(sess, op, payload)
+                    now = time.time()
+                    if now - last_ping > 25:
+                        last_ping = now
+                        self._ws_send(0x9, b"")
+            finally:
+                try:
+                    self._ws_send(0x8, struct.pack("!H", 1000))
+                except Exception:  # noqa: BLE001
+                    pass
+
+        def _term_ws(self):
+            state = term_state()
+            if not state["allow"]:
+                return self._json(
+                    {"ok": False, "msg": "终端未授权（请重新开启）"}, 403)
+            if not state["available"]:
+                return self._json({"ok": False, "msg": "车端缺少 pty 支持"}, 503)
+            key = self.headers.get("Sec-WebSocket-Key", "")
+            if not key or "websocket" not in (self.headers.get("Upgrade") or "").lower():
+                return self._json({"ok": False, "msg": "不是 WebSocket 请求"}, 400)
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "来源不被信任"}, 403)
+            with TERM_CONNS_LOCK:
+                if len(TERM_CONNS) >= TERM_MAX_CONNS:
+                    return self._json(
+                        {"ok": False, "msg": "终端连接数已满（%d）" % TERM_MAX_CONNS}, 429)
+            host = self.client_address[0]
+            q = self._q()
+            sess_name = q.get("session") or TERM_SESSION
+            if not term_valid_session(sess_name):
+                return self._json({"ok": False, "msg": "会话名不合法"}, 400)
+            try:
+                cols = int(q.get("cols") or 120)
+                rows = int(q.get("rows") or 32)
+            except ValueError:
+                cols, rows = 120, 32
+            try:
+                sess = TermSession(sess_name, cols, rows)
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"ok": False, "msg": "启动终端失败：%s" % exc}, 500)
+
+            cid = id(self)
+            with TERM_CONNS_LOCK:
+                TERM_CONNS.add(cid)
+            try:
+                self.send_response(101)
+                self.send_header("Upgrade", "websocket")
+                self.send_header("Connection", "Upgrade")
+                self.send_header("Sec-WebSocket-Accept", ws_accept_key(key))
+                self.end_headers()
+                self.wfile.flush()
+                self.close_connection = True
+                term_log("终端已连接（%s · %s）" % (
+                    sess_name, "tmux" if sess.tmux else "bash"), host)
+                self._ws_loop(sess, host)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception as exc:  # noqa: BLE001
+                print("[term] 连接异常：%s" % exc, flush=True)
+            finally:
+                sess.close()
+                with TERM_CONNS_LOCK:
+                    TERM_CONNS.discard(cid)
+                term_log("终端已断开（%s）" % sess_name, host)
+
+        def _send_term_asset(self, name):
+            if name not in TERM_ASSETS:
+                return self._send(404, b"not found", "text/plain")
+            here = os.path.dirname(os.path.abspath(__file__))
+            try:
+                with open(os.path.join(here, "term_assets", name), "rb") as fh:
+                    data = fh.read()
+            except OSError:
+                return self._send(404, b"not found", "text/plain")
+            ctype = ("application/javascript; charset=utf-8"
+                     if name.endswith(".js") else "text/css; charset=utf-8")
+            return self._send(200, data, ctype,
+                              cache="public, max-age=86400", gzip_ok=True)
 
         def _sensors(self):
             node = getattr(bridge, "node", None)
@@ -3019,6 +4011,8 @@ def make_handler(camera, bridge):
                               for k, v in RACE_SEQS.items()},
                 },
                 "actions": [p.status() for p in PROCESSES.values()],
+                "viz": viz_state(),
+                "term": term_state(),
             }
 
         def do_GET(self):
@@ -3051,6 +4045,16 @@ def make_handler(camera, bridge):
                 return self._json({"ok": True, "mode": "car", "version": UI_VERSION})
             if path == "/api/status":
                 return self._json(self._status_obj())
+            if path == "/api/term/state":
+                return self._json({"ok": True, **term_state()})
+            if path == "/api/term/quickcmds":
+                return self._json({"ok": True, **load_quickcmds()})
+            if path == "/api/term/sessions":
+                return self._json({"ok": True, "sessions": term_sessions()})
+            if path.startswith("/term-assets/"):
+                return self._send_term_asset(path.rsplit("/", 1)[-1])
+            if path == "/ws/term":
+                return self._term_ws()
             if path == "/api/logs":
                 p = PROCESSES.get(self._q().get("key", ""))
                 return self._json({"lines": p.tail() if p else []})
@@ -3115,9 +4119,11 @@ def make_handler(camera, bridge):
             ui = CONFIG.get("ui_file")
             try:
                 with open(ui, "r", encoding="utf-8") as fh:
-                    return self._send(200, fh.read(), "text/html; charset=utf-8")
+                    return self._send(200, fh.read(), "text/html; charset=utf-8",
+                                      gzip_ok=True)
             except OSError:
-                return self._send(200, FALLBACK_HTML, "text/html; charset=utf-8")
+                return self._send(200, FALLBACK_HTML, "text/html; charset=utf-8",
+                                  gzip_ok=True)
 
         def _perception_obj(self):
             """感知状态：网页端识别结果 + 话题上实际在发的内容。"""
@@ -3355,9 +4361,17 @@ def make_handler(camera, bridge):
                 return self._json({"ok": True, "msg": msg, "zeros": n0,
                                    "running": bool(FOLLOW and FOLLOW.running())})
             if path.startswith("/api/start/"):
-                p = PROCESSES.get(path.rsplit("/", 1)[-1])
+                key = path.rsplit("/", 1)[-1]
+                p = PROCESSES.get(key)
                 if not p:
                     return self._json({"ok": False, "msg": "未知动作"}, 404)
+                if key == "viz_rosbridge" and not viz_publish_allowed():
+                    return self._json(
+                        {"ok": False,
+                         "msg": "Rosbridge 允许浏览器发布任意话题；请先在「可视化」页"
+                                "打开「浏览器发布」（10 分钟自动失效）"}, 409)
+                if key.startswith("viz_"):
+                    viz_kill_leftovers(key)
                 if p.external_running():
                     return self._json({"ok": False, "conflict": True, "msg":
                                        f"「{p.label}」已经在跑（外部启动的，控制台不记得）。"
@@ -3375,13 +4389,20 @@ def make_handler(camera, bridge):
                 return self._json({"ok": True, "dry": dry,
                                    "count": len(killed), "killed": killed})
             if path.startswith("/api/stop/"):
-                p = PROCESSES.get(path.rsplit("/", 1)[-1])
+                key = path.rsplit("/", 1)[-1]
+                p = PROCESSES.get(key)
                 if not p:
                     return self._json({"ok": False, "msg": "未知动作"}, 404)
                 if p.external_running():
                     ok, msg = p.stop_external()
-                    return self._json({"ok": ok, "msg": msg})
-                ok, msg = p.stop()
+                else:
+                    ok, msg = p.stop()
+                killed = 0
+                if key.startswith("viz_"):
+                    killed = viz_kill_leftovers(key)
+                    viz_late_cleanup(key)
+                if killed and not ok:
+                    ok, msg = True, f"已清理残留进程（{killed} 个特征）"
                 return self._json({"ok": ok, "msg": msg})
             if path == "/api/fix_sensor":
                 name = self._q().get("name", "imu")
@@ -3551,6 +4572,80 @@ def make_handler(camera, bridge):
                 except ValueError:
                     sec = None
                 return self._json({"ok": True, **set_remote(on, sec)})
+            if path == "/api/viz/publish":
+                # 和「允许远程动作」一样：只有非本机客户端（浏览器上的人）能开关
+                host = self.client_address[0]
+                if host in ("127.0.0.1", "::1"):
+                    print(f"[viz] 拒绝来自 {host} 的发布授权请求（只有人能开）",
+                          flush=True)
+                    return self._json(
+                        {"ok": False,
+                         "msg": "这个开关只能人在浏览器上点（远程/本机 ssh 改不了）"},
+                        403)
+                q = self._q()
+                on = q.get("on", "0") not in ("0", "false", "off")
+                try:
+                    sec = float(q["sec"]) if "sec" in q else None
+                except ValueError:
+                    sec = None
+                return self._json({"ok": True, **set_viz_publish(on, sec)})
+            if path == "/api/term/enable":
+                # 和「允许远程动作 / 浏览器发布」一样：只有人在浏览器上能开
+                if not self._origin_ok():
+                    return self._json({"ok": False, "msg": "来源不被信任"}, 403)
+                host = self.client_address[0]
+                if host in ("127.0.0.1", "::1"):
+                    term_log("拒绝本机 ssh 开启终端", host)
+                    return self._json(
+                        {"ok": False,
+                         "msg": "这个开关只能人在浏览器上点（远程/本机 ssh 改不了）"},
+                        403)
+                q = self._q()
+                on = q.get("on", "0") not in ("0", "false", "off")
+                forever = q.get("forever", "0") not in ("0", "false", "off")
+                try:
+                    sec = float(q["sec"]) if "sec" in q else None
+                except ValueError:
+                    sec = None
+                return self._json(
+                    {"ok": True, **set_term_allow(on, sec, forever, host)})
+            if path == "/api/term/quickcmds":
+                if not self._origin_ok():
+                    return self._json({"ok": False, "msg": "来源不被信任"}, 403)
+                obj = self._json_body()
+                if obj is None:
+                    return self._json({"ok": False, "msg": "请求内容不是 JSON"}, 400)
+                try:
+                    if obj.get("reset"):
+                        try:
+                            os.remove(TERM_QUICK_FILE)
+                        except OSError:
+                            pass
+                        clean = load_quickcmds()
+                    else:
+                        clean = save_quickcmds(obj)
+                except (OSError, ValueError) as exc:
+                    return self._json({"ok": False, "msg": "保存失败：%s" % exc}, 400)
+                term_log("快速命令已更新（%d 组）" % len(clean["groups"]),
+                         self.client_address[0])
+                return self._json({"ok": True, **clean})
+            if path == "/api/term/session/new":
+                if not self._origin_ok():
+                    return self._json({"ok": False, "msg": "来源不被信任"}, 403)
+                if not term_allowed():
+                    return self._json({"ok": False, "msg": "终端未授权"}, 403)
+                q = self._q()
+                name, msg = term_new_session(q.get("cols"), q.get("rows"))
+                term_log("新建会话：%s" % msg, self.client_address[0])
+                return self._json({"ok": bool(name), "name": name, "msg": msg,
+                                   "sessions": term_sessions()})
+            if path == "/api/term/session/kill":
+                if not self._origin_ok():
+                    return self._json({"ok": False, "msg": "来源不被信任"}, 403)
+                name = self._q().get("name") or TERM_SESSION
+                ok, msg = term_kill_session(name)
+                term_log("结束会话：%s" % msg, self.client_address[0])
+                return self._json({"ok": ok, "msg": msg})
             if path == "/api/teleop/stop":
                 # POST 也要支持：脚本/curl 常用 POST，之前只有 GET 支持，
                 # 结果安全锁的 latch 清不掉，表现就是"指令发出去了但车不理"
@@ -3652,6 +4747,7 @@ def main():
         NEARFIELD.load()
 
     threading.Thread(target=sensor_watchdog, args=(bridge,), daemon=True).start()
+    threading.Thread(target=viz_watchdog, daemon=True).start()
 
     if not args.no_discovery:
         threading.Thread(target=discovery_responder,

@@ -1,4 +1,5 @@
-# pc/deploy.ps1 —— 把 car/ 下所有文件部署到车端 ~/racecar/（扁平，不多一层目录）
+# pc/deploy.ps1 —— 把 car/ 下所有文件部署到车端 ~/racecar/
+#   顶层文件保持扁平；term_assets/ 会单独建目录后复制（xterm 静态资源）
 #
 #   pc\deploy.ps1                只列要传的文件（不传）
 #   pc\deploy.ps1 -Go            真传
@@ -14,6 +15,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if ($Only) {
+    # 兼容 -Only a.py,b.html 和 powershell -File 把数组当成一个字符串的情况
+    $Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+}
 $here = $PSScriptRoot
 $root = Split-Path -Parent $here
 $src = Join-Path $root "car"
@@ -44,19 +49,25 @@ $plink = Resolve-Bin $cfg.plink "plink"
 if (-not $pscp) { throw "找不到 pscp：装 PuTTY 或改 car.json 里的 pscp 路径" }
 if ($Check -and -not $plink) { throw "找不到 plink（-Check 需要）：装 PuTTY 或改 car.json 里的 plink 路径" }
 
-# 收集要传的文件（car/ 必须保持扁平，这里只传文件、不传目录）
+# 收集要传的文件（car/ 顶层保持扁平；term_assets/ 是唯一的静态资源子目录）
 $files = Get-ChildItem $src -File | Sort-Object Name
 if ($Only) {
     $missing = $Only | Where-Object { -not (Test-Path (Join-Path $src $_)) }
     if ($missing) { throw "car/ 下没有这些文件: $($missing -join ', ')" }
     $files = $files | Where-Object { $Only -contains $_.Name }
 }
-if (-not $files) { throw "没有文件可传" }
+$assetDir = Join-Path $src "term_assets"
+$assetFiles = @()
+if (-not $Only -and (Test-Path $assetDir)) {
+    $assetFiles = Get-ChildItem $assetDir -File | Sort-Object Name
+}
+if (-not $files -and -not $assetFiles) { throw "没有文件可传" }
 
-$totalKB = [math]::Round((($files | Measure-Object Length -Sum).Sum / 1KB), 1)
+$totalKB = [math]::Round(((@($files) + @($assetFiles)) | Measure-Object Length -Sum).Sum / 1KB, 1)
 Write-Host "目标: $($cfg.user)@$($cfg.host):$target_dir"
-Write-Host "文件: $($files.Count) 个，共 $totalKB KB"
+Write-Host "文件: $($files.Count) 个 + term_assets $($assetFiles.Count) 个，共 $totalKB KB"
 foreach ($f in $files) { Write-Host ("  {0,-34} {1,9:N1} KB" -f $f.Name, ($f.Length / 1KB)) }
+foreach ($f in $assetFiles) { Write-Host ("  term_assets/{0,-22} {1,9:N1} KB" -f $f.Name, ($f.Length / 1KB)) }
 
 if (-not $Go) {
     Write-Host ""
@@ -72,8 +83,24 @@ $pscpArgs += @("$($cfg.user)@$($cfg.host):$target_dir")
 
 Write-Host ""
 Write-Host "开始传输..."
-& $pscp @pscpArgs
-if ($LASTEXITCODE -ne 0) { throw "pscp 失败（退出码 $LASTEXITCODE）" }
+if ($files) {
+    & $pscp @pscpArgs
+    if ($LASTEXITCODE -ne 0) { throw "pscp 失败（退出码 $LASTEXITCODE）" }
+}
+if ($assetFiles) {
+    if (-not $plink) { throw "要传 term_assets，但找不到 plink（需要在车上建目录）" }
+    $sshArgs = @("-ssh", "-batch", "-pw", $cfg.password)
+    if ($cfg.hostkey) { $sshArgs += @("-hostkey", $cfg.hostkey) }
+    $sshArgs += @("$($cfg.user)@$($cfg.host)", "mkdir -p '$ws/term_assets'")
+    & $plink @sshArgs
+    if ($LASTEXITCODE -ne 0) { throw "远程建 term_assets 目录失败" }
+    $assetArgs = @("-batch", "-pw", $cfg.password)
+    if ($cfg.hostkey) { $assetArgs += @("-hostkey", $cfg.hostkey) }
+    $assetArgs += @(($assetFiles | ForEach-Object { $_.FullName }))
+    $assetArgs += @("$($cfg.user)@$($cfg.host):$ws/term_assets/")
+    & $pscp @assetArgs
+    if ($LASTEXITCODE -ne 0) { throw "term_assets 传输失败（退出码 $LASTEXITCODE）" }
+}
 Write-Host "传输完成 ✅"
 
 if ($Check) {

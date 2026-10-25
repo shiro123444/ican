@@ -17,6 +17,8 @@ map_anno/trash/
 .bak_*
 
 # ---- 生成物（都能重跑出来）----
+# 浏览器版 RViz（Lichtblick 静态包，从官方 Docker 镜像抽出）
+pc/lichtblick/
 map_anno/out/*.log
 map_anno/out/scan_*.json
 map_anno/out/*.png

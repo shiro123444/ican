@@ -5,7 +5,7 @@ UI 参考 DeepSeek 开放平台的视觉规范（白底页 + 浅灰卡 + 墨黑�
 
 ## 一、文件清单
 
-> **仓库路径**：车端文件都在 `car/`，PC 端工具在 `pc/`。表里的"车 `~/racecar/`"指的是**部署后**在车上的位置——`car/` 是它的镜像，内部扁平，不要加子目录。
+> **仓库路径**：车端文件都在 `car/`，PC 端工具在 `pc/`。表里的"车 `~/racecar/`"指的是**部署后**在车上的位置——`car/` 是它的镜像，顶层保持扁平；唯一例外是 `term_assets/`（xterm 静态资源），`deploy.ps1` 会自动建目录并复制。
 > 部署一行搞定：`pc\deploy.ps1 -Go`（详见本节末尾）。
 
 | 文件 | 在哪 | 作用 |
@@ -36,6 +36,11 @@ UI 参考 DeepSeek 开放平台的视觉规范（白底页 + 浅灰卡 + 墨黑�
 | `probe_serial.sh` / `probe_carport.py` | 车 | 串口设备身份 + 「底盘 MCU 会不会回报数据」（结论：只回显自己的帧，无遥测） |
 | `verify_gate.sh` / `verify_drift.sh` / `show_drift.sh` / `state_check.sh` / `wrapup.sh` | 车 | 部署自检：闸门是否拦得住、直行样本/拟合、状态快照、收尾体检 |
 | `notify_pc.ps1` | **PC** | 在电脑上弹通知 + 响铃（助手叫你用，见 17.3） |
+| `viz_rviz.sh` | 车 `~/racecar/` | 可视化页「真实 RViz2」：Xvfb + rviz2 + x11vnc(noVNC)，默认 1280×800 / 10fps |
+| `viz_foxglove.sh` | 车 `~/racecar/` | 可视化页「Web 3D」的 Foxglove 桥（8765）；默认只读，授权发布后放开 |
+| `viz_rosbridge.sh` | 车 `~/racecar/` | 兼容旧工具的 Rosbridge（9090）；**必须先在网页授权浏览器发布**才能启动 |
+| `term_quickcmds.json` | 车 `~/racecar/` | 终端页的默认快速命令；网页里改过之后存 `~/.racecar-viz/quickcmds.json` |
+| `term_assets/` | 车 `~/racecar/` | 终端页用的 xterm.js（本地静态文件，不依赖车联网） |
 | `无人车出厂源码学习手册.md` | PC | 源码原理手册 |
 | `iCAN挑战赛_任务方案.md` | PC | 规则拆解 + 三任务方案 + 代码级坑清单 |
 
@@ -55,8 +60,13 @@ pc\deploy.ps1 -Go -Check   # 传完顺手跑一遍 deploy_check.sh 自检
 # 这三个值从 map_anno\car.json 抄，别写死在文档里
 $hostIp="<car.json 的 host>"; $userName="<user>"; $pw="<password>"; $hk="<hostkey>"
 & "$env:ProgramFiles\PuTTY\pscp.exe" -batch -pw $pw -hostkey $hk `
-  car\racecar_web.py car\racecar_ui.html car\favicon.ico `
+  car\racecar_web.py car\racecar_ui.html car\favicon.ico car\term_quickcmds.json `
   "$userName@$hostIp:/home/bianbu/racecar/"
+# 终端静态资源（目录需要先建）
+& "$env:ProgramFiles\PuTTY\plink.exe" -ssh -batch -pw $pw -hostkey $hk `
+  "$userName@$hostIp" "mkdir -p /home/bianbu/racecar/term_assets"
+& "$env:ProgramFiles\PuTTY\pscp.exe" -batch -pw $pw -hostkey $hk `
+  car\term_assets\* "$userName@$hostIp:/home/bianbu/racecar/term_assets/"
 ```
 
 ## 二、页面
@@ -67,6 +77,7 @@ $hostIp="<car.json 的 host>"; $userName="<user>"; $pw="<password>"; $hk="<hostk
 | **遥控** | 方向盘 + **键盘 WASD / 方向键** + 速度/转向滑条；避障、主动刹车、距离校准、雷达扫描图、视觉近障、直行自测都收在「高级」折叠里 |
 | **摄像头 · 感知** | 两个子页签共用一路 MJPEG：`实时画面`（边看边开）和 `红绿灯 · 人行道`（识别结果 + 在线调参，可选发布 `/road_perception`） |
 | **地图 · 建图** | 订阅 `/map` + `/scan` + `/plan`，服务端渲染成图片，**Web 端实时看建图**；可勾选叠加 激光 / 路径 / 车辆位姿；跑车（循迹）也在这里 |
+| **可视化** | 两个开关：**真实 RViz2**（Xvfb + RViz2 + noVNC，浏览器里直接操作原版界面）和 **Web 3D**（Foxglove 桥 8765 / Rosbridge 9090）。浏览器发布话题默认关闭，需单独授权，10 分钟自动失效 |
 | **比赛** | 比赛模式：一键按序拉起流程、预演、中止，**发车后锁死遥控**防人为干预；也可让出/恢复摄像头 |
 | **程序与日志** | 按「核心 / 建图 / 比赛导航 / 视觉」分组启停所有程序，实时看该进程日志；建图和视觉组默认收起 |
 | **设置 · 状态** | 设备开关（桌面图形界面、摄像头）、远程动作授权、设备信息、进程快照、清理重复进程、关于 |
@@ -94,9 +105,70 @@ python pc\local_console.py --host 0.0.0.0
 - 车端必须是新版 `racecar_web.py`（带 `/api/ping`、CORS、`favicon.ico`）；旧版只能直连车端，本地版会提示先部署。
 - `map_anno` 的标注工具入口（`127.0.0.1:8099`）只在本机打开本地控制台时显示。
 
+## 二·B、可视化页：RViz2 转发 / Web 3D
+
+**真实 RViz2（车上转发）**
+
+- 车端起 `Xvfb :99` → `rviz2` → `x11vnc`，浏览器打开 noVNC 页面直接操作原版 RViz2；
+- 不依赖 PC，也不需要 Docker；默认 1280×800、10fps、约 1 个核 + 0.5G；
+- 页面上的「打开 RViz2」就是地址：`http://<车IP>:6080/vnc.html?host=<车IP>&port=5900&autoconnect=1&resize=scale`；
+- 只读可视化，不会动车；但 RViz2 里的 **2D Goal Pose / Publish Point** 会直接发话题，动车前先确认。
+
+**Web 3D（Foxglove 协议）**
+
+- 「Web 3D」开关启动 `foxglove_bridge`（8765），PC 上先运行 `pc\打开Lichtblick.cmd`，连接类型选 **Foxglove WebSocket**；
+- **默认只读**：`client_topic_whitelist` 限制为空，浏览器只能订阅；
+- Rosbridge（9090）不能按话题限制发布，所以必须先打开「浏览器发布」才能启动；
+- **浏览器发布**：和「允许远程动作」同一套路——只有浏览器能开、10 分钟自动失效；到期后看门狗会停掉 Rosbridge，并把 Foxglove 重启为只读。开着时任何能连上车的浏览器都能发 `/teleop_cmd_vel`、`/goal_pose`，**绕过网页安全锁与避障**。
+
+启停与状态都在「可视化」页；对应进程也会出现在「程序与日志」里，日志可直接看。RViz2 与 Web 3D 都是默认关闭、需要时再开，跑车时觉得卡就停。
+
+## 二·C、终端页：浏览器里的 SSH
+
+**它是什么**
+
+- 浏览器里一个完整 shell（xterm.js + WebSocket + PTY），跑在车端，默认工作目录 `~/racecar`；
+- 每个标签对应一个独立的 `tmux` 会话（`racecar-web` / `racecar-2` / `racecar-3`…），互不干扰；
+- 会话用 `tmux` 保活：刷新页面、关标签页、换手机再接回来，滚动记录和跑着的命令都还在；
+- 默认已经 source 好 ROS 和 `install/setup.bash`，可以直接 `ros2 ...`。
+
+**怎么开**
+
+1. 打开「终端」页，先选**授权时长**：10 分钟 / 30 分钟 / 1 小时 / 4 小时 / 手动关闭；
+2. 点「开启终端」，再点「连接」，看到 `bianbu@…$` 就能用；
+3. 底部输入框可以发单行命令；也可以直接在终端里打字（支持手机软键盘）；
+4. 「结束会话」只杀**当前标签**的 tmux（里面的 launch 一起停）；关标签页 × 只关闭视图，会话保留。
+
+**多标签页**
+
+- 标签栏的「＋」新建一个**全新** tmux 会话（服务端生成唯一名字，不会附到同名旧会话上）；每个标签有独立 shell，可以一边跑 `ros2 launch`、一边 `tail` 日志；
+- 标签上的 × 只关闭视图（tmux 会话保留）；要真正结束用「结束会话」或「会话管理」；
+- 页面刷新/重进只自动打开你上次用的那个标签，其余会话留在「会话管理」里，不会一次开一堆标签；
+- **「会话管理」**：列出全部 `racecar-*` 会话，能看到它是不是还在后台跑、当前进程、创建时间/最后活动；可以重新打开或结束。有后台会话时按钮上有**红色数字提醒**；
+- 最多 8 个会话、8 个 WebSocket 连接（服务端限制）。
+
+**快速命令**
+
+- 底部按分组显示，点一下直接执行（默认在 `~/racecar` 下运行；如果 cd 去了别处，先 `cd ~/racecar`）；
+- **鼠标悬停（或键盘 Tab 聚焦）在按钮上会浮出完整命令和说明**，例如「单点导航 nav_one.sh」浮出的就是 `bash nav_one.sh`；
+- 默认分组：状态 / 地图·定位 / 导航·跑车 / 建图·探索 / 采点·多点 / 遥控·感知 / 诊断 / 系统 / 可视化；已内置文档里的 `nav_one.sh`、`get.py`、`go.py`、`go_one.py`、GMapping/Cartographer/explorer、`racecar_teleop.py`、体检/诊断脚本等；
+- 红色 = 危险（启动底盘/导航、停程序、采点覆盖 CSV 等），会弹出命令预览，必须输入「确认」；
+- 「管理命令」里可以加/删/改分组和命令、标记危险、排序；保存到车端 `~/.racecar-viz/quickcmds.json`，所有设备同步；
+- 「恢复默认」会删掉自定义内容，回到 `car/term_quickcmds.json`。
+
+**安全（务必看）**
+
+- 终端等于**不用密码的 SSH**：能直接发速度、启动导航、杀进程，**绕过网页安全锁、遥控限速和避障**；
+- 因此默认关闭，必须手动授权；授权时长可选，**「手动关闭」会一直有效**，等于把 shell 长期开在局域网上，务必记得关；
+- 授权到期只断开输入，**不会杀 tmux 里的进程**（避免跑车途中被强杀导致失控）；
+- 授权状态放在 `/tmp`：web 服务重启后仍有效，车重启后清零；
+- 仪表盘会显示「浏览器终端已开启」提醒；
+- 只有浏览器能开（车本机 `127.0.0.1` 调用会被拒绝）；
+- 审计只记连接/授权/快速命令（`~/.racecar-viz/term_audit.log`，2MB×3 轮转），**不记手敲内容**，避免把 `sudo` 密码写进日志。
+
 ## 三、移动端
 
-- 侧栏在 <900px 时自动收起，底部出现**五格导航**：仪表盘 / 遥控 / 摄像头 / 地图 / 更多；「更多」里是比赛、程序、设置、切换车辆、立即停车。
+- 侧栏在 <900px 时自动收起，底部出现**五格导航**：仪表盘 / 遥控 / 摄像头 / 地图 / 更多；「更多」里是可视化、终端、比赛、程序、设置、切换车辆、立即停车。
 - 方向盘用 Pointer 事件 + `touch-action:none`，按住不误触滚动。
 - 支持系统深色模式，右上角可手动切换明/暗。
 - 建议加到手机主屏（浏览器菜单 → 添加到主屏幕），就当成 App 用。

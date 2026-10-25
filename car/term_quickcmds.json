@@ -1,0 +1,122 @@
+{
+  "groups": [
+    {
+      "name": "状态",
+      "items": [
+        {"label": "话题列表", "cmd": "ros2 topic list", "desc": "当前所有 ROS 话题"},
+        {"label": "节点列表", "cmd": "ros2 node list", "desc": "当前所有 ROS 节点"},
+        {"label": "scan 频率", "cmd": "ros2 topic hz /scan", "desc": "Ctrl-C 停止；看雷达是否在发"},
+        {"label": "IMU 频率", "cmd": "ros2 topic hz /IMU_data", "desc": "Ctrl-C 停止；看 IMU 是否在发"},
+        {"label": "odom 频率", "cmd": "ros2 topic hz /odom", "desc": "Ctrl-C 停止；看里程计是否在发"},
+        {"label": "底盘进程", "cmd": "pgrep -af 'run_car|racecar|nav2' | head -20", "desc": "看底盘/导航是否在跑"},
+        {"label": "看 web.log", "cmd": "tail -n 80 ~/racecar/web.log", "desc": "网页服务最近的日志"},
+        {"label": "磁盘 / 内存", "cmd": "df -h ~; free -h", "desc": "空间和内存"}
+      ]
+    },
+    {
+      "name": "地图 · 定位",
+      "items": [
+        {"label": "地图频率", "cmd": "ros2 topic hz /map", "desc": "Ctrl-C 停止"},
+        {"label": "定位状态", "cmd": "cat /tmp/loc_status.json 2>/dev/null | head -c 800", "desc": "map_localizer 的状态文件"},
+        {"label": "地图文件", "cmd": "ls -lh ~/racecar/src/racecar/map/ | tail -8", "desc": "test_map.yaml/pgm 的时间"},
+        {"label": "地图话题信息", "cmd": "ros2 topic echo /map --once | head -20", "desc": "只取一帧，看分辨率和尺寸"},
+        {"label": "加载静态地图", "cmd": "bash map_static.sh", "desc": "只把 test_map.yaml 发到 /map；导航在跑时别开"}
+      ]
+    },
+    {
+      "name": "导航 · 跑车",
+      "items": [
+        {"label": "启动底盘", "cmd": "bash car.sh", "danger": true,
+         "desc": "底盘驱动 + 雷达 + IMU + RF2O；车不会自己动，但会接管串口"},
+        {"label": "启动导航 nav.sh", "cmd": "bash nav.sh", "danger": true,
+         "desc": "RF2O + AMCL + Nav2，车会按目标点自己动"},
+        {"label": "单点导航 nav_one.sh", "cmd": "bash nav_one.sh", "danger": true,
+         "desc": "Cartographer 里程计 + Nav2；车会动，速度反馈话题是空的老坑"},
+        {"label": "停止导航", "cmd": "pkill -f 'nav2|bt_navigator|controller_server|waypoint_follower|path_follower' ; true", "danger": true,
+         "desc": "只停导航相关进程，不停底盘"},
+        {"label": "停底盘", "cmd": "pkill -f 'run_car|racecar_serial|rf2o' ; true", "danger": true,
+         "desc": "停底盘驱动；车会失去速度控制"}
+      ]
+    },
+    {
+      "name": "建图 · 探索",
+      "items": [
+        {"label": "GMapping 建图", "cmd": "bash gmapping.sh", "danger": true,
+         "desc": "自带底盘 + RF2O + GMapping（无 rviz）"},
+        {"label": "GMapping + RViz", "cmd": "bash gmapping.sh --rviz", "danger": true,
+         "desc": "同上，车机上再开一个 rviz2"},
+        {"label": "Cartographer 建图", "cmd": "bash cartographer.sh", "danger": true,
+         "desc": "自带底盘 + Cartographer（无 rviz）"},
+        {"label": "Cartographer + RViz", "cmd": "bash cartographer.sh --rviz", "danger": true,
+         "desc": "同上，带 rviz；也可以看网页「可视化」里的 RViz2"},
+        {"label": "自主探索", "cmd": "bash explorer.sh --no-rviz", "danger": true,
+         "desc": "Cartographer + Nav2 自己找路；车会动，确保场地安全"},
+        {"label": "探索并存图", "cmd": "bash explorer.sh --save-map --no-rviz", "danger": true,
+         "desc": "同上，Ctrl-C 退出时自动保存 pgm/yaml/pbstream"},
+        {"label": "保存地图 save.sh", "cmd": "bash save.sh", "danger": true,
+         "desc": "把当前 /map 存成 src/racecar/map/test_map.*，会覆盖旧图"}
+      ]
+    },
+    {
+      "name": "采点 · 多点",
+      "items": [
+        {"label": "采点 get.py", "cmd": "ros2 run racecar get.py", "danger": true,
+         "desc": "RViz 打 2D Goal Pose 记录；按 f 存 out_test.csv（覆盖旧文件），Ctrl-C 退出"},
+        {"label": "多点导航 go.py", "cmd": "ros2 run racecar go.py", "danger": true,
+         "desc": "按 out_test.csv 多点导航，含红绿灯停车；车会动"},
+        {"label": "单点顺序 go_one.py", "cmd": "ros2 run racecar go_one.py", "danger": true,
+         "desc": "按 out_test.csv 逐点导航；车会动"},
+        {"label": "看点位 CSV", "cmd": "head -20 ~/racecar/src/racecar/scripts/out_test.csv", "desc": "采点结果前 20 行"},
+        {"label": "备份点位 CSV", "cmd": "cp ~/racecar/src/racecar/scripts/out_test.csv ~/racecar/src/racecar/scripts/out_test.csv.bak_$(date +%Y%m%d_%H%M%S) && ls -lh ~/racecar/src/racecar/scripts/out_test.csv*", "desc": "带时间戳备份，采点前先点一下"}
+      ]
+    },
+    {
+      "name": "遥控 · 感知",
+      "items": [
+        {"label": "键盘遥控", "cmd": "ros2 run racecar racecar_teleop.py", "danger": true,
+         "desc": "先启动底盘；WASD/方向键，车会动，Ctrl-C 退出"},
+        {"label": "红绿灯识别", "cmd": "ros2 run racecar traffic_light_detector.py", "desc": "发布 /road_perception；会占用摄像头"},
+        {"label": "视觉巡线", "cmd": "python3 ~/racecar/src/racecar/scripts/dual_color_line_follower.py", "danger": true,
+         "desc": "黄线双边巡线，会发速度让车走；Ctrl-C 退出"},
+        {"label": "人行道识别", "cmd": "python3 ~/racecar/src/racecar/scripts/person.py", "desc": "白色 A4 纸人行道检测；会占用摄像头"}
+      ]
+    },
+    {
+      "name": "诊断",
+      "items": [
+        {"label": "一键体检 motion_check", "cmd": "bash motion_check.sh", "danger": true,
+         "desc": "查链路并逐条给指令；车真的会动，前方 1.5m 内别有人"},
+        {"label": "不动诊断 diag_motion", "cmd": "bash diag_motion.sh", "desc": "只读状态/话题/驱动日志，不发速度"},
+        {"label": "状态检查 state_check", "cmd": "bash state_check.sh", "desc": "先停车并打开避障，再打印当前状态"},
+        {"label": "安全锁自测", "cmd": "bash safety_test.sh", "danger": true,
+         "desc": "验证 1.5s 运动上限；会给速度，车会动"},
+        {"label": "部署检查 deploy_check", "cmd": "bash deploy_check.sh", "danger": true,
+         "desc": "重启 Web 并自检；当前终端会断开"},
+        {"label": "清理重复进程", "cmd": "bash cleanup_dup.sh", "danger": true,
+         "desc": "杀掉重复的建图/底盘/雷达进程，之后要重新 car.sh"},
+        {"label": "修正雷达盲区", "cmd": "bash fix_min_range.sh", "danger": true,
+         "desc": "改 min_range 0.2→0.05 并重启底盘栈；会动到配置文件"}
+      ]
+    },
+    {
+      "name": "系统",
+      "items": [
+        {"label": "网络 / 端口", "cmd": "ip -brief addr; ss -ltn", "desc": "IP 和监听端口"},
+        {"label": "负载前 8", "cmd": "uptime; ps -eo pcpu,pmem,args --sort=-pcpu | head -8", "desc": "谁在吃 CPU"},
+        {"label": "温度", "cmd": "for f in /sys/class/thermal/thermal_zone*/temp; do echo -n \"$f \"; cat $f; done 2>/dev/null", "desc": "车机温度（毫摄氏度）"},
+        {"label": "重启 Web", "cmd": "bash web_stop.sh; bash web_start.sh", "danger": true,
+         "desc": "会断开当前终端连接；10 秒后用浏览器重新打开控制台"}
+      ]
+    },
+    {
+      "name": "可视化",
+      "items": [
+        {"label": "可视化日志", "cmd": "grep -E '\\[viz\\]' ~/racecar/web.log | tail -20", "desc": "发布授权 / 看门狗事件"},
+        {"label": "可视化端口", "cmd": "ss -ltn | grep -E ':(6080|8765|9090)'", "desc": "RViz2 / Foxglove / Rosbridge"},
+        {"label": "RViz2 进程", "cmd": "pgrep -af 'rviz2|Xvfb|x11vnc' | head -10", "desc": "看真实 RViz2 转发是否在跑"},
+        {"label": "停 RViz2", "cmd": "pkill -x rviz2; pkill -x x11vnc; pkill -f 'Xvfb :99'; true", "danger": true,
+         "desc": "停掉车上转发的 RViz2（不动其他程序）"}
+      ]
+    }
+  ]
+}

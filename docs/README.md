@@ -43,3 +43,5 @@ AA | ESC_PWM_L | ESC_PWM_H | STEER_L | STEER_H | CHECKSUM | 55
 | `K1性能调优速查.md` | K1 / MUSE Pi Pro 平台调优 |
 | `红绿灯识别调参速查.md` | YOLO 训推、HSV 调参、`/road_perception` 约定 |
 | `资料包内容地图.md` | 厂商资料包里有什么、该看哪个 |
+| `厂商导航教程-单点导航复现.md` | 出厂 `nav_one + get.py + RViz 点目标` 教程：资料索引、与现状的差异、AMCL 存活门与复现计划 |
+| `厂商导航实验-原文摘录.md` | 实验三十一/三十二/二十七 docx 文字摘录 + `新车必看` 导航段逐字稿 |
