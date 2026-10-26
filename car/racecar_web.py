@@ -43,6 +43,15 @@ import urllib.parse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+try:
+    # 录制/回放核心（纯标准库）。文件在 racecar_web.py 同目录，由 deploy.ps1 一起传。
+    import teleop_record as TR
+    TR_ERROR = None
+except Exception as _tr_exc:  # noqa: BLE001
+    TR = None
+    TR_ERROR = str(_tr_exc)
+    print(f"[rec] teleop_record.py 不可用，录制/回放关闭：{TR_ERROR}", flush=True)
+
 try:                     # POSIX only：车上是 Linux，PC 上只做语法检查
     import fcntl
     import pty
@@ -57,7 +66,7 @@ except ImportError:      # pragma: no cover - Windows 上跑不到
 # ---------------------------------------------------------------------------
 # 全局配置（main 里填充）
 # ---------------------------------------------------------------------------
-UI_VERSION = 3          # 前端/本地控制台用来判断车端接口是否太旧（3=带 /api/sys /api/top）
+UI_VERSION = 4          # 4=带遥控动作录制/回放；3=带 /api/sys /api/top
 
 CONFIG = {
     "workspace": os.path.expanduser("~/racecar"),
@@ -88,8 +97,17 @@ CONFIG = {
     "reverse_boost": 80.0,
     "reverse_boost_seconds": 0.3,
     "ui_file": "",
+    # ---- 录制 / 回放 ----
+    "recordings_dir": "",          # 空 = <workspace>/recordings
+    "record_max_sec": 300.0,       # 单次录制上限
+    "replay_max_sec": 120.0,       # 单次回放总时长上限（局部运行可以只跑一段）
+    "replay_pause_max_sec": 60.0,  # 遇障/手动暂停最长等待，超时中止
     "started_at": time.time(),
 }
+
+# 录制器 / 回放器在 main() 里创建；_tick 会读它们
+REC = None
+REPLAY = None
 
 IS_POSIX = hasattr(os, "setsid")
 
@@ -97,6 +115,41 @@ IS_POSIX = hasattr(os, "setsid")
 def _wrap180(x):
     """把角度折到 (-180, 180]。"""
     return (x + 180.0) % 360.0 - 180.0
+
+
+def clamp_teleop(lin, ang):
+    """把遥控原始值夹进底盘/舵机安全范围。
+
+    驱动限幅 [500,2500] 是电调的，不是舵机的；实测舵机机械量程
+    PWM 1089–1911 → 角度 53–127°。所以这里夹到 1330–1680 / 54–126。
+    以前 UI 允许 trn=80（90±80），会直接把舵机顶在死点上。
+    """
+    if TR is not None:
+        return TR.clamp_lin_ang(lin, ang)
+    try:
+        lin = float(lin)
+    except (TypeError, ValueError):
+        lin = 1500.0
+    try:
+        ang = float(ang)
+    except (TypeError, ValueError):
+        ang = 90.0
+    return (max(1330.0, min(1680.0, lin)),
+            max(54.0, min(126.0, ang)))
+
+
+def clamp_publish(lin, ang, trim=0.0):
+    """发布前的最后一道夹紧（trim 也要算进去）。"""
+    try:
+        lin = float(lin)
+    except (TypeError, ValueError):
+        lin = 1500.0
+    try:
+        ang = float(ang) + float(trim)
+    except (TypeError, ValueError):
+        ang = 90.0
+    return (max(1330.0, min(1680.0, lin)),
+            max(54.0, min(126.0, ang)))
 
 
 def local_ip():
@@ -743,6 +796,14 @@ class RosBridge:
         self._move_start = 0.0       # 连续非中值指令的起始时刻（安全限时用）
         self._capped = False
         self._latched = False        # 安全锁触发后保持停车，直到收到中值
+        # ---- 回放脚本模式 ----
+        # 回放线程用 begin_script() 拿一个 token，之后所有 script_command()
+        # 都要带同一个 token。手动 set_command() 会让 token 失效，回放线程
+        # 下一次下发就会失败并自己退出 —— 这样「人接管」永远优先，而且不会
+        # 出现回放线程事后又覆盖手动指令的竞态。
+        self.script_mode = False
+        self._script_token = 0
+        self._last_script_cmd = 0.0
         self.safety = True           # 安全锁：前端可关
         self._safety_off_t = 0.0     # 安全锁被关闭的时刻（0 = 现在是开着的）
         self._safety_src = None      # 是谁关的（IP），方便事后追
@@ -1359,16 +1420,35 @@ class RosBridge:
                 "since_last_cmd": round(time.monotonic() - self._last_cmd, 3),
                 "move_seconds": (round(time.monotonic() - self._move_start, 3)
                                  if self._move_start else 0.0),
+                "script_mode": bool(self.script_mode),
+                "script_token": int(self._script_token),
+                "since_script": (round(time.monotonic() - self._last_script_cmd, 3)
+                                 if self._last_script_cmd else 0.0),
             }
 
     def _tick(self):
         now = time.monotonic()
+        script_timed_out = False
         with self._lock:
-            if now - self._last_cmd > CONFIG.get("cmd_timeout", 0.6):
+            # 回放线程每 50ms 喂一次；0.30s 是 6 倍余量，板子负载高时不至于误杀。
+            timeout = 0.30 if self.script_mode else CONFIG.get("cmd_timeout", 0.6)
+            if now - self._last_cmd > timeout:
                 self._lin, self._ang = 1500.0, 90.0
                 self._move_start = 0.0
-            # 安全限时：开着安全锁时，连续非中值超过上限就强制回中值，防止一直前进撞车
-            cap = CONFIG.get("max_move_seconds", 0) if self.safety else 0
+            # 回放脚本看门狗：线程卡死/异常时不能留在“无限连动”状态。
+            # 先回中，再让 token 失效，最后通知回放器收尾。
+            if self.script_mode and now - self._last_script_cmd > 0.55:
+                self.script_mode = False
+                self._script_token += 1
+                self._lin, self._ang = 1500.0, 90.0
+                self._move_start = 0.0
+                self._last_cmd = now
+                self._pub_until = now + 0.20
+                script_timed_out = True
+            # 安全限时：开着安全锁时，连续非中值超过上限就强制回中值，防止一直前进撞车。
+            # 回放有自己的总时长上限，这里不套 1.5s（否则长动作必被截）。
+            cap = 0 if self.script_mode else (
+                CONFIG.get("max_move_seconds", 0) if self.safety else 0)
             if cap > 0 and self._move_start and now - self._move_start > cap:
                 self._lin, self._ang = 1500.0, 90.0
                 self._move_start = 0.0
@@ -1377,6 +1457,7 @@ class RosBridge:
                 if not self._capped:
                     self._capped = True
                     print(f"[safety] 连续运动超过 {cap}s，已自动停车（松手后才能再动）")
+            cmd_lin, cmd_ang = self._lin, self._ang
             lin, ang = self._lin, self._ang
             start = self._move_start
             # 安全网：安全锁被人为关掉后（例如体检脚本中途被打断），只要"关着的
@@ -1390,6 +1471,8 @@ class RosBridge:
                 self._capped = False
                 self._latched = False
                 print("[safety] 安全锁被关闭后长时间无人操作，已自动重新锁上")
+        if script_timed_out and REPLAY is not None:
+            REPLAY.force_stop("回放线程超时", brake=False)
         # 前方避障：正前（或正后）方太近就回中值，宁可不动。这是"雷达兜底"，
         # 不管是谁在下发速度（网页遥控 / 键盘 / 点动），都从这里过一道。
         self._guard = None
@@ -1475,7 +1558,6 @@ class RosBridge:
         # 不靠人眼看前轮、也不靠自动驾驶：用户照常手动直行，这里用 IMU 量
         # "这趟直行航向变了多少、用了多久"= 偏航速率(°/s)。同一速度下可横向比较，
         # 样本攒够就线性拟合出"°/s=0"的微调值。
-        cmd_lin, cmd_ang = self._lin, self._ang
         want = (cmd_lin - 1500.0) >= 60.0 and abs(cmd_ang - 90.0) <= 4.0
         if want and not self._m_on:
             self._m_on = True
@@ -1539,11 +1621,26 @@ class RosBridge:
                 self._m_yaw_end = self._imu_yaw
                 self._m_oyaw_end = self._odom_yaw
 
+        # ---- 录制：只记「人下的命令」，不记避障/刹车/起步补偿/trim ----
+        # cmd_lin/cmd_ang 是取得锁时的用户命令；安全限时和看门狗回中已经
+        # 反映在里面。回放时这些安全层会重新生效。
+        if REC is not None and REC.running and not self.script_mode:
+            rec_speed = cmd_lin - 1500.0
+            if now < self._brake_until:
+                # 主动刹车/避障点刹期间，车实际是被反向点动的；
+                # 不把这段录成「继续前进」，而是记成停顿（event 仍保留）。
+                rec_speed = 0.0
+            REC.sample(now, rec_speed, cmd_ang - 90.0,
+                       {"guard": self._guard is not None,
+                        "brake": now < self._brake_until,
+                        "capped": self._capped})
+
         # 空闲时不要一直发中值去覆盖 /car_cmd_vel（循迹/导航）。
         if now <= self._pub_until:
+            pub_lin, pub_ang = clamp_publish(lin, ang, self.steer_trim)
             m = self.Twist()
-            m.linear.x = float(lin)
-            m.angular.z = float(ang + self.steer_trim)
+            m.linear.x = float(pub_lin)
+            m.angular.z = float(pub_ang)
             self.pub.publish(m)
 
     @staticmethod
@@ -1552,9 +1649,13 @@ class RosBridge:
 
     # ---- 外部接口 ----
     def set_command(self, lin, ang):
+        lin, ang = clamp_teleop(lin, ang)
         neutral = self._is_neutral(lin, ang)
         now = time.monotonic()
         with self._lock:
+            # 手动指令 = 人接管：让正在跑的回放 token 立即失效
+            self._script_token += 1
+            self.script_mode = False
             # 有人操作：从这一刻起持续发；松开后再补 0.35 s 中值，让底盘确实停住。
             self._pub_until = now + CONFIG.get("cmd_timeout", 0.6) + 0.35
             if neutral:
@@ -1575,6 +1676,80 @@ class RosBridge:
 
     def stop_command(self):
         self.set_command(1500.0, 90.0)
+
+    # ---- 回放脚本模式 ----
+    def begin_script(self):
+        """回放开始：拿 token，并先给一段中位。"""
+        now = time.monotonic()
+        with self._lock:
+            self._script_token += 1
+            self.script_mode = True
+            self._last_script_cmd = now
+            self._latched = False
+            self._capped = False
+            self._move_start = 0.0
+            self._lin, self._ang = 1500.0, 90.0
+            self._last_cmd = now
+            self._pub_until = now + 0.20
+            return self._script_token
+
+    def script_command(self, token, lin, ang):
+        """回放线程专用；token 失效（人接管/看门狗）时返回 False。"""
+        lin, ang = clamp_teleop(lin, ang)
+        now = time.monotonic()
+        with self._lock:
+            if token != self._script_token:
+                return False
+            self.script_mode = True
+            self._last_script_cmd = now
+            self._latched = False
+            self._capped = False
+            self._move_start = 0.0
+            self._lin, self._ang = float(lin), float(ang)
+            self._last_cmd = now
+            self._pub_until = now + 0.20
+            return True
+
+    def end_script(self, token):
+        with self._lock:
+            if token == self._script_token:
+                self._script_token += 1
+                self.script_mode = False
+
+    def invalidate_script(self):
+        """让回放 token 立刻失效（人接管/紧急停止）。"""
+        with self._lock:
+            self._script_token += 1
+            self.script_mode = False
+
+    def path_blocked(self, fwd=True):
+        """独立于当前指令的避障检查（回放暂停时 _guard 会是空的，不能用它）。"""
+        if not self.guard:
+            return None
+        cnt, near = self._sector_net(
+            self._car_ang(0.0 if fwd else 180.0),
+            self.guard_angle, self.guard_dist)
+        hard = CONFIG.get("guard_hard_dist", 0.4) or 0.0
+        hard_hit = bool(hard) and near is not None and near <= hard
+        if cnt >= self.guard_min_points or hard_hit:
+            if hard_hit and cnt < self.guard_min_points:
+                why = ("最近净距 %.2fm 进了 %.2fm 硬停圈（雷达只回了 %d 个点）"
+                       % (near, hard, cnt))
+            else:
+                why = "%.2fm 阈值内 %d 个回波点（净距）" % (self.guard_dist, cnt)
+            return {"dir": "前" if fwd else "后",
+                    "dist": round(near, 2) if near is not None else None,
+                    "points": cnt, "angle": self.guard_angle,
+                    "net": True, "why": why}
+        if fwd and NEARFIELD is not None and NEARFIELD.blocks():
+            st = NEARFIELD.status()
+            return {"dir": "前", "dist": None, "points": 0,
+                    "angle": self.guard_angle, "visual": True,
+                    "score": st.get("score"), "thr": st.get("thr"),
+                    "why": ("视觉近障：正前下方有近距离物体"
+                            "（score %s > %s，雷达平面看不到的矮障碍）"
+                            % (st.get("score"), st.get("thr")))}
+        return None
 
     def set_safety(self, on, src=None):
         with self._lock:
@@ -2088,6 +2263,334 @@ def follow_preflight(q, br):
     if info["front"] is not None and info["front"] < 0.45:
         return False, "正前方 %.2f m 有东西（<0.45 m）—— 先把车挪开或换个方向" % info["front"], info
     return True, "可以发车", info
+
+
+# ---------------------------------------------------------------------------
+# 遥控动作录制 / 回放（文件 + 预检 + 自动保存）
+# ---------------------------------------------------------------------------
+REC_SAVE_LOCK = threading.Lock()
+
+MOTION_PATTERNS = (
+    ("循迹", ("waypoint_follower.py", "path_follower.py")),
+    ("go.py", ("go.py", "go_one.py")),
+    ("nav2", ("nav.sh", "Run_nav", "Run_nav_amcl", "nav2_waypoint_cycle")),
+    ("自主探索", ("explorer.sh", "Run_explorer")),
+    ("巡线", ("line_follower", "line_follow")),
+    ("避障跟踪", ("lidar_tracking.py", "color_object_tracker.py")),
+)
+
+
+def recordings_dir():
+    d = CONFIG.get("recordings_dir") or os.path.join(CONFIG["workspace"], "recordings")
+    return os.path.abspath(os.path.expanduser(d))
+
+
+def sanitize_recording_name(name):
+    if TR is not None:
+        return TR.sanitize_name(name)
+    name = str(name or "").strip()
+    if name.lower().endswith(".json"):
+        name = name[:-5]
+    name = re.sub(r"[^\w\u4e00-\u9fff .\-]+", "_", name.replace("..", "_"))
+    name = name.strip(" ._-")
+    return (name or ("rec_" + time.strftime("%Y%m%d_%H%M%S")))[:48]
+
+
+def recording_path(name):
+    d = recordings_dir()
+    clean = sanitize_recording_name(name)
+    p = os.path.abspath(os.path.join(d, clean + ".json"))
+    if os.path.dirname(p) != d:
+        raise ValueError("非法录制文件名")
+    return p, clean
+
+
+def unique_recording_name(name):
+    base = sanitize_recording_name(name)
+    try:
+        p, _ = recording_path(base)
+        if not os.path.exists(p):
+            return base
+        for i in range(2, 1000):
+            cand = "%s_%d" % (base, i)
+            p, _ = recording_path(cand)
+            if not os.path.exists(p):
+                return cand
+    except ValueError:
+        pass
+    return "%s_%d" % (base, int(time.time()))
+
+
+def save_recording_doc(doc):
+    """原子写。REC_SAVE_LOCK 防止自动保存和手动保存同时写。"""
+    if not isinstance(doc, dict):
+        raise ValueError("录制内容不是对象")
+    name = sanitize_recording_name(doc.get("name"))
+    doc["name"] = name
+    path, _ = recording_path(name)
+    os.makedirs(recordings_dir(), exist_ok=True)
+    tmp = path + ".tmp"
+    with REC_SAVE_LOCK:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(doc, fh, ensure_ascii=False, separators=(",", ":"),
+                      allow_nan=False)
+        os.replace(tmp, path)
+    return name
+
+
+def load_recording_doc(name):
+    path, clean = recording_path(name)
+    st = os.stat(path)
+    if st.st_size > 8 * 1024 * 1024:
+        raise ValueError("录制文件太大（>8MB）")
+    with open(path, "r", encoding="utf-8") as fh:
+        doc = json.load(fh)
+    if not isinstance(doc, dict):
+        raise ValueError("录制文件不是 JSON 对象")
+    # 文件名才是唯一身份：外部改名/拷贝后，内部旧 name 不能把保存写回旧文件
+    doc["name"] = clean
+    if not isinstance(doc.get("raw"), list):
+        doc["raw"] = []
+    if not isinstance(doc.get("blocks"), list):
+        doc["blocks"] = []
+    if not isinstance(doc.get("warnings"), list):
+        doc["warnings"] = []
+    return doc
+
+
+def list_recording_docs():
+    d = recordings_dir()
+    out = []
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return out
+    for fn in names:
+        if not fn.lower().endswith(".json"):
+            continue
+        p = os.path.join(d, fn)
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        item = {"name": fn[:-5], "file": fn,
+                "size": st.st_size, "mtime": int(st.st_mtime)}
+        if st.st_size > 8 * 1024 * 1024:
+            item["error"] = "文件太大（>8MB）"
+            out.append(item)
+            continue
+        try:
+            with open(p, "r", encoding="utf-8") as fh:
+                doc = json.load(fh)
+            if not isinstance(doc, dict):
+                raise ValueError("不是 JSON 对象")
+            item["duration"] = doc.get("duration")
+            _blocks = doc.get("blocks") or []
+            item["blocks"] = len(_blocks) if isinstance(_blocks, list) else 0
+            item["created_at"] = doc.get("created_at")
+            item["notes"] = doc.get("notes", "")
+            item["edited"] = bool(doc.get("edited"))
+            item["warnings"] = list(doc.get("warnings") or [])[:6]
+        except (OSError, ValueError) as exc:
+            item["error"] = str(exc)
+        out.append(item)
+    out.sort(key=lambda x: x["mtime"], reverse=True)
+    return out
+
+
+def motion_conflicts(snap=None):
+    """正在跑的自动程序（会和我们抢底盘/话题）。proc_snapshot 已排除 web 自己。"""
+    snap = proc_snapshot() if snap is None else snap
+    out = []
+    for label, pats in MOTION_PATTERNS:
+        for _, cmd in snap:
+            if any(p in cmd for p in pats):
+                out.append(label)
+                break
+    return sorted(set(out))
+
+
+def replay_preflight(q, br):
+    """回放前检查：返回 dict（ok/doc_ok/hw_ok/msg/摘要/警告/硬件/冲突）。"""
+    out = {"ok": False, "doc_ok": False, "hw_ok": True, "msg": "",
+           "warnings": [], "hw": {}, "conflicts": []}
+    if TR is None:
+        out["msg"] = "录制/回放模块不可用：%s" % (TR_ERROR or "缺 teleop_record.py")
+        return out
+    name = sanitize_recording_name(q.get("name"))
+    try:
+        doc = load_recording_doc(name)
+    except Exception as exc:  # noqa: BLE001
+        out["msg"] = "读不到录制：%s" % exc
+        return out
+    try:
+        blocks, vwarn, err = TR.validate_blocks(doc.get("blocks") or [])
+    except Exception as exc:  # noqa: BLE001
+        out["msg"] = "录制内容坏了：%s" % exc
+        return out
+    if err:
+        out["msg"] = err
+        return out
+    try:
+        fi = int(q.get("from") or 1)
+        ti = int(q.get("to") or len(blocks))
+    except (TypeError, ValueError):
+        out["msg"] = "from/to 不是数字"
+        return out
+    try:
+        scale = float(q.get("scale") or 1.0)
+    except (TypeError, ValueError):
+        scale = 1.0
+    include_gap = str(q.get("include_gap", "0")).lower() in ("1", "true", "yes", "on")
+    try:
+        summ = TR.timeline_summary(blocks, fi, ti, scale, include_gap)
+    except Exception as exc:  # noqa: BLE001
+        out["msg"] = str(exc)
+        return out
+
+    out.update({
+        "name": doc.get("name") or name,
+        "from": summ["from"], "to": summ["to"],
+        "blocks": summ["blocks"],
+        "total": summ["total"],
+        "move_total": summ["move_total"],
+        "gap_total": summ["gap_total"],
+        "scale": summ["scale"],
+        "include_first_gap": summ["include_first_gap"],
+        "max_speed": summ["max_speed"],
+        "min_speed": summ["min_speed"],
+        "max_steer": summ["max_steer"],
+        "min_abs_speed": summ["min_abs_speed"],
+        "deadzone_blocks": summ["deadzone_blocks"],
+        "pure_steer_blocks": summ["pure_steer_blocks"],
+        "warnings": list(doc.get("warnings") or []) + list(vwarn) + list(summ["warnings"]),
+        "safety": bool(getattr(br, "safety", False)),
+    })
+    if out["safety"]:
+        out["warnings"].append(
+            "安全锁对回放不生效（回放有自己的总时长上限）；避障/急停仍然有效")
+
+    doc_ok = True
+    msg = "可以回放"
+    if summ["total"] > float(CONFIG.get("replay_max_sec", 120.0)) + 1e-6:
+        doc_ok = False
+        msg = ("总时长 %.1fs 超过上限 %.0fs —— 用「从第 A 段到第 B 段」局部运行"
+               % (summ["total"], CONFIG.get("replay_max_sec", 120.0)))
+    out["doc_ok"] = doc_ok
+    if not doc_ok:
+        out["msg"] = msg
+
+    # ---- 硬件检查（开环回放不需要定位，只要底盘/激光）----
+    hw = {}
+    hw_ok = True
+    hw_msg = "硬件就绪"
+    if br is None or not br.available:
+        hw_ok = False
+        hw_msg = "ROS 不可用（控制台没连上）"
+    elif br.subscribers() <= 0:
+        hw_ok = False
+        hw_msg = "底盘驱动没在跑（/teleop_cmd_vel 没有订阅者）—— 先起「底盘+传感器」"
+    else:
+        scan_age = (time.time() - br._scan_time) if br._scan_time else None
+        hw["scan_age"] = round(scan_age, 2) if scan_age is not None else None
+        if scan_age is None or scan_age > 1.0:
+            hw_ok = False
+            hw_msg = "激光数据不新鲜（%s）" % (
+                "还没收到" if scan_age is None else "%.1f s 没更新" % scan_age)
+        else:
+            # 第一段有速度的动作决定看车头还是车尾
+            fwd = True
+            for b in blocks[summ["from"] - 1:summ["to"]]:
+                if abs(int(b.get("speed", 0))) > 1:
+                    fwd = int(b["speed"]) > 0
+                    break
+            try:
+                half = float(getattr(br, "guard_angle", 25.0) or 25.0)
+                _, near = br._sector_net(br._car_ang(0.0 if fwd else 180.0),
+                                         half, 9.9)
+            except Exception:  # noqa: BLE001
+                near = None
+            hw["check_dir"] = "前" if fwd else "后"
+            hw["front"] = round(near, 2) if near is not None else None
+            if near is not None and near < 0.45:
+                hw_ok = False
+                hw_msg = ("%s方 %.2f m 有东西（<0.45 m）—— 先把车挪开或换个方向"
+                          % (hw["check_dir"], near))
+            elif (near is not None
+                  and near < float(getattr(br, "guard_dist", 0.8) or 0.8)):
+                out["warnings"].append(
+                    "%s方 %.2f m 在避障阈值 %.2f m 内，回放会立刻暂停"
+                    % (hw["check_dir"], near,
+                       float(getattr(br, "guard_dist", 0.8) or 0.8)))
+
+    conflicts = motion_conflicts()
+    if FOLLOW is not None:
+        try:
+            if FOLLOW.running():
+                conflicts.append("循迹")
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        if RACE.get("running"):
+            conflicts.append("比赛流程")
+        if RACE.get("mode"):
+            conflicts.append("比赛模式（遥控锁定）")
+    except Exception:  # noqa: BLE001
+        pass
+    if REC is not None:
+        try:
+            if REC.running:
+                conflicts.append("正在录制")
+        except Exception:  # noqa: BLE001
+            pass
+    if REPLAY is not None:
+        try:
+            if REPLAY.running():
+                conflicts.append("已经在回放")
+        except Exception:  # noqa: BLE001
+            pass
+    conflicts = sorted(set(conflicts))
+    out["conflicts"] = conflicts
+    if conflicts and hw_ok:
+        hw_ok = False
+        hw_msg = "正在跑：%s —— 先停掉再回放" % "、".join(conflicts)
+
+    out["hw"] = hw
+    out["hw_ok"] = hw_ok
+    out["hw_msg"] = hw_msg
+    out["ok"] = bool(doc_ok and hw_ok)
+    if out["ok"]:
+        out["msg"] = "可以回放"
+    elif doc_ok:
+        out["msg"] = hw_msg
+    return out
+
+
+def record_autosave_loop():
+    """录制到 300s / 手动停止后由这里兜底落盘（不在 20Hz 控制循环里做 IO）。"""
+    while True:
+        time.sleep(1.0)
+        doc = None
+        try:
+            if REC is None or not REC.need_autosave():
+                continue
+            doc = REC.take_auto_doc(time.monotonic())
+            if doc is None:
+                continue
+            if doc.get("blocks"):
+                save_recording_doc(doc)
+                REC.mark_saved(True, name=doc.get("name"))
+                print("[rec] 到上限，已自动保存 %s" % doc.get("name"), flush=True)
+            else:
+                REC.mark_saved(False, "没有录到有效动作", name=doc.get("name"))
+                print("[rec] 到上限，但没录到有效动作", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            try:
+                REC.mark_saved(False, str(exc),
+                               name=(doc.get("name") if doc else None))
+            except Exception:  # noqa: BLE001
+                pass
+            print("[rec] 自动保存失败：%s" % exc, flush=True)
 
 
 def read_loc_status():
@@ -4109,7 +4612,9 @@ def make_handler(camera, bridge):
             for kv in self.path.split("?", 1)[1].split("&"):
                 if "=" in kv:
                     k, v = kv.split("=", 1)
-                    out[k] = v
+                    # 前端用 encodeURIComponent；中文录制名/路径必须解回来，
+                    # 否则会被当成 %E6%8E... 这种字符串存成文件名。
+                    out[urllib.parse.unquote(k)] = urllib.parse.unquote(v)
             return out
 
         # ---- 浏览器终端 ----
@@ -4391,6 +4896,16 @@ def make_handler(camera, bridge):
                 "teleop_recent": [{**r, "age": round(time.time() - r["t"], 1)}
                                   for r in list(TELEOP_LOG)[-12:]],
                 "teleop_topic": CONFIG["teleop_topic"],
+                # ---- 录制 / 回放 ----
+                "rec": (dict(REC.status(), available=True,
+                             dir=recordings_dir())
+                        if REC is not None else
+                        {"available": False, "running": False,
+                         "error": TR_ERROR or "录制模块未初始化"}),
+                "replay": (dict(REPLAY.status(light=True), available=True)
+                           if REPLAY is not None else
+                           {"available": False, "running": False, "state": "idle",
+                            "error": TR_ERROR or "回放模块未初始化"}),
                 "camera_paused": bool(camera and getattr(camera, "paused", False)),
                 "race": {
                     "mode": bool(RACE["mode"]),
@@ -4474,6 +4989,71 @@ def make_handler(camera, bridge):
                 st = read_follow_status()
                 st["log"] = FOLLOW.tail(30) if FOLLOW else []
                 return self._json({"ok": True, **st})
+            # ---- 录制 / 回放 ----
+            if path == "/api/record/status":
+                if REC is None:
+                    return self._json({"ok": False, "available": False,
+                                       "msg": TR_ERROR or "录制模块不可用"}, 503)
+                return self._json({"ok": True, "available": True, **REC.status()})
+            if path == "/api/recordings":
+                return self._json({"ok": True, "dir": recordings_dir(),
+                                   "items": list_recording_docs()})
+            if path == "/api/recording":
+                try:
+                    doc = load_recording_doc(self._q().get("name", ""))
+                except FileNotFoundError:
+                    return self._json({"ok": False, "msg": "没有这个录制"}, 404)
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": str(exc)}, 409)
+                # 编辑器直接吃这份动作表；先清洗一遍，别把 null/坏段丢给前端
+                if TR is not None:
+                    try:
+                        cleaned, _vw, err = TR.validate_blocks(
+                            doc.get("blocks") or [])
+                        if err:
+                            doc["blocks"] = []
+                            doc.setdefault("warnings", []).append(
+                                "录制动作表损坏：%s" % err)
+                        else:
+                            doc["blocks"] = cleaned
+                            for w in _vw:
+                                if w not in doc["warnings"]:
+                                    doc["warnings"].append(w)
+                    except Exception as exc:  # noqa: BLE001
+                        doc["blocks"] = []
+                        doc.setdefault("warnings", []).append(
+                            "录制动作表读不了：%s" % exc)
+                return self._json({"ok": True, "recording": doc})
+            if path == "/api/recording/download":
+                try:
+                    fp, clean = recording_path(self._q().get("name", ""))
+                    with open(fp, "rb") as fh:
+                        data = fh.read()
+                except FileNotFoundError:
+                    return self._send(404, b"no recording", "text/plain")
+                except Exception as exc:  # noqa: BLE001
+                    return self._send(409, str(exc).encode(), "text/plain")
+                ascii_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", clean) or "recording"
+                quoted = urllib.parse.quote((clean + ".json").encode("utf-8"))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header(
+                    "Content-Disposition",
+                    'attachment; filename="%s.json"; filename*=UTF-8\'\'%s'
+                    % (ascii_name, quoted))
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if path == "/api/replay/status":
+                if REPLAY is None:
+                    return self._json({"ok": False, "available": False,
+                                       "msg": TR_ERROR or "回放模块不可用"}, 503)
+                return self._json({"ok": True, "available": True, **REPLAY.status()})
+            if path == "/api/replay/preflight":
+                p = replay_preflight(self._q(), bridge)
+                return self._json({**p, "ok": p["doc_ok"], "dry": True})
             if path == "/api/follow.csv":
                 try:
                     with open(FOLLOW_LOG_CSV, "rb") as fh:
@@ -4494,6 +5074,12 @@ def make_handler(camera, bridge):
                                             if NEARFIELD is not None else None)})
             if path == "/api/teleop/stop":
                 note_teleop(1500.0, 90.0, self.client_address[0], "stop")
+                if REPLAY is not None:
+                    try:
+                        if REPLAY.running():
+                            REPLAY.abort("手动停车", takeover=False)
+                    except Exception:  # noqa: BLE001
+                        pass
                 if bridge:
                     bridge.stop_command()
                 return self._json({"ok": True})
@@ -4661,6 +5247,25 @@ def make_handler(camera, bridge):
             if path == "/api/race/mode":
                 RACE["mode"] = self._q().get("on", "1") not in ("0", "false", "off")
                 race_log("比赛模式 " + ("开启（遥控已锁）" if RACE["mode"] else "关闭（遥控恢复）"))
+                if RACE["mode"]:
+                    # 开比赛模式就不要再让脚本/录制继续动
+                    try:
+                        if REPLAY is not None and REPLAY.running():
+                            REPLAY.abort("比赛模式开启", takeover=False)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    try:
+                        if REC is not None and REC.running:
+                            if bridge:
+                                bridge.stop_command()
+                            time.sleep(0.35)
+                            doc = REC.stop(time.monotonic())
+                            if doc and doc.get("blocks"):
+                                save_recording_doc(doc)
+                                REC.mark_saved(True, name=doc.get("name"))
+                            race_log("比赛模式开启：已停止并保存录制")
+                    except Exception as exc:  # noqa: BLE001
+                        race_log("比赛模式开启时停录制失败：%s" % exc)
                 return self._json({"ok": True, "mode": RACE["mode"]})
             if path == "/api/race/start":
                 q = self._q()
@@ -4670,6 +5275,10 @@ def make_handler(camera, bridge):
                     return r
                 task = q.get("task", "1")
                 dry = q.get("dry", "0") == "1"
+                if REPLAY is not None and REPLAY.running():
+                    return self._json({"ok": False, "msg": "正在回放，先停回放"}, 409)
+                if REC is not None and REC.running:
+                    return self._json({"ok": False, "msg": "正在录制，先停止录制"}, 409)
                 if RACE["running"]:
                     return self._json({"ok": False, "msg": "流程正在跑"}, 409)
                 if task not in RACE_SEQS:
@@ -4681,6 +5290,235 @@ def make_handler(camera, bridge):
                 RACE["stop"] = True
                 race_log("收到中止指令，当前步骤跑完就停")
                 return self._json({"ok": True})
+            # ---- 录制 / 回放 ----
+            if path == "/api/record/start":
+                if REC is None:
+                    return self._json({"ok": False, "msg": TR_ERROR or "录制模块不可用"}, 503)
+                if REC.running:
+                    return self._json({"ok": False, "msg": "已经在录制"}, 409)
+                if REPLAY is not None and REPLAY.running():
+                    return self._json({"ok": False, "msg": "正在回放，先停回放"}, 409)
+                if RACE["mode"] or RACE.get("running"):
+                    return self._json(
+                        {"ok": False, "msg": "比赛模式/比赛流程在跑，不能录制"}, 403)
+                if not (bridge and bridge.available):
+                    return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+                if bridge.subscribers() <= 0:
+                    return self._json(
+                        {"ok": False, "msg": "底盘驱动没在跑（/teleop_cmd_vel 没有订阅者）"}, 409)
+                conflicts = motion_conflicts()
+                if conflicts:
+                    return self._json(
+                        {"ok": False,
+                         "msg": "正在跑：%s —— 先停掉再录制" % "、".join(conflicts)}, 409)
+                # 上一次到上限自动停但后台还没落盘：先把它保存掉，别被新录制覆盖
+                if REC.auto_stopped:
+                    try:
+                        old_doc = REC.take_auto_doc(time.monotonic())
+                        if old_doc:
+                            if old_doc.get("blocks"):
+                                save_recording_doc(old_doc)
+                            REC.mark_saved(True, name=old_doc.get("name"))
+                    except Exception as exc:  # noqa: BLE001
+                        print("[rec] 保存上一个录制失败：%s" % exc, flush=True)
+                name = unique_recording_name(self._q().get("name") or "")
+                # 预保存可能花了一点时间；再确认一次，避免双击/并发把别人
+                # 正在进行的录制用 stop_command 打断
+                if REC.running:
+                    return self._json({"ok": False, "msg": "已经在录制"}, 409)
+                # 从静止开始，避免第一段是半截动作
+                bridge.stop_command()
+                time.sleep(0.35)
+                try:
+                    REC.start(name, time.monotonic(), {
+                        "steer_trim": bridge.steer_trim,
+                        "cmd_timeout": CONFIG.get("cmd_timeout"),
+                        "safety": bool(bridge.safety),
+                        "max_move_seconds": CONFIG.get("max_move_seconds"),
+                        "reverse_boost": CONFIG.get("reverse_boost"),
+                        "guard": bool(bridge.guard),
+                    })
+                except RuntimeError as exc:
+                    return self._json({"ok": False, "msg": str(exc)}, 409)
+                print("[rec] 开始录制 %s（安全锁=%s）"
+                      % (name, "开" if bridge.safety else "关"), flush=True)
+                return self._json({
+                    "ok": True, "name": name,
+                    "safety": bool(bridge.safety),
+                    "max_sec": round(REC.max_sec, 1),
+                    "warning": ("安全锁开着：连续动作超过 %.1fs 会被自动切断，"
+                                "长动作请先关安全锁" % CONFIG.get("max_move_seconds", 1.5))
+                               if bridge.safety else "",
+                })
+            if path == "/api/record/stop":
+                if REC is None:
+                    return self._json({"ok": False, "msg": TR_ERROR or "录制模块不可用"}, 503)
+                if not REC.running and not REC.auto_stopped:
+                    if REC.last_saved:
+                        return self._json({"ok": True, "auto": True,
+                                           "name": REC.last_saved,
+                                           "msg": "已自动保存（到录制上限）"})
+                    return self._json({"ok": False, "msg": "没在录制"}, 409)
+                was_auto = bool(REC.auto_stopped)
+                if bridge:
+                    bridge.stop_command()
+                time.sleep(0.40)
+                doc = REC.stop(time.monotonic())
+                if not doc or not doc.get("blocks"):
+                    REC.mark_saved(False, "没有录到有效动作")
+                    return self._json({"ok": False, "auto": was_auto,
+                                       "msg": "没录到有效动作（全在中位）"}, 409)
+                name = save_recording_doc(doc)
+                REC.mark_saved(True, name=doc.get("name"))
+                print("[rec] 保存 %s：%.1fs / %d 段%s"
+                      % (name, doc.get("duration", 0), len(doc["blocks"]),
+                         "（到上限自动停）" if was_auto else ""), flush=True)
+                return self._json({
+                    "ok": True, "name": name, "auto": was_auto,
+                    "duration": doc.get("duration"),
+                    "blocks": len(doc["blocks"]),
+                    "warnings": list(doc.get("warnings") or []),
+                    "events": list(doc.get("events") or [])[-20:],
+                })
+            if path == "/api/recording/save":
+                if TR is None:
+                    return self._json({"ok": False, "msg": TR_ERROR or "录制模块不可用"}, 503)
+                if REPLAY is not None and REPLAY.running():
+                    return self._json({"ok": False, "msg": "回放中不能保存编辑"}, 409)
+                name = self._q().get("name", "")
+                body = self._json_body(limit=2000000)
+                if not isinstance(body, dict):
+                    return self._json({"ok": False, "msg": "要 JSON body"}, 400)
+                try:
+                    doc = load_recording_doc(name)
+                except FileNotFoundError:
+                    return self._json({"ok": False, "msg": "没有这个录制"}, 404)
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": str(exc)}, 409)
+                blocks, warns, err = TR.validate_blocks(body.get("blocks"))
+                if err:
+                    return self._json({"ok": False, "msg": err}, 400)
+                doc["blocks"] = blocks
+                doc["notes"] = str(body.get("notes", ""))[:2000]
+                doc["edited"] = True
+                doc["edited_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+                doc["edited_duration"] = TR.blocks_total(blocks,
+                                                          include_first_gap=False)
+                old = [str(w) for w in (doc.get("warnings") or [])
+                       if not str(w).startswith("已修正")
+                       and not str(w).startswith("录制动作表")]
+                doc["warnings"] = old + [w for w in warns if w not in old]
+                name = save_recording_doc(doc)
+                return self._json({"ok": True, "name": name, "blocks": blocks,
+                                   "warnings": list(doc.get("warnings") or []),
+                                   "duration": doc["edited_duration"]})
+            if path == "/api/recording/resegment":
+                if TR is None:
+                    return self._json({"ok": False, "msg": TR_ERROR or "录制模块不可用"}, 503)
+                if REPLAY is not None and REPLAY.running():
+                    return self._json({"ok": False, "msg": "回放中不能改分段"}, 409)
+                try:
+                    doc = load_recording_doc(self._q().get("name", ""))
+                except FileNotFoundError:
+                    return self._json({"ok": False, "msg": "没有这个录制"}, 404)
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": str(exc)}, 409)
+                if not doc.get("raw"):
+                    return self._json({"ok": False, "msg": "这个录制没有 raw 数据"}, 409)
+                blocks, _warn = TR.segment(doc["raw"])
+                if not blocks:
+                    return self._json({"ok": False, "msg": "重新分段后没有动作"}, 409)
+                doc["blocks"] = blocks
+                doc["edited"] = False
+                doc["resegmented_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+                doc["edited_duration"] = TR.blocks_total(blocks,
+                                                          include_first_gap=False)
+                name = save_recording_doc(doc)
+                return self._json({"ok": True, "name": name, "blocks": blocks,
+                                   "duration": doc["edited_duration"]})
+            if path == "/api/recording/delete":
+                name = sanitize_recording_name(self._q().get("name", ""))
+                if REPLAY is not None and REPLAY.running():
+                    try:
+                        if str(REPLAY.status().get("name") or "") == name:
+                            return self._json(
+                                {"ok": False, "msg": "这个录制正在回放，先停车"}, 409)
+                    except Exception:  # noqa: BLE001
+                        pass
+                try:
+                    fp, _ = recording_path(name)
+                    os.remove(fp)
+                except FileNotFoundError:
+                    return self._json({"ok": False, "msg": "没有这个录制"}, 404)
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": str(exc)}, 409)
+                if REC is not None and getattr(REC, "last_saved", "") == name:
+                    REC.last_saved = ""
+                print("[rec] 删除 %s" % name, flush=True)
+                return self._json({"ok": True, "name": name})
+            if path == "/api/replay/preflight":
+                p = replay_preflight(self._q(), bridge)
+                # 试算不要求硬件就绪：ok 只反映录制/时间线能不能跑
+                return self._json({**p, "ok": p["doc_ok"], "dry": True})
+            if path == "/api/replay/start":
+                q = self._q()
+                dry = q.get("dry", "0") == "1"
+                r = self._gate(not dry, "回放")
+                if r:
+                    return r
+                if REPLAY is None:
+                    return self._json({"ok": False, "msg": TR_ERROR or "回放模块不可用"}, 503)
+                if REPLAY.running():
+                    return self._json({"ok": False, "msg": "已经在回放"}, 409)
+                p = replay_preflight(q, bridge)
+                if dry:
+                    return self._json({**p, "ok": p["doc_ok"], "dry": True})
+                if not p["ok"]:
+                    return self._json({"ok": False, "msg": p["msg"], "preflight": p}, 409)
+                try:
+                    doc = load_recording_doc(q.get("name", ""))
+                    blocks, _w, err = TR.validate_blocks(doc.get("blocks") or [])
+                    if err:
+                        raise ValueError(err)
+                    summary = REPLAY.start(
+                        blocks, p["from"], p["to"], p["scale"],
+                        q.get("on_block", "pause"), q.get("beat", "3"),
+                        q.get("include_gap") == "1", name=doc.get("name") or "")
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": str(exc)}, 409)
+                print("[replay] 启动：%s 第 %d-%d 段 %.1fs（遇障=%s 断线=%s）"
+                      % (doc.get("name"), p["from"], p["to"], summary["total"],
+                         summary["on_block"],
+                         ("关" if summary["beat_timeout"] <= 0
+                          else "%.0fs" % summary["beat_timeout"])), flush=True)
+                return self._json({"ok": True, "preflight": p, **summary})
+            if path == "/api/replay/stop":
+                if REPLAY is None:
+                    return self._json({"ok": False, "msg": TR_ERROR or "回放模块不可用"}, 503)
+                REPLAY.stop("用户停止")
+                if bridge:
+                    bridge.stop_command()
+                return self._json({"ok": True, **REPLAY.status(light=True)})
+            if path == "/api/replay/pause":
+                if REPLAY is None:
+                    return self._json({"ok": False, "msg": TR_ERROR or "回放模块不可用"}, 503)
+                ok, msg = REPLAY.pause()
+                return self._json({"ok": ok, "msg": msg, **REPLAY.status(light=True)})
+            if path == "/api/replay/resume":
+                # resume 会让车重新动起来，和发车一样过远程闸门
+                r = self._gate(True, "继续回放")
+                if r:
+                    return r
+                if REPLAY is None:
+                    return self._json({"ok": False, "msg": TR_ERROR or "回放模块不可用"}, 503)
+                ok, msg = REPLAY.resume()
+                return self._json({"ok": ok, "msg": msg, **REPLAY.status(light=True)})
+            if path == "/api/replay/beat":
+                if REPLAY is None:
+                    return self._json({"ok": False, "msg": TR_ERROR or "回放模块不可用"}, 503)
+                ok = REPLAY.beat()
+                return self._json({"ok": ok,
+                                   **REPLAY.status(light=True)})
             if path == "/api/camera":
                 if camera is None:
                     return self._json({"ok": False, "msg": "摄像头未启用"}, 503)
@@ -4735,6 +5573,10 @@ def make_handler(camera, bridge):
                     return self._json({"ok": False, "msg": "循迹没初始化"}, 503)
                 if FOLLOW.running():
                     return self._json({"ok": False, "msg": "已经在跑，先停车"}, 409)
+                if REPLAY is not None and REPLAY.running():
+                    return self._json({"ok": False, "msg": "正在回放，先停回放"}, 409)
+                if REC is not None and REC.running:
+                    return self._json({"ok": False, "msg": "正在录制，先停止录制"}, 409)
                 ok, msg, info = follow_preflight(q, bridge)
                 if not ok:
                     return self._json({"ok": False, "msg": msg, "preflight": info}, 409)
@@ -4772,6 +5614,14 @@ def make_handler(camera, bridge):
                         {"ok": False,
                          "msg": "Rosbridge 允许浏览器发布任意话题；请先在「可视化」页"
                                 "打开「浏览器发布」（10 分钟自动失效）"}, 409)
+                if key in ("nav", "nav_one", "go", "go_one", "line_follow",
+                           "explorer", "explorer_save"):
+                    if REPLAY is not None and REPLAY.running():
+                        return self._json(
+                            {"ok": False, "msg": "正在回放，先停回放再启动"}, 409)
+                    if REC is not None and REC.running:
+                        return self._json(
+                            {"ok": False, "msg": "正在录制，先停止录制再启动"}, 409)
                 if key.startswith("viz_"):
                     viz_kill_leftovers(key)
                 if p.external_running():
@@ -4784,6 +5634,9 @@ def make_handler(camera, bridge):
                 ok, msg = p.start()
                 return self._json({"ok": ok, "msg": msg})
             if path == "/api/cleanup":
+                if REPLAY is not None and REPLAY.running():
+                    return self._json(
+                        {"ok": False, "msg": "正在回放：先停回放再清理进程"}, 409)
                 dry = self._q().get("dry", "0") == "1"
                 killed = cleanup_duplicates(dry=dry)
                 for k in killed:
@@ -4871,6 +5724,13 @@ def make_handler(camera, bridge):
                     pwm = float(q["pwm"]) if "pwm" in q else None
                 except ValueError:
                     return self._json({"ok": False, "msg": "参数错误"}, 400)
+                # 人按刹车 = 不想让车继续动：正在回放就立刻交还控制权
+                if REPLAY is not None:
+                    try:
+                        if REPLAY.running():
+                            REPLAY.abort("手动刹车", takeover=False)
+                    except Exception:  # noqa: BLE001
+                        pass
                 return self._json({"ok": True, **bridge.brake_now(sec, pwm)})
             if path == "/api/drift/clear":
                 if not (bridge and bridge.available):
@@ -4885,6 +5745,13 @@ def make_handler(camera, bridge):
             if path == "/api/trim":
                 deg = self._q().get("deg", "0")
                 if bridge and bridge.available:
+                    # 改 trim 会立刻改变正在回放的舵角，算人为干预
+                    if REPLAY is not None:
+                        try:
+                            if REPLAY.running():
+                                REPLAY.abort("改直行微调", takeover=False)
+                        except Exception:  # noqa: BLE001
+                            pass
                     return self._json({"ok": True, "steer_trim": bridge.set_trim(deg)})
                 return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
             if path == "/api/safety":
@@ -4910,6 +5777,12 @@ def make_handler(camera, bridge):
                 ms = max(100, min(2000, ms))
                 lin = 1500.0 + (spd if q.get("dir", "fwd") == "fwd" else -spd)
                 note_teleop(lin, 90.0, self.client_address[0], "jog")
+                if REPLAY is not None:
+                    try:
+                        if REPLAY.running():
+                            REPLAY.abort("手动接管", takeover=True)
+                    except Exception:  # noqa: BLE001
+                        pass
                 bridge.set_command(lin, 90.0)
                 threading.Timer(ms / 1000.0, bridge.stop_command).start()
                 return self._json({"ok": True, "ms": ms, "lin": lin})
@@ -4952,8 +5825,9 @@ def make_handler(camera, bridge):
                 return self._json({"ok": True, "near": NEARFIELD.status()})
             if path == "/api/notice":
                 q = self._q()
+                # _q() 已经做过 URL 解码；这里不要再 unquote 一次
                 return self._json(push_notice(
-                    urllib.parse.unquote(q.get("msg", "")),
+                    q.get("msg", ""),
                     q.get("level", "info")))
             if path == "/api/notice/ack":
                 return self._json(ack_notice())
@@ -5052,6 +5926,12 @@ def make_handler(camera, bridge):
                 # POST 也要支持：脚本/curl 常用 POST，之前只有 GET 支持，
                 # 结果安全锁的 latch 清不掉，表现就是"指令发出去了但车不理"
                 note_teleop(1500.0, 90.0, self.client_address[0], "stop")
+                if REPLAY is not None:
+                    try:
+                        if REPLAY.running():
+                            REPLAY.abort("手动停车", takeover=False)
+                    except Exception:  # noqa: BLE001
+                        pass
                 if bridge:
                     bridge.stop_command()
                 return self._json({"ok": True})
@@ -5069,6 +5949,13 @@ def make_handler(camera, bridge):
                     return r
                 note_teleop(lin, ang, self.client_address[0], "teleop")
                 if bridge and bridge.available:
+                    # 人一动手，回放立刻交出控制权（不回中、不点刹，避免盖掉手动指令）
+                    if REPLAY is not None:
+                        try:
+                            if REPLAY.running():
+                                REPLAY.abort("手动接管", takeover=True)
+                        except Exception:  # noqa: BLE001
+                            pass
                     bridge.set_command(lin, ang)
                     return self._json({"ok": True})
                 return self._json({"ok": False, "msg": "遥控不可用"}, 503)
@@ -5103,6 +5990,14 @@ def main():
                     help="倒车起步补偿持续秒数")
     ap.add_argument("--discovery-port", type=int, default=45678)
     ap.add_argument("--ssh-port", type=int, default=22)
+    ap.add_argument("--recordings-dir", default="",
+                    help="录制文件目录；留空 = <workspace>/recordings")
+    ap.add_argument("--record-max-sec", type=float, default=300.0,
+                    help="单次录制上限（秒，默认 300）")
+    ap.add_argument("--replay-max-sec", type=float, default=120.0,
+                    help="单次回放总时长上限（秒，默认 120）")
+    ap.add_argument("--replay-pause-max-sec", type=float, default=60.0,
+                    help="回放遇障/手动暂停最长等待（秒，默认 60）")
     ap.add_argument("--no-discovery", action="store_true")
     ap.add_argument("--kill-on-exit", action="store_true",
                     help="退出时一并停掉由本服务启动的程序（默认不停，便于只重启界面）")
@@ -5124,8 +6019,13 @@ def main():
     CONFIG["discovery_port"] = args.discovery_port
     CONFIG["ssh_port"] = args.ssh_port
     CONFIG["ui_file"] = os.path.join(here, "racecar_ui.html")
+    CONFIG["recordings_dir"] = (os.path.abspath(os.path.expanduser(args.recordings_dir))
+                                if args.recordings_dir else "")
+    CONFIG["record_max_sec"] = max(10.0, args.record_max_sec)
+    CONFIG["replay_max_sec"] = max(5.0, args.replay_max_sec)
+    CONFIG["replay_pause_max_sec"] = max(5.0, args.replay_pause_max_sec)
 
-    global PROCESSES, PERCEPTION, CAMERA, NEARFIELD, FOLLOW
+    global PROCESSES, PERCEPTION, CAMERA, NEARFIELD, FOLLOW, REC, REPLAY
     PROCESSES = build_actions(CONFIG["workspace"])
     FOLLOW = ManagedProcess(
         "follow", "循迹跑车",
@@ -5141,6 +6041,19 @@ def main():
         camera = CameraStream(device, args.camera_width, args.camera_height)
 
     bridge = RosBridge(CONFIG["teleop_topic"])
+
+    if TR is not None:
+        REC = TR.TeleopRecorder(max_sec=CONFIG["record_max_sec"])
+        REPLAY = TR.ReplayPlayer(bridge,
+                                 max_sec=CONFIG["replay_max_sec"],
+                                 pause_max_sec=CONFIG["replay_pause_max_sec"])
+        threading.Thread(target=record_autosave_loop, daemon=True).start()
+        print("[rec] 录制/回放就绪：目录 %s，录制上限 %.0fs，回放上限 %.0fs"
+              % (recordings_dir(), CONFIG["record_max_sec"],
+                 CONFIG["replay_max_sec"]), flush=True)
+    else:
+        print("[rec] 录制/回放关闭：%s" % (TR_ERROR or "缺 teleop_record.py"),
+              flush=True)
 
     CAMERA = camera
     PERCEPTION = RoadPerception(bridge=bridge, camera=camera)

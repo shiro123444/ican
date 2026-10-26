@@ -7,7 +7,7 @@ bash web_start.sh >/dev/null 2>&1
 sleep 9
 W=http://127.0.0.1:8088
 echo "=== 文件 MD5 ==="
-md5sum ~/racecar/racecar_web.py ~/racecar/racecar_ui.html | awk '{print "  "$1"  "$2}'
+md5sum ~/racecar/racecar_web.py ~/racecar/racecar_ui.html ~/racecar/teleop_record.py | awk '{print "  "$1"  "$2}'
 curl -s "$W/" | md5sum | awk '{print "  "$1"  (served /)"}'
 echo
 echo "=== 进程 ==="
@@ -25,7 +25,13 @@ print('  八方向净距: '+'  '.join('%s:%s'%(k,(g.get('sectors') or {}).get(k)
 print('  八方向原始: '+'  '.join('%s:%s'%(k,(g.get('sectors_raw') or {}).get(k)) for k in ('0','90','180','270')))
 print('  安装偏置: %s'%(g.get('off'),))
 print('  最近回波: 原始=%s 净距=%s 车体=%s° 侧=%s'%(n.get('dist'),n.get('net'),n.get('car_deg'),n.get('side')))
+r=(d.get('rec') or {}); p=(d.get('replay') or {})
+print('  录制 available=%s running=%s dir=%s'%(r.get('available'),r.get('running'),r.get('dir')))
+print('  回放 available=%s state=%s'%(p.get('available'),p.get('state')))
 "
+echo
+echo "=== teleop_record 导入 ==="
+cd ~/racecar && python3 -c "import teleop_record as t; print('  OK', t.__file__)" 2>&1 | tail -2
 echo
 echo "=== /api/offsets ==="
 curl -s "$W/api/offsets" | head -c 300; echo
