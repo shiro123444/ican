@@ -66,6 +66,7 @@ class Localizer(Node):
         self.span_yaw = span_yaw
         self.last_stamp = -1e9
         self.last_odom = None
+        self.n_still = 0
         self.last_score = 9.9
         self.last_good = 0.0
         self.map_odom = None
@@ -196,9 +197,25 @@ class Localizer(Node):
         # 先验：上一帧位姿 + odom 增量
         od = self.odom_base(msg.header.stamp) or self.odom_base()
         prior = self.pose
+        od_step = 0.0
         if od is not None and self.last_odom is not None:
+            od_step = math.hypot(od[0] - self.last_odom[0],
+                                 od[1] - self.last_odom[1])
             prior = compose(self.pose, compose(inv(self.last_odom), od))
         self.last_odom = od
+
+        # 车没动就别匹配：走廊这种长直/对称场景里，扫描匹配会**沿墙滑移**——
+        # 2026-10-24 21:20 实测车停着（odom 一动不动），位姿却从
+        # (-4.68,3.35) 慢慢爬到 (-4.18,2.83)，0.7 m / 4 s。
+        # 静止时 odom 先验就是准的，直接保持，等车真动了再匹配。
+        if od_step < 0.008:
+            self.n_still += 1
+        else:
+            self.n_still = 0
+        if self.n_still >= 3:
+            self.n_ok += 1
+            self.publish(msg.header.stamp)
+            return
 
         x, y, yaw, sc, gd = self.m.match(pts, prior, span_xy=self.span_xy,
                                          span_yaw=self.span_yaw)
@@ -210,6 +227,16 @@ class Localizer(Node):
             self.n_bad += 1
             if self.n_bad % 10 == 1:
                 self.get_logger().warn("匹配不佳 score=%.2f good=%.0f%%，保持原位姿" % (sc, gd * 100))
+            return
+        # 单帧跳太远也不信：允许量 = 6 cm + 1.5×odom 本帧位移。
+        # 否则一旦匹配落到旁边一条“看起来也像”的走廊，位姿会被拖走。
+        shift = math.hypot(x - prior[0], y - prior[1])
+        if shift > 0.06 + 1.5 * od_step:
+            self.n_bad += 1
+            if self.n_bad % 10 == 1:
+                self.get_logger().warn(
+                    "匹配跳变 %.2f m（本帧 odom 只走 %.2f m），保持原位姿"
+                    % (shift, od_step))
             return
         self.n_ok += 1
         # 轻滤波，减少抖动

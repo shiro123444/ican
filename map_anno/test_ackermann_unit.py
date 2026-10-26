@@ -43,21 +43,32 @@ def main():
     line = AK.Route([(0.0, 0.0), (10.0, 0.0)])
     # 左偏时物理上要右转（κ<0）；舵量符号取决于 steer_sign
     sign = 1.0 if float(p.get("steer_sign", 1)) >= 0 else -1.0
+    # 这一组只测「几何/符号」，把防摆死区关掉（死区行为在下面单独测）
+    p_geo = dict(p)
+    p_geo["alpha_deadband_deg"] = 0.0
     r_left = AK.follow_step(line, 0.0, 0.10, 0.0, s_hint=0.0, seg_hint=0,
-                            params=p, look=0.50, v_actual=0.15)
+                            params=p_geo, look=0.50, v_actual=0.15)
     check("左偏 → 负曲率", r_left["kappa"] < -1e-4,
           "κ=%+.3f" % r_left["kappa"])
     check("左偏 → 舵量方向对", sign * r_left["steer"] < -1e-4,
           "steer=%+.3f sign=%+.0f" % (r_left["steer"], sign))
     r_right = AK.follow_step(line, 0.0, -0.10, 0.0, s_hint=0.0, seg_hint=0,
-                             params=p, look=0.50, v_actual=0.15)
+                             params=p_geo, look=0.50, v_actual=0.15)
     check("右偏 → 正曲率", r_right["kappa"] > 1e-4,
           "κ=%+.3f" % r_right["kappa"])
     check("右偏 → 舵量方向对", sign * r_right["steer"] > 1e-4,
           "steer=%+.3f" % r_right["steer"])
 
+    # 防摆死区：小横向偏差 + 小航向差 → 不打舵；偏差大 → 仍然要修
+    r_dead = AK.follow_step(line, 0.0, 0.10, 0.0, s_hint=0.0, seg_hint=0,
+                            params=p, look=0.50, v_actual=0.15)
+    check("死区内不打舵", abs(r_dead["steer"]) < 1e-9, "steer=%+.3f" % r_dead["steer"])
+    r_big = AK.follow_step(line, 0.0, 0.30, 0.0, s_hint=0.0, seg_hint=0,
+                           params=p, look=0.50, v_actual=0.15)
+    check("偏差大仍要修", abs(r_big["steer"]) > 1e-4, "steer=%+.3f" % r_big["steer"])
+
     # 把 steer_sign 翻过来：舵量取反，但请求曲率不变
-    p_flip = dict(p)
+    p_flip = dict(p_geo)
     p_flip["steer_sign"] = -sign
     r_flip = AK.follow_step(line, 0.0, 0.10, 0.0, s_hint=0.0, seg_hint=0,
                             params=p_flip, look=0.50, v_actual=0.15)

@@ -15,6 +15,7 @@
       --vcruise 0.12 --max-dist 0.30
 """
 import argparse
+import collections
 import json
 import math
 import time
@@ -25,7 +26,7 @@ from nav_msgs.msg import Path
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import Imu, LaserScan
 from std_msgs.msg import String
 import tf2_ros
 
@@ -49,6 +50,8 @@ class WaypointFollower(Node):
             "v_min": args.vmin,
             "max_curvature": args.kappa_max,
             "goal_tol_m": args.goal_tol,
+            "alpha_deadband_deg": args.alpha_deadband,
+            "steer_gain": args.steer_gain,
         }
         self.p = load_params(args.params, {k: v for k, v in over.items()
                                            if v is not None})
@@ -91,6 +94,64 @@ class WaypointFollower(Node):
         self.behind_since = None
         self.state = "WAIT_SCAN"
         self._warned = False
+        # 主动刹车（和网页 brake_now 同一思路）：停车前先反向点动。
+        # 2026-10-24：PWM 1500 是空挡，定长点动后车会继续滑 1.4 m，
+        # 所以改成「速度闭环」——用 odom 估速，一直反打到速度真降下来。
+        self.brake_enable = bool(self.p.get("brake_enable", True))
+        self.brake_v = abs(float(self.p.get("brake_v", 0.8)))
+        self.brake_sec = max(0.0, float(self.p.get("brake_sec", 0.5)))
+        self.brake_min_v = abs(float(self.p.get("brake_min_v", 0.05)))
+        self.brake_max_sec = max(0.0, float(self.p.get("brake_max_sec", 2.5)))
+        self.brake_stop_v = abs(float(self.p.get("brake_stop_v", 0.05)))
+        self.brake_reverse_max_m = abs(
+            float(self.p.get("brake_reverse_max_m", 0.20)))
+        self.brake_travel_max = abs(
+            float(self.p.get("brake_travel_max_m", 3.00)))
+        # 刹车距离预测用的实测值：指令 0.60 时减速度只有 ~0.6 m/s²
+        # （2026-10-24 21:10 实测 1.35→0.64 m/s 用了 1.2 s），
+        # 且反向指令有 ~0.4 s 才见效。所以必须提前预报刹车点。
+        self.brake_decel = max(0.15, float(self.p.get("brake_decel_mps2", 0.60)))
+        self.brake_latency = max(0.0, float(self.p.get("brake_latency_s", 0.45)))
+        # 起步补偿：底盘 ±0.30 是死区，0.45~0.50 起步常原地不动，
+        # 所以头 0.45 s 顶到 launch_v，车真动起来后回到巡航。
+        self.launch_v = float(self.p.get("launch_v", 0.62))
+        self.launch_sec = max(0.0, float(self.p.get("launch_sec", 0.45)))
+        self.launch_min_move = float(self.p.get("launch_min_move_m", 0.05))
+        self.braking = False
+        self.brake_t0 = 0.0
+        self.brake_xy0 = None
+        self.brake_last_xy = None
+        self.brake_hdg = None
+        self.brake_travel = 0.0
+        self.brake_still_since = 0.0
+        self.brake_rev = 0.0
+        self.v_est = 0.0
+        self.odom_xy = None
+        self.odom_t = 0.0
+        self.odom_yaw = None
+        self.odom_fresh = 0.0
+        self.odom_stamp = -1.0
+        self.tick_n = 0
+        self.tick_hz = 0.0
+        self.tick_ms = 0.0
+        self._rate_t = 0.0
+        self._rate_n = 0
+        self.odom_hist = collections.deque(maxlen=40)
+        self.yaw_clamped = 0
+        self.last_yaw_warn = 0.0
+        # IMU 航向（陀螺积分 + 地图慢纠偏）
+        self.imu_yaw_sign = float(self.p.get("imu_yaw_sign", 1.0))
+        self.imu_ready = False
+        self.imu_bias_sum = 0.0
+        self.imu_bias_n = 0
+        self.imu_bias_need = int(self.p.get("imu_bias_frames", 30))
+        self.gyro_bias = 0.0
+        self.imu_t = None
+        self.imu_yaw = 0.0
+        self.imu_offset = None
+        self.imu_msgs = 0
+        self.imu_jumps = 0
+        self._brake_done = False
 
         self.buf = tf2_ros.Buffer()
         self.listener = tf2_ros.TransformListener(self.buf, self)
@@ -109,8 +170,11 @@ class WaypointFollower(Node):
             except OSError as exc:
                 self.get_logger().warn("打不开 --log-csv：%s" % exc)
         self.create_subscription(LaserScan, "/scan", self.on_scan, 10)
+        self.create_subscription(Imu, "/IMU_data", self.on_imu, 50)
+        self.create_timer(0.1, self.update_speed)
         self.create_timer(0.05, self.tick)
         self.create_timer(1.0, self.report)
+        self.create_timer(1.0, self.measure_rate)
         self.write_status()
         self.get_logger().info(
             "阿克曼循迹启动：%d 点 %.2f m · 巡航 %.2f · 上限 %.2f · "
@@ -153,6 +217,14 @@ class WaypointFollower(Node):
                 d["travel"] = round(math.hypot(
                     self.pose[0] - self.start_xy[0],
                     self.pose[1] - self.start_xy[1]), 3)
+        d["v_odom"] = round(self.v_est, 2)
+        d["hz"] = round(self.tick_hz, 1)
+        d["tick_ms"] = round(self.tick_ms * 1000.0, 1)
+        d["braking"] = bool(self.braking)
+        d["imu"] = {"ready": bool(self.imu_ready),
+                    "msgs": int(self.imu_msgs),
+                    "jumps": int(self.imu_jumps),
+                    "bias": round(self.gyro_bias, 5)}
         return d
 
     def write_status(self, state=None):
@@ -186,6 +258,32 @@ class WaypointFollower(Node):
         self.scan_msg = m
         self.scan_time = time.time()
 
+    def on_imu(self, m):
+        """陀螺仪积分航向：地图匹配会一帧跳几十度，IMU 不会。
+
+        静止 0.3 s 先估零偏；之后 imu_yaw += (gz-bias)*dt。
+        map 航向只用来慢慢纠偏（差 <15° 才纠，>15° 当地图跳变丢掉）。
+        """
+        now = time.time()
+        gz = float(m.angular_velocity.z) * self.imu_yaw_sign
+        if not self.imu_ready:
+            self.imu_bias_sum += gz
+            self.imu_bias_n += 1
+            if self.imu_bias_n >= self.imu_bias_need:
+                self.gyro_bias = self.imu_bias_sum / self.imu_bias_n
+                self.imu_ready = True
+                self.imu_t = now
+                self.get_logger().info(
+                    "IMU 就绪：陀螺零偏 %+.5f rad/s（%d 帧）"
+                    % (self.gyro_bias, self.imu_bias_n))
+            return
+        dt = now - self.imu_t
+        self.imu_t = now
+        if not (0.0 < dt < 0.2):
+            return
+        self.imu_yaw = wrap(self.imu_yaw + (gz - self.gyro_bias) * dt)
+        self.imu_msgs += 1
+
     def send(self, v, steer):
         if self.dry:
             return
@@ -196,13 +294,157 @@ class WaypointFollower(Node):
         t.angular.z = float(steer)
         self.pub.publish(t)
 
+    def update_speed(self):
+        """用 odom→base_footprint（RF2O）估车速；map 位姿会跳，不用它估速。
+
+        RF2O 是**成串更新**的（几帧位姿不变，然后一下跳十几厘米），
+        所以不能用逐帧位移算速度，要用 0.5 s 窗口内的位移。
+        """
+        try:
+            tr = self.buf.lookup_transform("odom", "base_footprint", Time())
+        except Exception:  # noqa: BLE001
+            return
+        x = float(tr.transform.translation.x)
+        y = float(tr.transform.translation.y)
+        self.odom_yaw = yaw_of(tr.transform.rotation)
+        now = time.time()
+        # 新鲜度看**消息时间戳**，不看位置有没有变：车真停住时位置不变，
+        # 用“位置变了”当新鲜度会永远判成不新鲜（2026-10-24 21:30 踩过，
+        # 结果刹住了却只能报“超时”）。
+        stamp = (float(tr.header.stamp.sec)
+                 + float(tr.header.stamp.nanosec) * 1e-9)
+        if stamp != self.odom_stamp:
+            self.odom_stamp = stamp
+            self.odom_fresh = now
+        if self.odom_xy is not None:
+            step = math.hypot(x - self.odom_xy[0], y - self.odom_xy[1])
+            if step > 0.002:
+                self.odom_fresh = now
+        self.odom_xy = (x, y)
+        self.odom_t = now
+        self.odom_hist.append((now, x, y))
+        while len(self.odom_hist) > 2 and now - self.odom_hist[0][0] > 1.5:
+            self.odom_hist.popleft()
+        # 窗口：~0.5 s 前的那一帧
+        ref = None
+        for t, hx, hy in self.odom_hist:
+            if now - t <= 0.5:
+                ref = (t, hx, hy)
+                break
+        if ref is None:
+            return
+        dt = now - ref[0]
+        if dt < 0.25:
+            return
+        v = math.hypot(x - ref[1], y - ref[2]) / dt
+        if v < 3.0:          # >3 m/s 一定是跳变
+            self.v_est = v
+
+    def start_brake(self):
+        """启动速度闭环刹车（非阻塞，由 tick 驱动）。"""
+        if self.dry or not self.brake_enable or self.brake_v <= 0:
+            return
+        if (abs(self.last_cmd_v) < self.brake_min_v
+                and self.v_est < self.brake_min_v):
+            return
+        self.braking = True
+        self.brake_t0 = time.time()
+        self.brake_xy0 = self.odom_xy
+        self.brake_last_xy = self.odom_xy
+        self.brake_still_since = 0.0
+        self.brake_rev = 0.0          # 真正往后退了多少（沿刹车时车头方向为负）
+        self.brake_travel = 0.0       # 刹车期间走过多少路（防跑飞）
+        # 注意：odom 坐标系和 map 坐标系差着几十度，投影必须用 odom 自己的车头方向，
+        # 否则车往前滑会被算成“倒车”，刹车一启动就退出（2026-10-24 踩过）。
+        if self.odom_yaw is not None:
+            self.brake_hdg = (math.cos(self.odom_yaw), math.sin(self.odom_yaw))
+        elif self.pose is not None:
+            self.brake_hdg = (math.cos(self.pose[2]), math.sin(self.pose[2]))
+        else:
+            self.brake_hdg = None
+        self.state = "BRAKING"
+        self.get_logger().warn(
+            "主动刹车（速度闭环）：反向 %.2f m/s，起始 v≈%.2f m/s，"
+            "刹到 <%.2f m/s 或反走 >%.2f m，最多 %.1f s"
+            % (self.brake_v, max(abs(self.last_cmd_v), self.v_est),
+               self.brake_stop_v, self.brake_reverse_max_m,
+               self.brake_max_sec))
+        self.write_status()
+
+    def brake_step(self):
+        """tick 每 50 ms 调一次：一直反打，直到 odom 速度真的降下来。"""
+        now = time.time()
+        el = now - self.brake_t0
+        # 已经慢了就别再反打：PWM 1500 是空挡但车只剩 <0.12 m/s，
+        # 继续反向容易倒着走/抱死。松油门让它自己滑停（只剩几厘米）。
+        if el > 0.5 and self.v_est < 0.12:
+            self.send(0.0, 0.0)
+        else:
+            self.send(-self.brake_v, 0.0)
+        # 只累加正常步长（<0.15 m）；定位追赶的 0.4 m 跳变直接丢掉，
+        # 否则一次追赶就把下面两个“闸门”全部顶开。
+        if self.odom_xy is not None:
+            if self.brake_last_xy is not None:
+                dx = self.odom_xy[0] - self.brake_last_xy[0]
+                dy = self.odom_xy[1] - self.brake_last_xy[1]
+                step = math.hypot(dx, dy)
+                if step < 0.15:
+                    self.brake_travel += step
+                    if self.brake_hdg is not None:
+                        proj = dx * self.brake_hdg[0] + dy * self.brake_hdg[1]
+                        if proj < 0:
+                            self.brake_rev += -proj
+            self.brake_last_xy = self.odom_xy
+        done, why = False, ""
+        if el > self.brake_max_sec:
+            done, why = True, "超时 %.1f s" % self.brake_max_sec
+        elif self.brake_rev > self.brake_reverse_max_m:
+            done, why = True, "已经倒车 %.2f m" % self.brake_rev
+        elif self.brake_travel > self.brake_travel_max:
+            done, why = True, "刹车期间已经走了 %.2f m" % self.brake_travel
+        elif self.brake_xy0 is None and el > max(self.brake_sec, 0.5):
+            done, why = True, "没有 odom，按 %.2f s 定长刹" % max(
+                self.brake_sec, 0.5)
+        elif (el > 0.6 and self.v_est < self.brake_stop_v
+                and (now - self.odom_fresh < 0.5 or el > 1.5)):
+            # 至少刹 0.6 s 才允许判“已停稳”（防止 odom 成串更新时被误判 0 速）。
+            # odom 明显断流（>1.5 s 没新消息）时也不再等它，免得只能报超时。
+            if not self.brake_still_since:
+                self.brake_still_since = now
+            elif now - self.brake_still_since > 0.4:
+                done, why = True, "已停稳"
+        else:
+            self.brake_still_since = 0.0
+        if done:
+            self.finish_brake(
+                "刹车完成（%s）：%.2f s，刹停过程走了 %.2f m（其中倒车 %.2f m），"
+                "末速 %.2f m/s"
+                % (why, el, self.brake_travel, self.brake_rev, self.v_est))
+
+    def finish_brake(self, msg=""):
+        if not self.braking:
+            return
+        self.braking = False
+        self.last_cmd_v = 0.0
+        for _ in range(6):
+            self.send(0.0, 0.0)
+            time.sleep(0.03)
+        if self.done:
+            self.state = "DONE" if self.stop_reason.startswith("到终点") else "STOP"
+        else:
+            self.state = "RUNNING"
+        if msg:
+            self.get_logger().warn(msg)
+        try:
+            self.write_status()
+        except Exception:  # noqa: BLE001
+            pass
+
     def stop(self, why):
         self.done = True
         self.stop_reason = why
         self.state = "DONE" if why.startswith("到终点") else "STOP"
-        for _ in range(10):
-            self.send(0.0, 0.0)
-            time.sleep(0.05)
+        self.start_brake()
         if self.csv:
             try:
                 self.csv.close()
@@ -234,6 +476,10 @@ class WaypointFollower(Node):
 
     # ---------------------------------------------------------------- 主循环
     def tick(self):
+        self.tick_n += 1
+        if self.braking:
+            self.brake_step()
+            return
         if self.done:
             return
         now = time.time()
@@ -243,6 +489,12 @@ class WaypointFollower(Node):
 
         if now - self.scan_time > 0.6:
             if not self.dry:
+                # 启动瞬间 DDS 发现 / 驱动刚起，可能 1–2 s 才来第一帧。
+                # 启动 3 s 内只等，不发速度，也不判 fail-safe。
+                if now - self.t0 < 3.0:
+                    self.state = "WAIT_SCAN"
+                    self.write_status()
+                    return
                 self.state = "WAIT_SCAN"
                 self.stop("没有激光数据（fail-safe）")
                 return
@@ -260,14 +512,52 @@ class WaypointFollower(Node):
                 self.last_log = now
                 self.get_logger().info("[DRY] 等 map→base_footprint…")
             elif not self.dry and now - self.pose_time > 0.6:
+                if now - self.t0 < 3.0:
+                    self.state = "WAIT_TF"
+                    self.write_status()
+                    return
                 self.stop("定位丢失（fail-safe）")
             return
         x = tr.transform.translation.x
         y = tr.transform.translation.y
-        yaw = yaw_of(tr.transform.rotation)
+        yaw_map = yaw_of(tr.transform.rotation)
+        yaw = yaw_map
+
+        if self.imu_ready and self.imu_msgs > 5:
+            # 航向以 IMU 为主：地图匹配一帧能跳 50°，陀螺仪不会。
+            if self.imu_offset is None:
+                self.imu_offset = wrap(yaw_map - self.imu_yaw)
+            else:
+                err = wrap(yaw_map - wrap(self.imu_yaw + self.imu_offset))
+                if abs(err) <= math.radians(15.0):
+                    self.imu_offset = wrap(self.imu_offset + 0.15 * err)
+                else:
+                    self.imu_jumps += 1
+                    if now - self.last_yaw_warn > 2.0:
+                        self.last_yaw_warn = now
+                        self.get_logger().warn(
+                            "地图航向跳了 %.0f°（IMU 说没转）→ 忽略，已忽略 %d 次"
+                            % (math.degrees(err), self.imu_jumps))
+            yaw = wrap(self.imu_yaw + self.imu_offset)
+        elif self.pose is not None:
+            # 没 IMU 才退回“限速”兜底：这台车最快 ~1.2 rad/s
+            dt_p = max(0.05, now - self.pose_time)
+            dyaw = wrap(yaw - self.pose[2])
+            lim = 1.6 * dt_p
+            if abs(dyaw) > lim:
+                yaw = wrap(self.pose[2] + math.copysign(lim, dyaw))
+                self.yaw_clamped += 1
+                if now - self.last_yaw_warn > 2.0:
+                    self.last_yaw_warn = now
+                    self.get_logger().warn(
+                        "航向一帧跳 %.0f°（车转不了这么快）→ 按 1.6 rad/s 限速，"
+                        "已限 %d 次"
+                        % (math.degrees(dyaw), self.yaw_clamped))
 
         if self.pose is not None and math.hypot(
-                x - self.pose[0], y - self.pose[1]) > 0.30:
+                x - self.pose[0], y - self.pose[1]) > 0.80:
+            # 0.3–0.4 m 的“跳”多半是 3 Hz 地图匹配的追赶（map 和 odom 会一起跳），
+            # 不是真失位；>0.8 m 才算定位崩了。
             self.stop("位姿一帧跳了 %.2f m（定位异常）"
                       % math.hypot(x - self.pose[0], y - self.pose[1]))
             return
@@ -324,6 +614,13 @@ class WaypointFollower(Node):
         self.behind_since = None
 
         v, steer = r["v"], r["steer"]
+        # 已经沿路线走了多少（用路径投影算，odom 会多算 15%，不能用来量距离）
+        moved = abs(float(r["s"]) - float(self.s_start or 0.0))
+        # 起步补偿（见 __init__ 里的注释）。巡航本来就在死区附近时不要补，
+        # 否则低速自检（vcruise=0.20）会被顶到 0.62 直接动起来。
+        if (v >= 0.40 and moved < self.launch_min_move
+                and now - self.t0 < self.launch_sec):
+            v = max(v, self.launch_v)
         # --max-dist 是绝对路径里程；--max-travel 从第一帧投影位置起算，
         # 起点本来就偏离 s=0 时（例如车停在 wp0 前方），用后者更直观。
         limit_s = None
@@ -333,15 +630,32 @@ class WaypointFollower(Node):
             travel_limit = float(self.s_start or 0.0) + float(self.max_travel)
             limit_s = travel_limit if limit_s is None else min(limit_s, travel_limit)
         if limit_s is not None:
-            if r["s"] >= limit_s:
+            remain = limit_s - r["s"]
+            if remain <= 0.0:
                 self.stop("到了限距 %.2f m（当前路径里程 %.2f m）"
                           % (limit_s, r["s"]))
                 return
-            if limit_s - r["s"] < 0.12:
-                v = min(v, 0.10)
+            # 预测刹车点：d = 反应延迟×车速 + v²/(2a)。
+            # 以前是“离限距 0.20 m 才刹”，从 1.1 m/s 根本刹不住
+            # （2026-10-24 21:10 冲出去 1.5 m 才停）。
+            v_now = max(self.v_est, 0.0)
+            d_stop = (v_now * self.brake_latency
+                      + v_now * v_now / (2.0 * self.brake_decel) + 0.08)
+            # 短段（1.5 m）里预测距离可能比整段还长，别一上来就刹，
+            # 先允许走完 0.3 m（或本段的 1/4）再启用预测刹车。
+            arm = moved >= min(0.30, 0.25 * float(self.max_travel or 1e9))
+            if remain < 0.20 or (arm and remain <= d_stop):
+                self.stop("接近限距 %.2f m（剩 %.2f m，预测需 %.2f m），主动刹车"
+                          % (limit_s, remain, d_stop))
+                return
+            if remain < 0.40:
+                v = min(v, 0.35)
 
         fm = self.front_min()
         if fm is not None and fm < self.guard_dist:
+            if not self._brake_done:
+                self._brake_done = True
+                self.start_brake()
             v, steer = 0.0, 0.0
             self.state = "BLOCKED"
             if not self.blocked_at:
@@ -355,6 +669,7 @@ class WaypointFollower(Node):
         else:
             self.blocked_at = 0.0
             self._warned = False
+            self._brake_done = False
             self.state = "RUNNING"
 
         self.send(v, steer)
@@ -373,6 +688,17 @@ class WaypointFollower(Node):
                               v, steer, r["kappa"], r["s"], r["seg"],
                               r["off"], math.degrees(r["alpha"]),
                               ("%.2f" % fm) if fm is not None else ""))
+
+    def measure_rate(self):
+        """实测 tick 频率：底盘看门狗 0.5 s，频率低于 ~4 Hz 电机只会收到脉冲。"""
+        now = time.time()
+        if self._rate_t:
+            dt = now - self._rate_t
+            if dt > 0.2:
+                self.tick_hz = (self.tick_n - self._rate_n) / dt
+                self.tick_ms = 1000.0 / self.tick_hz if self.tick_hz > 0 else 0.0
+        self._rate_t = now
+        self._rate_n = self.tick_n
 
     def report(self):
         if self.done or self.last is None:
@@ -397,6 +723,10 @@ def main():
                     help="固定前视；不给则按速度自动")
     ap.add_argument("--kappa-max", type=float, default=None)
     ap.add_argument("--goal-tol", type=float, default=None)
+    ap.add_argument("--alpha-deadband", type=float, default=None,
+                    help="航向差小于此角度（且横向<0.15m）时不打舵，默认用参数文件")
+    ap.add_argument("--steer-gain", type=float, default=None,
+                    help="舵量增益，1.0=原值；0.6 更柔和")
     ap.add_argument("--start-tol", type=float, default=0.50)
     ap.add_argument("--guard-dist", type=float, default=0.45)
     ap.add_argument("--guard-deg", type=float, default=25.0)
@@ -413,11 +743,22 @@ def main():
     rclpy.init(args=[])
     n = WaypointFollower(a)
     try:
-        while rclpy.ok() and not n.done:
+        while rclpy.ok() and not (n.done and not n.braking):
             rclpy.spin_once(n, timeout_sec=0.1)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        try:
+            # 刹车是速度闭环、非阻塞的；这里再转一会儿，等它真的停稳
+            deadline = time.time() + max(n.brake_max_sec, 3.0) + 1.0
+            while n.braking and rclpy.ok() and time.time() < deadline:
+                rclpy.spin_once(n, timeout_sec=0.05)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            n.finish_brake()
+        except Exception:  # noqa: BLE001
+            pass
         try:
             for _ in range(10):
                 n.send(0.0, 0.0)

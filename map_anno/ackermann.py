@@ -38,7 +38,13 @@ PARAM_DEFAULTS = {
     "lookahead_min_m": 0.25,
     "lookahead_max_m": 0.60,
     "lookahead_k_s": 1.5,
+    "alpha_deadband_deg": 0.0,
+    "steer_gain": 1.0,
     "steer_rate_max": 2.5,
+    "brake_enable": True,
+    "brake_v": 0.8,
+    "brake_sec": 0.25,
+    "brake_min_v": 0.05,
     "steer_latency_s": 0.10,
     "speed_latency_s": 0.12,
     "cmd_latency_s": 0.10,
@@ -326,8 +332,14 @@ def follow_step(route, x, y, yaw, s_hint=0.0, seg_hint=0, params=None,
         return out
 
     kappa_des = 2.0 * math.sin(alpha) / max(Ld, 0.10)
+    # 直线上小幅航向差不要来回修：车有 0.3–0.4 s 的横摆滞后，
+    # 小误差过度修正会变成左右摆。横向偏差大时仍然修。
+    dead = math.radians(abs(float(p.get("alpha_deadband_deg", 0.0))))
+    if dead > 0.0 and abs(alpha) < dead and off < 0.15:
+        kappa_des = 0.0
     kappa_des = clamp(kappa_des, -kappa_max, kappa_max)
-    steer_target = clamp(kappa_des / K_eff, -steer_max, steer_max)
+    gain = float(p.get("steer_gain", 1.0))
+    steer_target = clamp(kappa_des * gain / K_eff, -steer_max, steer_max)
 
     # 转向速率限幅（保护舵机，也避免仿真里瞬间满舵）
     max_d = abs(float(p["steer_rate_max"])) * max(float(dt), 1e-6)

@@ -44,3 +44,4 @@ desktop.ini
 
 # 跑车过程的原始记录（要留就把关键几行贴进 md）
 map_anno/out/follow_*.csv
+map_anno/out/drive_*.csv
