@@ -951,7 +951,8 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
             </div>
             <div class="hint" style="margin-top:8px">
               本页键盘同样能开车：<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> / 方向键，<b>可同时按住组合</b>——
-              <kbd>W</kbd>+<kbd>A</kbd> 左前弧线、<kbd>S</kbd>+<kbd>D</kbd> 右后弧线，<kbd>空格</kbd> 停车。
+              <kbd>W</kbd>+<kbd>A</kbd> 左前弧线、<kbd>S</kbd>+<kbd>D</kbd> 右后弧线，<kbd>空格</kbd> 停车，
+              <kbd>C</kbd> 只回正前轮（保持油门）。
             </div>
             <div class="dpad sm" id="dpadCam">
               <button class="empty"></button><button data-c="fwd"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14l6-6 6 6"/></svg></button><button class="empty"></button>
@@ -1069,7 +1070,8 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
 
         <div class="card">
           <div class="hint" style="margin:0 0 10px">
-            键盘 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键，可同时按住组合；<kbd>空格</kbd> 停车。
+            键盘 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键，可同时按住组合；<kbd>空格</kbd> 停车；
+            <kbd>C</kbd> 只回正前轮（保持油门，不停车）。
             手机用方向盘（支持多指）。松手/松键立即回正停车。
           </div>
           <div class="dirbox">
@@ -1112,6 +1114,8 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
             <button class="btn ghost sm" onclick="$('#trim').value=0;setTrim()">归零</button></div>
           <div class="row wrap" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
             <button class="btn danger" onclick="stopNow()">立即停车</button>
+            <button class="btn" onclick="centerSteer()" title="快捷键 C：只回正前轮，保持当前油门"
+                    aria-keyshortcuts="C">轮子回正</button>
             <span class="mut" id="tpMsg"></span>
             <div class="sp"></div>
             <span class="mut">发布到 <code id="tpTopic">/teleop_cmd_vel</code></span>
@@ -4597,6 +4601,19 @@ function stopAll(){for(const k in MOVE)MOVE[k]=false; held=null;
   const m=$('#tpMsg'); if(m)m.textContent='已停车';
   if($('#camTpMsg'))$('#camTpMsg').textContent='已停车'; syncPress();}
 function stopNow(){stopAll();fetch(u('/api/teleop/stop')).catch(()=>{});}
+/* 只回正前轮：清掉左右转向，保留当前前进/后退油门。
+   没踩油门时 send() 会走 /api/teleop/stop，下发中位 1500/90。 */
+function centerSteer(){
+  MOVE.left=false; MOVE.right=false;
+  const moving=cmd().lin!==1500;          // 前进/后退真正有油门，才叫"继续行驶"
+  held=moveCount()?'drive':null;
+  syncPress();
+  send();
+  const msg=moving?'前轮已回正 · 继续行驶':'前轮已回正 · 中位 1500/90';
+  const m=$('#tpMsg'); if(m)m.textContent=msg;
+  if($('#camTpMsg'))$('#camTpMsg').textContent=msg;
+  toast(moving?'前轮已回正（继续行驶）':'前轮已回正');
+}
 
 /* 方向盘：遥控页 + 摄像头页共用，支持多指组合
    注意：这里刻意**不监听 pointerleave** —— 页面每 2 秒刷新状态时布局会轻微抖动，
@@ -4668,9 +4685,10 @@ function loadPrefs(){
   updLabels(); savePrefs(); if(moveCount())send();}));
 loadPrefs(); updLabels(); renderDir(); trimLabel();
 
-/* 键盘遥控：WASD / 方向键 / 空格，可同时按住组合 */
+/* 键盘遥控：WASD / 方向键 / 空格停车 / C 回正，可同时按住组合 */
 const KEYMAP={w:'fwd',W:'fwd',ArrowUp:'fwd',s:'back',S:'back',ArrowDown:'back',
-  a:'left',A:'left',ArrowLeft:'left',d:'right',D:'right',ArrowRight:'right',' ':'stop'};
+  a:'left',A:'left',ArrowLeft:'left',d:'right',D:'right',ArrowRight:'right',' ':'stop',
+  c:'center',C:'center'};
 const kDown={};
 /* 只有真正在打字的控件才拦截按键；滑条(range)和数字框(number)聚焦时也能直接开车 */
 function isTyping(el){
@@ -4686,12 +4704,16 @@ function isTyping(el){
 }
 window.addEventListener('keydown',e=>{
   if(isTyping(e.target))return;
+  if(e.ctrlKey||e.metaKey||e.altKey)return;   // 别抢 Ctrl+C 之类的浏览器快捷键
   const c=KEYMAP[e.key]; if(!c)return;
-  e.preventDefault(); if(kDown[e.key])return; kDown[e.key]=true; setDir(c,true);
+  e.preventDefault(); if(kDown[e.key])return; kDown[e.key]=true;
+  if(c==='center'){ centerSteer(); return; }
+  setDir(c,true);
 });
 window.addEventListener('keyup',e=>{
   const c=KEYMAP[e.key]; if(!c)return;
-  e.preventDefault(); kDown[e.key]=false; if(c!=='stop')setDir(c,false);
+  e.preventDefault(); kDown[e.key]=false;
+  if(c!=='stop'&&c!=='center')setDir(c,false);
 });
 window.addEventListener('blur',()=>{for(const k in kDown)kDown[k]=false; if(moveCount())stopNow();});
 /* 遥控页或摄像头页都持续下发，避免组合指令被看门狗回中（0.1s 一次，比看门狗 0.3s 密 3 倍）*/
