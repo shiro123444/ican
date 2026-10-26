@@ -46,17 +46,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 try:                     # POSIX only：车上是 Linux，PC 上只做语法检查
     import fcntl
     import pty
+    import pwd
     import select
     import termios
     _PTY_OK = True
 except ImportError:      # pragma: no cover - Windows 上跑不到
-    fcntl = pty = select = termios = None  # type: ignore[assignment]
+    fcntl = pty = pwd = select = termios = None  # type: ignore[assignment]
     _PTY_OK = False
 
 # ---------------------------------------------------------------------------
 # 全局配置（main 里填充）
 # ---------------------------------------------------------------------------
-UI_VERSION = 2          # 前端/本地控制台用来判断车端接口是否太旧
+UI_VERSION = 3          # 前端/本地控制台用来判断车端接口是否太旧（3=带 /api/sys /api/top）
 
 CONFIG = {
     "workspace": os.path.expanduser("~/racecar"),
@@ -3525,6 +3526,399 @@ def proc_running(pattern, snap=None):
     return count_proc(pattern, snap) > 0
 
 
+# ---------------------------------------------------------------------------
+# 系统负载（只读 /proc；车上是 Linux，PC 上自动降级为 unsupported）
+# ---------------------------------------------------------------------------
+_SYS_OK = os.path.exists("/proc/stat") and hasattr(os, "statvfs")
+_SYS_LOCK = threading.Lock()
+_SYS_CPU = {"t": 0.0, "snap": None}     # 上一次 /proc/stat 快照（算 CPU% 用）
+_TOP_LOCK = threading.Lock()
+_TOP_CACHE = {"t": 0.0, "key": None, "data": None}
+_USER_CACHE = {}
+_SECRET_RE = re.compile(r"(?i)(-pw|--password|--pass|password=)(\s*)(\S+)")
+_DISK_SKIP = {
+    "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "ramfs", "cgroup", "cgroup2",
+    "securityfs", "debugfs", "tracefs", "pstore", "bpf", "configfs", "fusectl",
+    "hugetlbfs", "mqueue", "autofs", "nsfs", "rpc_pipefs", "squashfs", "binfmt_misc",
+    "9p", "virtiofs",
+}
+
+
+def _read_text(path, default=""):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return default
+
+
+def _read_cpu_times():
+    """返回 (总 CPU, [每核])，单位 jiffies。"""
+    agg, cores = None, []
+    for line in _read_text("/proc/stat").splitlines():
+        if not line.startswith("cpu"):
+            continue
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        try:
+            vals = [int(x) for x in parts[1:9]]
+        except ValueError:
+            continue
+        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+        item = {"total": sum(vals), "idle": idle}
+        if parts[0] == "cpu":
+            agg = item
+        else:
+            cores.append(item)
+    return agg, cores
+
+
+def _cpu_delta(prev, cur):
+    if not prev or not cur:
+        return None
+    dt = cur["total"] - prev["total"]
+    if dt <= 0:
+        return None
+    return round(max(0.0, min(100.0, (dt - (cur["idle"] - prev["idle"])) * 100.0 / dt)), 1)
+
+
+def _sys_cpu_snapshot():
+    """CPU% 要两次采样：3s 轮询直接用上次快照；页面刚打开（隔太久）补 0.2s。"""
+    with _SYS_LOCK:
+        now = time.time()
+        cur = _read_cpu_times()
+        prev, prev_t = _SYS_CPU.get("snap"), _SYS_CPU.get("t", 0.0)
+        if prev is None or not (0.15 <= now - prev_t <= 10.0):
+            time.sleep(0.2)
+            prev = cur
+            cur = _read_cpu_times()
+            now = time.time()
+        _SYS_CPU["snap"], _SYS_CPU["t"] = cur, now
+        agg = _cpu_delta(prev[0], cur[0])
+        cores = [_cpu_delta(a, b) for a, b in zip(prev[1], cur[1])]
+        return agg, [c if c is not None else 0.0 for c in cores]
+
+
+def _mem_info():
+    kv = {}
+    for line in _read_text("/proc/meminfo").splitlines():
+        key, _, rest = line.partition(":")
+        val = rest.strip().split()
+        if val:
+            try:
+                kv[key] = int(val[0])
+            except ValueError:
+                pass
+    total = kv.get("MemTotal", 0)
+    avail = kv.get("MemAvailable", kv.get("MemFree", 0))
+    used = max(0, total - avail)
+    swap_total = kv.get("SwapTotal", 0)
+    swap_free = kv.get("SwapFree", 0)
+
+    def mb(kb):
+        return round(kb / 1024.0, 0)
+
+    return {
+        "total_mb": mb(total), "used_mb": mb(used), "avail_mb": mb(avail),
+        "free_mb": mb(kv.get("MemFree", 0)),
+        "cache_mb": mb(kv.get("Cached", 0) + kv.get("SReclaimable", 0)),
+        "buffers_mb": mb(kv.get("Buffers", 0)),
+        "swap_total_mb": mb(swap_total), "swap_used_mb": mb(swap_total - swap_free),
+        "pct": round(used * 100.0 / total, 1) if total else 0.0,
+    }
+
+
+def _unescape_mount(s):
+    for raw, ch in (("\\040", " "), ("\\011", "\t"), ("\\012", "\n"), ("\\134", "\\")):
+        s = s.replace(raw, ch)
+    return s
+
+
+def _disk_info():
+    out, seen = [], set()
+    for line in _read_text("/proc/mounts").splitlines():
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        mnt, fstype = _unescape_mount(parts[1]), parts[2]
+        skip = (fstype in _DISK_SKIP or fstype.startswith("fuse.")
+                or (fstype == "overlay" and mnt != "/")
+                or not os.path.isdir(mnt))
+        if skip:
+            continue
+        try:
+            st = os.statvfs(mnt)
+        except OSError:
+            continue
+        if st.f_blocks <= 0 or (st.f_frsize or st.f_bsize or 0) * st.f_blocks < 67108864:
+            continue        # 小于 64MB 的多半是 snap/挂载镜像，不是给人看的存储
+        key = getattr(st, "f_fsid", None) or (st.f_blocks, st.f_files, mnt)
+        if key in seen:
+            continue
+        seen.add(key)
+        frs = st.f_frsize or st.f_bsize or 4096
+        used = (st.f_blocks - st.f_bfree) * frs
+        avail = st.f_bavail * frs
+        total = used + avail
+        inode_pct = None
+        if 0 < st.f_files < (1 << 40):
+            inode_pct = round(min(100.0, max(0.0,
+                (st.f_files - st.f_ffree) * 100.0 / st.f_files)), 1)
+        out.append({
+            "mount": mnt, "fs": fstype,
+            "total_gb": round(total / 1073741824.0, 1),
+            "used_gb": round(used / 1073741824.0, 1),
+            "free_gb": round(avail / 1073741824.0, 1),
+            "pct": round(used * 100.0 / total, 1) if total else 0.0,
+            "inode_pct": inode_pct,
+        })
+    out.sort(key=lambda d: (d["mount"] != "/", d["mount"]))
+    return out[:6]
+
+
+def _thermal_info():
+    zones = []
+    for path in sorted(glob.glob("/sys/class/thermal/thermal_zone*")):
+        name = _read_text(path + "/type").strip() or os.path.basename(path)
+        raw = _read_text(path + "/temp").strip()
+        try:
+            c = round(int(raw) / 1000.0, 1)
+        except ValueError:
+            continue
+        if c <= 0:
+            continue
+        zones.append({"name": name, "c": c})
+    return {"max_c": max((z["c"] for z in zones), default=None), "zones": zones[:8]}
+
+
+def _freq_info():
+    out = []
+    paths = sorted(glob.glob("/sys/devices/system/cpu/cpufreq/policy*"))
+    if not paths:
+        paths = sorted(glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq"))
+
+    def mhz(path, name):
+        raw = _read_text(os.path.join(path, name)).strip()
+        try:
+            return round(int(raw) / 1000.0)
+        except ValueError:
+            return None
+
+    for path in paths:
+        cur = mhz(path, "scaling_cur_freq")
+        if cur is None:
+            continue
+        out.append({
+            "cluster": os.path.basename(path),
+            "cur_mhz": cur,
+            "max_mhz": mhz(path, "scaling_max_freq"),
+            "governor": _read_text(os.path.join(path, "scaling_governor")).strip(),
+        })
+    return out[:4]
+
+
+def _psi_cpu():
+    txt = _read_text("/proc/pressure/cpu")
+    out = {}
+    for part in txt.split():
+        if "=" in part:
+            k, v = part.split("=", 1)
+            if k in ("avg10", "avg60", "avg300"):
+                try:
+                    out[k] = round(float(v), 1)
+                except ValueError:
+                    pass
+    return out or None
+
+
+def sys_info():
+    """轻量概览：一次几毫秒，UI 每 3 秒问一次。"""
+    if not _SYS_OK:
+        return {"ok": False, "unsupported": True,
+                "msg": "系统负载只在车端 Linux 上可用（本机没有 /proc）"}
+    try:
+        pct, cores = _sys_cpu_snapshot()
+        load = _read_text("/proc/loadavg").split()
+        tasks = load[3].split("/") if len(load) > 3 and "/" in load[3] else []
+        up = _read_text("/proc/uptime").split()
+        total_proc = sum(1 for e in os.listdir("/proc") if e.isdigit())
+        return {
+            "ok": True,
+            "t": round(time.time(), 1),
+            "cpu": {"pct": pct, "per_core": cores,
+                    "nproc": os.cpu_count() or len(cores)},
+            "load": [round(float(x), 2) for x in load[:3]] if len(load) >= 3 else [],
+            "psi": _psi_cpu(),
+            "mem": _mem_info(),
+            "disk": _disk_info(),
+            "thermal": _thermal_info(),
+            "freq": _freq_info(),
+            "uptime": round(float(up[0]), 1) if up else 0,
+            "procs": {
+                "total": total_proc,
+                "threads": int(tasks[1]) if len(tasks) > 1 and tasks[1].isdigit() else None,
+                "running": int(tasks[0]) if tasks and tasks[0].isdigit() else None,
+            },
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "msg": "读取系统信息失败：%s" % exc}
+
+
+def _read_pid_stat(pid):
+    """只取需要的字段；comm 里有空格/括号，所以从最后一个 ')' 往后切。"""
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    lp, rp = raw.find(b"("), raw.rfind(b")")
+    if lp < 0 or rp <= lp:
+        return None
+    try:
+        parts = raw[rp + 2:].split()
+        return {
+            "comm": raw[lp + 1:rp].decode("utf-8", "replace"),
+            "state": parts[0].decode("ascii", "replace"),
+            "ticks": int(parts[11]) + int(parts[12]),   # utime + stime
+            "threads": int(parts[17]),
+            "start": int(parts[19]),
+        }
+    except (IndexError, ValueError):
+        return None
+
+
+def _pid_rss(pid, page_size):
+    try:
+        with open("/proc/%d/statm" % pid, "rb") as fh:
+            return int(fh.read().split()[1]) * page_size
+    except (OSError, IndexError, ValueError):
+        return 0
+
+
+def _mask_cmd(cmd):
+    return _SECRET_RE.sub(lambda m: m.group(1) + m.group(2) + "***", cmd)
+
+
+def _fmt_etime(sec):
+    sec = int(max(0, sec))
+    d, sec = divmod(sec, 86400)
+    h, sec = divmod(sec, 3600)
+    m, s = divmod(sec, 60)
+    if d:
+        return "%dd %02d:%02d" % (d, h, m)
+    return "%02d:%02d:%02d" % (h, m, s)
+
+
+def _user_of(pid):
+    try:
+        uid = os.stat("/proc/%d" % pid).st_uid
+    except OSError:
+        return "?"
+    if pwd is None:
+        return str(uid)
+    if uid not in _USER_CACHE:
+        try:
+            _USER_CACHE[uid] = pwd.getpwuid(uid).pw_name
+        except KeyError:
+            _USER_CACHE[uid] = str(uid)
+    return _USER_CACHE[uid]
+
+
+def _proc_rows(sort="cpu", n=20, win=0.3):
+    hz = os.sysconf("SC_CLK_TCK")
+    page = os.sysconf("SC_PAGE_SIZE")
+    up = _read_text("/proc/uptime").split()
+    uptime = float(up[0]) if up else 0.0
+    mem_total_kb = _mem_info()["total_mb"] * 1024.0 or 1.0
+
+    first = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        st = _read_pid_stat(int(entry))
+        if st:
+            first[int(entry)] = st
+
+    rss = {}
+    if sort == "mem":       # 按内存排序必须知道所有进程的 RSS
+        for pid in first:
+            rss[pid] = _pid_rss(pid, page)
+
+    t0 = time.perf_counter()
+    time.sleep(win)
+    dt = max(0.1, time.perf_counter() - t0)
+
+    rows = []
+    for pid, a in first.items():
+        b = _read_pid_stat(pid)
+        if not b:
+            continue
+        rows.append({
+            "pid": pid, "comm": b["comm"], "state": b["state"],
+            "threads": b["threads"], "start": b["start"],
+            "cpu": max(0.0, (b["ticks"] - a["ticks"]) / float(hz) / dt * 100.0),
+            "rss": rss.get(pid),
+        })
+
+    if sort == "mem":
+        for r in rows:
+            if r["rss"] is None:
+                r["rss"] = 0
+        rows.sort(key=lambda r: r["rss"], reverse=True)
+    else:
+        rows.sort(key=lambda r: r["cpu"], reverse=True)
+
+    me = os.getpid()
+    out = []
+    for r in rows[:n]:
+        pid = r["pid"]
+        if r["rss"] is None:
+            r["rss"] = _pid_rss(pid, page)
+        try:
+            with open("/proc/%d/cmdline" % pid, "rb") as fh:
+                cmd = fh.read().replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+        except OSError:
+            cmd = ""
+        if not cmd:
+            cmd = "[%s]" % r["comm"]
+        cmd = _mask_cmd(cmd)
+        if len(cmd) > 120:
+            cmd = cmd[:117] + "..."
+        out.append({
+            "pid": pid, "user": _user_of(pid), "name": r["comm"], "cmd": cmd,
+            "cpu": round(r["cpu"], 1),
+            "mem_pct": round(r["rss"] * 100.0 / (mem_total_kb * 1024.0), 1),
+            "rss_mb": round(r["rss"] / 1048576.0, 1),
+            "state": r["state"], "threads": r["threads"],
+            "etime": _fmt_etime(uptime - r["start"] / float(hz)),
+            "self": pid == me,
+        })
+    return {"ok": True, "t": round(time.time(), 1), "win": round(dt, 2),
+            "sort": sort, "total": len(rows), "rows": out}
+
+
+def proc_top(sort="cpu", n=20, win=0.3):
+    """手动触发的 top。双采样 0.3s 拿瞬时 CPU%，加锁避免并发重复扫 /proc。"""
+    if not _SYS_OK:
+        return {"ok": False, "unsupported": True,
+                "msg": "进程列表只在车端 Linux 上可用（本机没有 /proc）"}
+    sort = "mem" if str(sort).lower() == "mem" else "cpu"
+    try:
+        n = max(5, min(100, int(n)))
+        win = max(0.2, min(1.0, float(win)))
+    except (TypeError, ValueError):
+        n, win = 20, 0.3
+    key = (sort, n, win)
+    with _TOP_LOCK:
+        if (_TOP_CACHE["data"] is not None and _TOP_CACHE["key"] == key
+                and time.time() - _TOP_CACHE["t"] < 1.0):
+            return _TOP_CACHE["data"]
+        data = _proc_rows(sort, n, win)
+        _TOP_CACHE.update(t=time.time(), key=key, data=data)
+        return data
+
+
 def duplicate_report(sensors, running_keys, snap=None):
     """只报"真的重复"；控制台不记得的情况归到 info，不当成重复。"""
     snap = proc_snapshot() if snap is None else snap
@@ -4107,6 +4501,14 @@ def make_handler(camera, bridge):
                 return self._json(self._map_meta())
             if path == "/api/perception":
                 return self._json(self._perception_obj())
+            if path == "/api/sys":
+                # 轻量概览：/proc 读几个文件，缓存 1s 挡住多标签页
+                return self._json(cached("sys", 1.0, sys_info))
+            if path == "/api/top":
+                # 手动刷新才调：0.3s 双采样，别放进 3s 轮询
+                q = self._q()
+                return self._json(proc_top(q.get("sort", "cpu"),
+                                           q.get("n", 20), q.get("win", 0.3)))
             if path == "/api/map.png":
                 return self._map_png()
             if path == "/api/scan.png":
