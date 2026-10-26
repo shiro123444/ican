@@ -2,16 +2,20 @@
 
 进迭时空 K1（RISC-V64 / Bianbu / ROS 2 Humble）阿克曼小车。本仓包含**车端 Web 控制台**、**赛道地图标注与路线工具**、**传感器/底盘探针**、**比赛方案与学习文档**。
 
-> 一句话边界：`car/` 是车端 `~/racecar/` 的镜像（**扁平，不要加子目录**）；`pc/` 是电脑上跑的工具；`map_anno/` 是自包含的标注 + 跑车工作区。
+> 一句话边界：`car/` 是车端 `~/racecar/` 的镜像（**顶层扁平**；只有 `term_assets/` 和 `presets/` 两个例外，`deploy.ps1` 会单独建目录）；`pc/` 是电脑上跑的工具；`map_anno/` 是自包含的标注 + 跑车工作区。
+>
+> **待办清单见 [`TODO.md`](TODO.md)**（P0 车一上电就做 → P1 定位/安全 → P2 预设/Web → P3 巡线标定）。
 
 ## 目录
 
 ```
 racecar/
-├─ car/          车端镜像 → 部署后 = /home/bianbu/racecar（51 个文件，扁平）
+├─ TODO.md       待办清单（按优先级）
+├─ car/          车端镜像 → 部署后 = /home/bianbu/racecar（顶层 61 个文件）
 │   ├─ racecar_web.py / racecar_ui.html / favicon.ico / web_start.sh / web_stop.sh
 │   ├─ deploy_check.sh / verify_*.sh / wrapup.sh / state_check.sh
 │   ├─ *_probe.py / scan_*.py / adc_*.py / servo_*.py / *_test.py
+│   ├─ presets/    参数预设（出厂 / 自定义多档；deploy.ps1 单独复制）
 │   └─ yolo_traffic_light_node.py
 ├─ pc/           电脑端工具
 │   ├─ deploy.ps1          一键部署 car/ → 车
@@ -87,7 +91,9 @@ pc\deploy.ps1 -Go -Check
 
 ## 协作约定
 
-1. **`car/` 必须扁平**：里面所有文件部署后都在 `~/racecar/` 同一层，脚本之间是裸文件名互相调用。加子目录 = 上线即崩。
+1. **`car/` 顶层必须扁平**：里面所有文件部署后都在 `~/racecar/` 同一层，脚本之间是裸文件名互相调用。
+   唯一例外是 `term_assets/`（终端静态资源）和 `presets/`（参数预设），`deploy.ps1` 会单独建目录复制。
+   再加子目录必须同时改 `deploy.ps1`，否则上线即崩。
 2. **按图分工**：`map_anno/maps/*.anno.json` 是逐行 JSON，两人同标一张图会冲突。改之前先 `git pull`。
 3. **日志/截图不入库**：`*.log`、`*.pid`、`_selftest/*.png`、`map_anno/out/` 的预览都已忽略；需要证据就把关键几行贴进 md。
 4. **`map_anno/car.json` 不入库**：模板是 `car.example.json`。它是本机私有配置（密码 + 本机 PuTTY 路径）。
