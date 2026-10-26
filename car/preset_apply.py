@@ -477,8 +477,9 @@ def nav_started_at():
 
 
 def _launch_reads_tuning(p):
+    """是否已接当前版本的补丁（能从 src 找到 tuning.json）。"""
     try:
-        return "tuning.json" in read_text(p["launch"])
+        return "# ==== presets:tuning start" in read_text(p["launch"])
     except OSError:
         return None
 
@@ -849,14 +850,36 @@ def rollback(ws=None):
 # ---------------------------------------------------------------------------
 # 一次性：让 Run_car.launch.py 从 tuning.json 读增益
 # ---------------------------------------------------------------------------
-_TUNING_BLOCK = '''    # ---- 驱动增益由 presets 维护：presets/ 切换后改 tuning.json 即可 ----
-    _tuning_path = os.path.join(racecar_dir, "config", "tuning.json")
+# install/ 里的 config 是构建时拷贝的快照，tuning.json 是运行时才写进 src 的，
+# 所以只认 share 目录会永远读不到（launch 静默退回 1300）。share 目录优先，
+# 读不到就按启动文件的真实路径找 src/racecar/config/tuning.json。
+_TUNING_BLOCK = '''    # ==== presets:tuning start（自动生成，改预设请用 preset_apply.py）====
+    # install/share 里的 config 是构建时拷贝，tuning.json 只存在于 src；两处都试。
+    _tuning_candidates = [
+        os.path.join(racecar_dir, "config", "tuning.json"),
+        os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                     "..", "config", "tuning.json"),
+    ]
+    _tuning_path = next((_c for _c in _tuning_candidates if os.path.exists(_c)),
+                        _tuning_candidates[0])
     try:
         with open(_tuning_path, "r", encoding="utf-8") as _tf:
             _steering_scale = float(json.load(_tf).get("navigation_steering_scale", 1300.0))
-    except Exception:
+    except Exception as _exc:
         _steering_scale = 1300.0
+        print("[Run_car] ⚠ 读不到 %s（%s），navigation_steering_scale 退回 1300"
+              % (_tuning_path, _exc))
+    # ==== presets:tuning end ====
 '''
+
+# 当前版本的自动补丁块
+_TUNING_BLOCK_RE = re.compile(
+    r"^[ \t]*# ==== presets:tuning start.*?^[ \t]*# ==== presets:tuning end ====\n",
+    re.S | re.M)
+# 早期补丁块（只认 share 目录）——要能升级掉，不能看到 _steering_scale 就返回
+_TUNING_BLOCK_LEGACY_RE = re.compile(
+    r"^[ \t]*# ---- 驱动增益由 presets 维护.*?^[ \t]*_steering_scale = 1300\.0\n",
+    re.S | re.M)
 
 
 def fix_launch(ws=None, dry=False):
@@ -864,8 +887,6 @@ def fix_launch(ws=None, dry=False):
     if not os.path.exists(p["launch"]):
         raise PresetError("找不到 %s" % p["launch"], 404)
     src = read_text(p["launch"])
-    if "_steering_scale" in src and "tuning.json" in src:
-        return {"ok": True, "changed": False, "msg": "Run_car.launch.py 已经接入 tuning.json"}
     out = src
     if not re.search(r"^import json\s*$", out, re.M):
         if re.search(r"^import os\s*$", out, re.M):
@@ -874,22 +895,27 @@ def fix_launch(ws=None, dry=False):
             out = "import json\n" + out
     if "racecar_dir = get_package_share_directory" not in out:
         raise PresetError("Run_car.launch.py 结构不认识，没法自动补丁", 500)
-    if "_tuning_path" not in out:
-        m = re.search(r"^(\s*)return LaunchDescription\(", out, re.M)
-        if not m:
-            raise PresetError("找不到 return LaunchDescription，没法自动补丁", 500)
-        out = out[:m.start()] + _TUNING_BLOCK + out[m.start():]
-    # 驱动节点：有 parameters 就换数字，没有就插一行
-    if re.search(r'''parameters=\[\{["']navigation_steering_scale["']:\s*[\d.]+\}\]''', out):
+    # 先清掉任何旧版本补丁，再统一插入当前版本 -> 幂等，也能把读不到 tuning 的旧补丁升级
+    out = _TUNING_BLOCK_RE.sub("", out, count=1)
+    out = _TUNING_BLOCK_LEGACY_RE.sub("", out, count=1)
+    m = re.search(r"^(\s*)return LaunchDescription\(", out, re.M)
+    if not m:
+        raise PresetError("找不到 return LaunchDescription，没法自动补丁", 500)
+    out = out[:m.start()] + _TUNING_BLOCK + out[m.start():]
+    # 驱动节点：有 parameters 就换数字，已经是变量就不动，没有就插一行
+    already = 'parameters=[{"navigation_steering_scale": _steering_scale}]'
+    if already in out:
+        pass
+    elif re.search(r'''parameters=\[\{["']navigation_steering_scale["']:\s*[\d.]+\}\]''', out):
         out = re.sub(r'''parameters=\[\{["']navigation_steering_scale["']:\s*[\d.]+\}\]''',
-                     'parameters=[{"navigation_steering_scale": _steering_scale}]', out, count=1)
+                     already, out, count=1)
     else:
         anchor = re.search(r'(name="racecar_driver",\s*\n)', out)
         if not anchor:
             raise PresetError("找不到驱动节点定义，没法自动补丁", 500)
         indent = " " * 16
         out = (out[:anchor.end()] +
-               indent + 'parameters=[{"navigation_steering_scale": _steering_scale}],\n' +
+               indent + already + ",\n" +
                out[anchor.end():])
     changed = out != src
     if changed and not dry:

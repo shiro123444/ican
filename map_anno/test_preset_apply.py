@@ -71,6 +71,18 @@ def generate_launch_description():
     )
 '''
 
+# 早期 fix-launch 注入的坏补丁：只读安装目录，实车上永远退回 1300。
+LAUNCH_FIXTURE_OLD_TUNING = LAUNCH_FIXTURE.replace(
+    '    racecar_dir = get_package_share_directory("racecar")\n',
+    '    racecar_dir = get_package_share_directory("racecar")\n'
+    '    # ---- 驱动增益由 presets 维护：presets/ 切换后改 tuning.json 即可 ----\n'
+    '    _tuning_path = os.path.join(racecar_dir, "config", "tuning.json")\n'
+    '    try:\n'
+    '        with open(_tuning_path, "r", encoding="utf-8") as _tf:\n'
+    '            _steering_scale = float(json.load(_tf).get("navigation_steering_scale", 1300.0))\n'
+    '    except Exception:\n'
+    '        _steering_scale = 1300.0\n')
+
 
 def check(name, cond, detail=""):
     print(("  ✔ " if cond else "  ✘ ") + name + (("  " + detail) if detail else ""))
@@ -229,6 +241,40 @@ def main():
     check("fix-launch 幂等", f2["changed"] is False)
     st = P.status(ws)
     check("status 识别已接入", st["launch_reads_tuning"] is True)
+
+    # 关键回归：车上 install/share/.../config 是构建时快照，没有 tuning.json。
+    # 只认 share 目录会让驱动静默退回 1300（实车踩过），必须回落到 src/config。
+    block = src[src.index("    # ==== presets:tuning start"):
+                src.index("    return LaunchDescription(")]
+    share = os.path.join(ws, "install", "racecar", "share", "racecar")
+    os.makedirs(os.path.join(share, "config"))
+    probe = os.path.join(ws, "src", "racecar", "launch", "_probe_tuning.py")
+    P.write_text_atomic(probe, "import json\nimport os\n\n\ndef probe(racecar_dir):\n" +
+                        block + "    return _steering_scale, _tuning_path\n")
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_probe_tuning", probe)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    scale, used = mod.probe(share)
+    check("share 没有 tuning.json 时回落到 src",
+          os.path.realpath(used) == os.path.realpath(tunp), used)
+    check("回落读到 280", abs(scale - 280.0) < 1e-9, str(scale))
+    P.write_text_atomic(os.path.join(share, "config", "tuning.json"),
+                        '{"navigation_steering_scale": 900}\n')
+    scale2, unused = mod.probe(share)  # noqa: F841
+    check("share 有 tuning.json 时优先用它", abs(scale2 - 900.0) < 1e-9, str(scale2))
+    os.remove(probe)
+
+    # 旧补丁（只认 share 目录）必须能被 fix-launch 升级掉
+    ws3 = make_ws()
+    launch3 = os.path.join(ws3, "src", "racecar", "launch", "Run_car.launch.py")
+    P.write_text_atomic(launch3, LAUNCH_FIXTURE_OLD_TUNING)
+    f3 = P.fix_launch(ws3)
+    src3 = P.read_text(launch3)
+    check("旧补丁会被升级", f3["changed"] and "_tuning_candidates" in src3)
+    check("升级后旧块已删掉", "# ---- 驱动增益由 presets 维护" not in src3)
+    check("升级后只有一份补丁", src3.count("_tuning_candidates = [") == 1)
+    shutil.rmtree(ws3, ignore_errors=True)
 
     # 车上现在已经是 parameters=[{"navigation_steering_scale": 280.0}] 的格式
     ws2 = make_ws()
