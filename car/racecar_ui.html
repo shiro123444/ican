@@ -292,6 +292,47 @@ html[data-theme="dark"] .hero{background:#0b0c0e;border:1px solid var(--line)}
 .dashrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;row-gap:8px;font-size:13px;padding:7px 0;border-bottom:1px solid var(--line)}
 .dashrow:last-child{border-bottom:0}
 .dashrow .mut{font-size:12px}
+/* ---- 参数预设 ---- */
+.presetHead{align-items:flex-start}
+.presetHeadTxt{min-width:0}
+.presetGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px;margin-top:12px}
+.presetTile{position:relative;display:flex;flex-direction:column;gap:10px;padding:13px 14px 11px;
+  border:1px solid var(--line);border-radius:var(--r-md);background:var(--bg-elev);cursor:pointer;
+  transition:border-color .15s ease,background-color .15s ease,box-shadow .15s ease}
+.presetTile:hover{border-color:var(--line-2);box-shadow:var(--sh1)}
+.presetTile:focus-within{box-shadow:0 0 0 3px var(--business-soft)}
+.presetTile.on{border-color:var(--business);background:var(--business-soft);
+  box-shadow:inset 0 0 0 1px var(--business)}
+.presetTile.on:focus-within{box-shadow:inset 0 0 0 1px var(--business),0 0 0 3px var(--business-soft)}
+.presetTile input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.presetTileTop{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.presetTileTop b{font-size:14px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.presetDot{width:15px;height:15px;border-radius:50%;border:1.5px solid var(--line-2);flex:none;
+  display:grid;place-items:center;transition:background-color .15s ease,border-color .15s ease}
+.presetTile.on .presetDot{border-color:var(--business);background:var(--business)}
+.presetTile.on .presetDot::after{content:"";width:5px;height:5px;border-radius:50%;background:#fff}
+.presetChips{display:flex;flex-wrap:wrap;gap:6px}
+.presetChip{display:inline-flex;align-items:baseline;gap:5px;padding:2px 9px;border-radius:var(--r-pill);
+  background:var(--bg-card-2);color:var(--ink-2);font-size:11.5px;line-height:1.7}
+.presetChip i{font-style:normal;color:var(--ink-3);font-size:10.5px}
+.presetTile.on .presetChip{background:var(--bg-elev)}
+.presetTileFoot{display:flex;align-items:center;gap:6px;margin-top:auto}
+.presetBar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;padding-top:14px;
+  border-top:1px solid var(--line)}
+.presetNew{margin-top:14px;padding:11px 13px 12px;border-radius:var(--r-md);background:var(--bg-card-2)}
+.presetNewTitle{font-size:12px;font-weight:600;color:var(--ink-2);margin-bottom:8px}
+.presetNewRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.presetNewRow input,.presetNewRow select{height:34px;padding:0 10px;border-radius:var(--r-sm);
+  border:1px solid var(--line-2);background:var(--bg-elev);color:var(--ink);font:inherit;font-size:13px}
+.presetNewRow input{flex:1;min-width:170px}
+.presetNewRow input:focus-visible,.presetNewRow select:focus-visible{outline:none;border-color:var(--business);
+  box-shadow:0 0 0 3px var(--business-soft)}
+.presetHint{margin:12px 0 0}
+.btn.xs{height:28px;padding:0 10px;font-size:12px}
+@media(max-width:520px){
+  .presetGrid{grid-template-columns:1fr}
+  .presetBar>.btn{flex:1 1 auto}
+}
 .alertItem{display:flex;gap:8px;align-items:flex-start;background:var(--warn-bg);color:var(--warn-ink);
   border-radius:10px;padding:9px 11px;font-size:12.5px;margin-top:8px}
 .alertItem.bad{background:var(--danger-bg);color:var(--danger-ink)}
@@ -1540,18 +1581,18 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
         </div>
 
         <div class="card" style="margin-top:14px" id="presetCard">
-          <div class="row wrap">
-            <div>
+          <div class="row wrap presetHead">
+            <div class="presetHeadTxt">
               <h3>参数预设</h3>
               <p>出厂 / 自定义多档。改的是 <code>nav_ThetaStar.yaml</code> + <code>tuning.json</code>，<b>重启导航后生效</b>。</p>
             </div>
             <div class="sp"></div>
             <span class="tag" id="presetState">—</span>
           </div>
-          <div class="dashlist" id="presetList" style="margin-top:10px">
+          <div class="presetGrid" id="presetList">
             <div class="mut">连接车辆后显示</div>
           </div>
-          <div class="row wrap" style="margin-top:10px;gap:8px">
+          <div class="presetBar">
             <button class="btn sm" onclick="presetApplyRestart()">应用所选并重启</button>
             <button class="btn ghost sm" onclick="presetUpdate()">存为当前</button>
             <button class="btn ghost sm" onclick="presetRename()">改名</button>
@@ -1560,17 +1601,19 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
             <button class="btn ghost sm" onclick="presetRollback()">回滚上次备份</button>
             <button class="btn ghost sm" onclick="presetFixLaunch()">修复驱动增益接入</button>
           </div>
-          <div class="row wrap" style="margin-top:10px;gap:8px">
-            <input id="presetNewLabel" placeholder="新预设名字（≤20字）" maxlength="20"
-                   style="min-width:180px;flex:1;padding:6px 8px">
-            <select id="presetNewFrom" style="min-width:160px;padding:6px 8px">
-              <option value="current">从当前车上参数</option>
-              <option value="factory">从出厂预设复制</option>
-            </select>
-            <button class="btn ghost sm" onclick="presetCreate()">新建</button>
+          <div class="presetNew">
+            <div class="presetNewTitle">新建预设</div>
+            <div class="presetNewRow">
+              <input id="presetNewLabel" placeholder="新预设名字（≤20 字）" maxlength="20">
+              <select id="presetNewFrom">
+                <option value="current">从当前车上参数</option>
+                <option value="factory">从出厂预设复制</option>
+              </select>
+              <button class="btn ghost sm" onclick="presetCreate()">新建</button>
+            </div>
           </div>
-          <div class="hint" id="presetHint" style="margin-top:10px">—</div>
-          <pre class="log" id="presetDiff" style="display:none;margin-top:10px"></pre>
+          <div class="hint presetHint" id="presetHint">—</div>
+          <pre class="log" id="presetDiff" style="display:none"></pre>
         </div>
 
         <div class="card" style="margin-top:14px">
@@ -3121,14 +3164,15 @@ function presetStateTag(st){
   if(st.dirty) return [st.active_label+'（已手动改过）','warn'];
   return [st.active_label+' 已生效','ok'];
 }
-function presetSummary(e){
+function presetChips(e){
   const s=e.summary||{};
-  const bits=[];
-  if(s.v!=null) bits.push(`${(+s.v).toFixed(2)} m/s`);
-  if(s.look!=null) bits.push(`前视 ${(+s.look).toFixed(2)}`);
-  if(s.inflation!=null) bits.push(`膨胀 ${(+s.inflation).toFixed(2)}`);
-  if(e.steering_scale!=null) bits.push(`增益 ${(+e.steering_scale).toFixed(0)}`);
-  return bits.join(' · ');
+  const out=[];
+  if(s.v!=null) out.push(['速度',(+s.v).toFixed(2)+' m/s']);
+  if(s.look!=null) out.push(['前视',(+s.look).toFixed(2)+' m']);
+  if(s.inflation!=null) out.push(['膨胀',(+s.inflation).toFixed(2)+' m']);
+  if(e.steering_scale!=null) out.push(['增益',(+e.steering_scale).toFixed(0)]);
+  if(s.collision!=null) out.push(['碰撞',s.collision?'开':'关']);
+  return out;
 }
 function renderPresets(s){
   const st=(s&&s.presets)||null;
@@ -3147,22 +3191,33 @@ function renderPresets(s){
   list.innerHTML=items.map(e=>{
     const on=(e.id===PRESET.sel);
     const flags=[];
-    if(e.active) flags.push(`<span class="tag ${st.dirty?'warn':'ok'}">当前</span>`);
+    if(e.active){
+      const cls=st.dirty?'warn':(st.pending?'warn':'ok');
+      const label=st.dirty?'当前 · 手改':(st.pending?'当前 · 待重启':'当前');
+      flags.push(`<span class="tag ${cls}">${label}</span>`);
+    }
     if(e.builtin) flags.push('<span class="tag">内置</span>');
     if(!e.exists) flags.push('<span class="tag bad">文件缺失</span>');
-    return `<div class="dashrow" data-pid="${esc(e.id)}">
-      <label class="row" style="gap:8px;cursor:pointer;min-width:0">
-        <input type="radio" name="presetPick" value="${esc(e.id)}" ${on?'checked':''}
-               onchange="presetSelect('${esc(e.id)}')">
-        <span style="min-width:0">
-          <b>${esc(e.label)}</b> ${flags.join(' ')}
-          <div class="mut" style="font-size:12px">${esc(presetSummary(e))}</div>
-        </span>
-      </label>
-      <div class="sp"></div>
-      <button class="btn ghost sm" onclick="presetDiff('${esc(e.id)}')">差异</button>
-      <button class="btn sm" onclick="presetApply('${esc(e.id)}')">应用</button>
-    </div>`;
+    const chips=presetChips(e).map(([k,v])=>
+      `<span class="presetChip"><i>${esc(k)}</i>${esc(v)}</span>`).join('');
+    return `<label class="presetTile ${on?'on':''}" data-pid="${esc(e.id)}">
+      <input type="radio" name="presetPick" value="${esc(e.id)}" ${on?'checked':''}
+             onchange="presetSelect('${esc(e.id)}')">
+      <div class="presetTileTop">
+        <span class="presetDot" aria-hidden="true"></span>
+        <b title="${esc(e.label)}">${esc(e.label)}</b>
+        ${flags.join('')}
+      </div>
+      <div class="presetChips">${chips||'<span class="mut">没有可展示的关键参数</span>'}</div>
+      <div class="presetTileFoot">
+        <span class="mut">${e.builtin?'出厂内置':'自定义'}</span>
+        <div class="sp"></div>
+        <button type="button" class="btn ghost xs"
+                onclick="event.preventDefault();presetDiff('${esc(e.id)}')">差异</button>
+        <button type="button" class="btn xs"
+                onclick="event.preventDefault();presetApply('${esc(e.id)}')">应用</button>
+      </div>
+    </label>`;
   }).join('')||'<div class="mut">还没有预设</div>';
 
   const hint=$('#presetHint');
