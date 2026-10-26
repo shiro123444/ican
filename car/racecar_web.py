@@ -4652,28 +4652,32 @@ def _proc_rows(sort="cpu", n=20, win=0.3):
     uptime = float(up[0]) if up else 0.0
     mem_total_kb = _mem_info()["total_mb"] * 1024.0 or 1.0
 
-    first = {}
+    # 每个 pid 都记下"第一次读到它的时刻"。服务端被别的 Python 线程抢 GIL 时
+    # 两次采样实际会隔好几秒（车端实测 /proc 每 open 一次要等 20–30 ms），
+    # 如果还按 sleep 的 0.3 s 去除，CPU% 会被放大十几到几十倍（1727%、4153%）。
+    first = {}              # pid -> (stat, t_first)
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
             continue
         st = _read_pid_stat(int(entry))
         if st:
-            first[int(entry)] = st
+            first[int(entry)] = (st, time.perf_counter())
 
     rss = {}
     if sort == "mem":       # 按内存排序必须知道所有进程的 RSS
         for pid in first:
             rss[pid] = _pid_rss(pid, page)
 
-    t0 = time.perf_counter()
     time.sleep(win)
-    dt = max(0.1, time.perf_counter() - t0)
 
     rows = []
-    for pid, a in first.items():
+    wins = []
+    for pid, (a, ta) in first.items():
         b = _read_pid_stat(pid)
         if not b:
             continue
+        dt = max(0.05, time.perf_counter() - ta)   # 这个 pid 自己的真实窗口
+        wins.append(dt)
         rows.append({
             "pid": pid, "comm": b["comm"], "state": b["state"],
             "threads": b["threads"], "start": b["start"],
@@ -4714,7 +4718,8 @@ def _proc_rows(sort="cpu", n=20, win=0.3):
             "etime": _fmt_etime(uptime - r["start"] / float(hz)),
             "self": pid == me,
         })
-    return {"ok": True, "t": round(time.time(), 1), "win": round(dt, 2),
+    return {"ok": True, "t": round(time.time(), 1),
+            "win": round(sorted(wins)[len(wins) // 2], 2) if wins else round(win, 2),
             "sort": sort, "total": len(rows), "rows": out}
 
 
