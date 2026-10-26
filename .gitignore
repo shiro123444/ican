@@ -16,6 +16,14 @@ map_anno/trash/
 *.bak_*
 .bak_*
 
+# ---- 参数预设的运行时数据（只在车上生成，别提交）----
+car/presets/index.json
+car/presets/state.json
+car/presets/backups/
+car/presets/*.yaml
+!car/presets/factory_nav.yaml
+!car/presets/tuned_nav.yaml
+
 # ---- 生成物（都能重跑出来）----
 # 浏览器版 RViz（Lichtblick 静态包，从官方 Docker 镜像抽出）
 pc/lichtblick/

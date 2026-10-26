@@ -33,6 +33,25 @@ echo
 echo "=== teleop_record 导入 ==="
 cd ~/racecar && python3 -c "import teleop_record as t; print('  OK', t.__file__)" 2>&1 | tail -2
 echo
+echo "=== 参数预设 ==="
+md5sum ~/racecar/presets/*.yaml ~/racecar/preset_apply.py 2>/dev/null | awk '{print "  "$1"  "$2}'
+curl -s -m 20 "$W/api/presets" | python3 -c "
+import sys,json
+try:
+    d=json.load(sys.stdin)
+except Exception as exc:
+    print('  ✘ /api/presets 不是 JSON：%s' % exc); raise SystemExit
+if not d.get('available', True):
+    print('  ✘ 预设不可用：%s' % d.get('error')); raise SystemExit
+print('  active=%s pending=%s dirty=%s  nav在跑=%s' % (
+    d.get('active'), d.get('pending'), d.get('dirty'), d.get('nav_running')))
+for e in (d.get('presets') or []):
+    print('    - %-8s %-14s 增益=%-6s scan=%ss %s' % (
+        e.get('id'), e.get('label'), e.get('steering_scale'),
+        e.get('scan_delay'), '(当前)' if e.get('active') else ''))
+print('  Run_car.launch.py 读 tuning.json: %s' % d.get('launch_reads_tuning'))
+" 2>&1 | tail -12
+echo
 echo "=== 地图页 建图/存图（C 块） ==="
 curl -s -m 15 "$W/api/maps" | python3 -c "
 import sys,json

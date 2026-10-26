@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "updated": "2026-10-26T00:00:00",
+  "presets": [
+    {
+      "id": "factory",
+      "label": "出厂预设",
+      "file": "factory_nav.yaml",
+      "builtin": true,
+      "steering_scale": 1300.0,
+      "scan_delay": 0.15,
+      "note": "出厂参数档，仅用于对照：速度 0.48 m/s 在底盘死区附近（PWM 1548），会“动一下停一下”。",
+      "created": "2026-10-26T00:00:00"
+    },
+    {
+      "id": "tuned",
+      "label": "自定义预设",
+      "file": "tuned_nav.yaml",
+      "builtin": false,
+      "steering_scale": 280.0,
+      "scan_delay": 0.15,
+      "note": "0.60 m/s + 膨胀 0.35 + 碰撞预测；驱动增益 280（实测 ≈260 PWM/(rad/s)）。",
+      "created": "2026-10-26T00:00:00"
+    }
+  ]
+}

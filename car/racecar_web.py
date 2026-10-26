@@ -52,6 +52,15 @@ except Exception as _tr_exc:  # noqa: BLE001
     TR_ERROR = str(_tr_exc)
     print(f"[rec] teleop_record.py 不可用，录制/回放关闭：{TR_ERROR}", flush=True)
 
+try:
+    # 参数预设（出厂 / 自定义多档）。文件在 racecar_web.py 同目录。
+    import preset_apply as PRESETS
+    PRESETS_ERROR = None
+except Exception as _pe_exc:  # noqa: BLE001
+    PRESETS = None
+    PRESETS_ERROR = str(_pe_exc)
+    print(f"[preset] preset_apply.py 不可用，参数预设关闭：{PRESETS_ERROR}", flush=True)
+
 try:                     # POSIX only：车上是 Linux，PC 上只做语法检查
     import fcntl
     import pty
@@ -2920,6 +2929,18 @@ def read_follow_status():
     return out
 
 
+def read_preset_status():
+    """参数预设状态（扫描 presets/ + 当前 nav yaml + nav 进程启动时刻）。"""
+    if PRESETS is None:
+        return {"available": False, "error": PRESETS_ERROR or "preset_apply.py 不可用"}
+    try:
+        st = PRESETS.status(CONFIG["workspace"])
+        st["available"] = True
+        return st
+    except Exception as exc:  # noqa: BLE001
+        return {"available": False, "error": str(exc)}
+
+
 # ---------------------------------------------------------------------------
 # 进程管理
 # ---------------------------------------------------------------------------
@@ -5168,6 +5189,7 @@ def make_handler(camera, bridge):
                 "gui": cached("gui", 3.0, gui_state),
                 "follow": read_follow_status(),
                 "loc": read_loc_status(),
+                "presets": cached("presets", 2.0, read_preset_status),
                 "sensors": sens,
                 "problems": duplicate_report(sens, running_keys, snap),
                 "external": external_components(snap),
@@ -5357,6 +5379,19 @@ def make_handler(camera, bridge):
                 except OSError:
                     return self._send(404, b"no csv", "text/plain")
                 return self._send(200, data, "text/csv")
+            # ---- 参数预设 ----
+            if path == "/api/presets":
+                return self._json(cached("presets_api", 1.0, read_preset_status))
+            if path == "/api/presets/diff":
+                if PRESETS is None:
+                    return self._json({"ok": False, "msg": PRESETS_ERROR or "预设模块不可用"}, 503)
+                try:
+                    return self._json(PRESETS.diff_preset(
+                        CONFIG["workspace"], self._q().get("id", "")))
+                except PRESETS.PresetError as exc:
+                    return self._json({"ok": False, "msg": exc.msg}, exc.code)
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": "读取差异失败：%s" % exc}, 500)
             if path == "/api/trim":
                 return self._json({"ok": True,
                                    "steer_trim": bridge.steer_trim if bridge else 0.0})
@@ -5623,6 +5658,63 @@ def make_handler(camera, bridge):
                 RACE["stop"] = True
                 race_log("收到中止指令，当前步骤跑完就停")
                 return self._json({"ok": True})
+            # ---- 参数预设 ----
+            if path.startswith("/api/presets/"):
+                if PRESETS is None:
+                    return self._json({"ok": False,
+                                       "msg": PRESETS_ERROR or "预设模块不可用"}, 503)
+                q = self._q()
+                ws = CONFIG["workspace"]
+                try:
+                    if path == "/api/presets/apply":
+                        return self._json(PRESETS.apply_preset(
+                            ws, q.get("id", ""), dry=q.get("dry") == "1"))
+                    if path == "/api/presets/restart":
+                        r = self._gate(True, "重启导航")
+                        if r:
+                            return r
+                        proc = PROCESSES.get("nav")
+                        if proc is None:
+                            return self._json({"ok": False, "msg": "没有 nav 动作"}, 404)
+                        stopped = []
+                        if proc.running():
+                            proc.stop()
+                            stopped.append("nav")
+                        elif proc.external_running():
+                            proc.stop_external()
+                            stopped.append("nav(external)")
+                        car = PROCESSES.get("car")
+                        if car is not None and car.running():
+                            car.stop()
+                            stopped.append("car")
+                        time.sleep(1.0)
+                        ok, msg = proc.start()
+                        return self._json({
+                            "ok": ok, "stopped": stopped,
+                            "msg": ("nav.sh 已启动，约 40-45 s 后就绪" if ok else msg)})
+                    if path == "/api/presets/create":
+                        return self._json(PRESETS.create_preset(
+                            ws, q.get("label", ""), q.get("from", "current")))
+                    if path == "/api/presets/update":
+                        return self._json(PRESETS.update_preset(ws, q.get("id", "")))
+                    if path == "/api/presets/rename":
+                        return self._json(PRESETS.rename_preset(
+                            ws, q.get("id", ""), q.get("label"), q.get("note")))
+                    if path == "/api/presets/delete":
+                        return self._json(PRESETS.delete_preset(ws, q.get("id", "")))
+                    if path == "/api/presets/rollback":
+                        return self._json(PRESETS.rollback(ws))
+                    if path == "/api/presets/fix_launch":
+                        r = self._gate(True, "修改启动文件")
+                        if r:
+                            return r
+                        return self._json(PRESETS.fix_launch(
+                            ws, dry=q.get("dry") == "1"))
+                except PRESETS.PresetError as exc:
+                    return self._json({"ok": False, "msg": exc.msg}, exc.code)
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": "预设操作失败：%s" % exc}, 500)
+                return self._json({"ok": False, "msg": "未知预设操作"}, 404)
             # ---- 录制 / 回放 ----
             if path == "/api/record/start":
                 if REC is None:

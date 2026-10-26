@@ -61,13 +61,23 @@ $assetFiles = @()
 if (-not $Only -and (Test-Path $assetDir)) {
     $assetFiles = Get-ChildItem $assetDir -File | Sort-Object Name
 }
-if (-not $files -and -not $assetFiles) { throw "没有文件可传" }
+# presets/：只传“出厂自带”的文件；index.json / state.json / backups 是车端运行时数据，绝不覆盖
+$presetDir = Join-Path $src "presets"
+$presetFiles = @()
+if (-not $Only -and (Test-Path $presetDir)) {
+    $presetFiles = Get-ChildItem $presetDir -File |
+        Where-Object { $_.Name -notin @("index.json", "state.json") } |
+        Sort-Object Name
+}
+if (-not $files -and -not $assetFiles -and -not $presetFiles) { throw "没有文件可传" }
 
-$totalKB = [math]::Round(((@($files) + @($assetFiles)) | Measure-Object Length -Sum).Sum / 1KB, 1)
+$totalKB = [math]::Round(((@($files) + @($assetFiles) + @($presetFiles)) |
+    Measure-Object Length -Sum).Sum / 1KB, 1)
 Write-Host "目标: $($cfg.user)@$($cfg.host):$target_dir"
-Write-Host "文件: $($files.Count) 个 + term_assets $($assetFiles.Count) 个，共 $totalKB KB"
+Write-Host "文件: $($files.Count) 个 + term_assets $($assetFiles.Count) 个 + presets $($presetFiles.Count) 个，共 $totalKB KB"
 foreach ($f in $files) { Write-Host ("  {0,-34} {1,9:N1} KB" -f $f.Name, ($f.Length / 1KB)) }
 foreach ($f in $assetFiles) { Write-Host ("  term_assets/{0,-22} {1,9:N1} KB" -f $f.Name, ($f.Length / 1KB)) }
+foreach ($f in $presetFiles) { Write-Host ("  presets/{0,-26} {1,9:N1} KB" -f $f.Name, ($f.Length / 1KB)) }
 
 if (-not $Go) {
     Write-Host ""
@@ -100,6 +110,20 @@ if ($assetFiles) {
     $assetArgs += @("$($cfg.user)@$($cfg.host):$ws/term_assets/")
     & $pscp @assetArgs
     if ($LASTEXITCODE -ne 0) { throw "term_assets 传输失败（退出码 $LASTEXITCODE）" }
+}
+if ($presetFiles) {
+    if (-not $plink) { throw "要传 presets，但找不到 plink（需要在车上建目录）" }
+    $sshArgs = @("-ssh", "-batch", "-pw", $cfg.password)
+    if ($cfg.hostkey) { $sshArgs += @("-hostkey", $cfg.hostkey) }
+    $sshArgs += @("$($cfg.user)@$($cfg.host)", "mkdir -p '$ws/presets'")
+    & $plink @sshArgs
+    if ($LASTEXITCODE -ne 0) { throw "远程建 presets 目录失败" }
+    $presetArgs = @("-batch", "-pw", $cfg.password)
+    if ($cfg.hostkey) { $presetArgs += @("-hostkey", $cfg.hostkey) }
+    $presetArgs += @(($presetFiles | ForEach-Object { $_.FullName }))
+    $presetArgs += @("$($cfg.user)@$($cfg.host):$ws/presets/")
+    & $pscp @presetArgs
+    if ($LASTEXITCODE -ne 0) { throw "presets 传输失败（退出码 $LASTEXITCODE）" }
 }
 Write-Host "传输完成 ✅"
 

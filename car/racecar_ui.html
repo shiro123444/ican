@@ -1535,6 +1535,40 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
           </div>
         </div>
 
+        <div class="card" style="margin-top:14px" id="presetCard">
+          <div class="row wrap">
+            <div>
+              <h3>参数预设</h3>
+              <p>出厂 / 自定义多档。改的是 <code>nav_ThetaStar.yaml</code> + <code>tuning.json</code>，<b>重启导航后生效</b>。</p>
+            </div>
+            <div class="sp"></div>
+            <span class="tag" id="presetState">—</span>
+          </div>
+          <div class="dashlist" id="presetList" style="margin-top:10px">
+            <div class="mut">连接车辆后显示</div>
+          </div>
+          <div class="row wrap" style="margin-top:10px;gap:8px">
+            <button class="btn sm" onclick="presetApplyRestart()">应用所选并重启</button>
+            <button class="btn ghost sm" onclick="presetUpdate()">存为当前</button>
+            <button class="btn ghost sm" onclick="presetRename()">改名</button>
+            <button class="btn ghost sm danger" onclick="presetDelete()">删除</button>
+            <div class="sp"></div>
+            <button class="btn ghost sm" onclick="presetRollback()">回滚上次备份</button>
+            <button class="btn ghost sm" onclick="presetFixLaunch()">修复驱动增益接入</button>
+          </div>
+          <div class="row wrap" style="margin-top:10px;gap:8px">
+            <input id="presetNewLabel" placeholder="新预设名字（≤20字）" maxlength="20"
+                   style="min-width:180px;flex:1;padding:6px 8px">
+            <select id="presetNewFrom" style="min-width:160px;padding:6px 8px">
+              <option value="current">从当前车上参数</option>
+              <option value="factory">从出厂预设复制</option>
+            </select>
+            <button class="btn ghost sm" onclick="presetCreate()">新建</button>
+          </div>
+          <div class="hint" id="presetHint" style="margin-top:10px">—</div>
+          <pre class="log" id="presetDiff" style="display:none;margin-top:10px"></pre>
+        </div>
+
         <div class="card" style="margin-top:14px">
           <h3>设备信息</h3>
           <div class="kv" id="statKv" style="margin-top:12px"></div>
@@ -2197,7 +2231,7 @@ async function refresh(){
      () => syncTrim(s), mapDiag, () => renderRace(s.race), () => dupCheck(s),
      () => renderGuard(s), () => renderDrift(s), () => renderRemote(s), () => renderLoc(s),
      () => renderDash(s), () => renderSettings(s), () => syncCamSwitch(s), () => renderViz(s),
-     () => renderTerm(s), () => renderRec(s)]
+     () => renderTerm(s), () => renderRec(s), () => renderPresets(s)]
       .forEach(fn => { try{ fn(); }catch(e){ console.warn('[ui]', e); } });
     const dw=$('#driveWarn'); if(dw) dw.style.display=s.driver_ready?'none':'flex';
   }catch(e){
@@ -3072,6 +3106,191 @@ function renderSettings(s){
   const ar=$('#annotateRow'); if(ar) ar.style.display=(CONN.hasServer&&isLoopbackHost())?'':'none';
   const ma=$('#mapAnnoBtn'); if(ma) ma.style.display=(CONN.hasServer&&isLoopbackHost())?'':'none';
   const mb=$('#mapBuildCard'); if(mb) mb.style.display=(CONN.version>=5)?'':'none';
+}
+
+/* ---- 参数预设 ---- */
+const PRESET={st:null,sel:null,busy:false};
+function presetStateTag(st){
+  if(!st||st.available===false) return ['不可用','bad'];
+  if(!st.active) return ['未匹配任何档','warn'];
+  if(st.pending) return [st.active_label+'（待重启）','warn'];
+  if(st.dirty) return [st.active_label+'（已手动改过）','warn'];
+  return [st.active_label+' 已生效','ok'];
+}
+function presetSummary(e){
+  const s=e.summary||{};
+  const bits=[];
+  if(s.v!=null) bits.push(`${(+s.v).toFixed(2)} m/s`);
+  if(s.look!=null) bits.push(`前视 ${(+s.look).toFixed(2)}`);
+  if(s.inflation!=null) bits.push(`膨胀 ${(+s.inflation).toFixed(2)}`);
+  if(e.steering_scale!=null) bits.push(`增益 ${(+e.steering_scale).toFixed(0)}`);
+  return bits.join(' · ');
+}
+function renderPresets(s){
+  const st=(s&&s.presets)||null;
+  if(!st) return;
+  PRESET.st=st;
+  const list=$('#presetList'); if(!list) return;
+  if(st.available===false){
+    list.innerHTML=`<div class="mut">${esc(st.error||'预设模块不可用（preset_apply.py 没传上去？）')}</div>`;
+    const t=$('#presetState'); if(t){ t.className='tag bad'; t.textContent='不可用'; }
+    return;
+  }
+  const items=st.presets||[];
+  if(!PRESET.sel||!items.some(e=>e.id===PRESET.sel)) PRESET.sel=st.active||(items[0]&&items[0].id);
+  const [txt,cls]=presetStateTag(st);
+  const tag=$('#presetState'); if(tag){ tag.textContent=txt; tag.className='tag '+cls; }
+  list.innerHTML=items.map(e=>{
+    const on=(e.id===PRESET.sel);
+    const flags=[];
+    if(e.active) flags.push(`<span class="tag ${st.dirty?'warn':'ok'}">当前</span>`);
+    if(e.builtin) flags.push('<span class="tag">内置</span>');
+    if(!e.exists) flags.push('<span class="tag bad">文件缺失</span>');
+    return `<div class="dashrow" data-pid="${esc(e.id)}">
+      <label class="row" style="gap:8px;cursor:pointer;min-width:0">
+        <input type="radio" name="presetPick" value="${esc(e.id)}" ${on?'checked':''}
+               onchange="presetSelect('${esc(e.id)}')">
+        <span style="min-width:0">
+          <b>${esc(e.label)}</b> ${flags.join(' ')}
+          <div class="mut" style="font-size:12px">${esc(presetSummary(e))}</div>
+        </span>
+      </label>
+      <div class="sp"></div>
+      <button class="btn ghost sm" onclick="presetDiff('${esc(e.id)}')">差异</button>
+      <button class="btn sm" onclick="presetApply('${esc(e.id)}')">应用</button>
+    </div>`;
+  }).join('')||'<div class="mut">还没有预设</div>';
+
+  const hint=$('#presetHint');
+  if(hint){
+    const bits=[];
+    if(st.pending) bits.push('已写入，<b>还没重启</b>：点「应用所选并重启」，或去「程序与日志」重启 nav。');
+    else if(st.nav_running&&st.active) bits.push('当前 nav 用的是这个档。');
+    else if(!st.nav_running&&st.active) bits.push('nav 没在跑；下次启动会用这个档。');
+    if(st.dirty) bits.push('检测到当前 nav yaml 被手动改过。想保留就点「新建 → 从当前车上参数」。');
+    if(st.launch_reads_tuning===false) bits.push('<b>Run_car.launch.py 还没读 tuning.json</b>：切换预设不会改驱动增益，点右边「修复驱动增益接入」。');
+    if(st.applied_at) bits.push('上次应用：'+esc(st.applied_at));
+    hint.innerHTML=bits.join('<br>')||'两档只差控制/代价地图/平滑参数，其余完全一致。';
+  }
+
+  const sel=$('#presetNewFrom');
+  if(sel){
+    const cur=sel.value;
+    const opts='<option value="current">从当前车上参数</option>'+
+      '<option value="factory">从出厂预设复制</option>'+
+      items.filter(e=>!e.builtin).map(e=>`<option value="${esc(e.id)}">从「${esc(e.label)}」复制</option>`).join('');
+    if(sel.dataset.opts!==opts){
+      sel.innerHTML=opts;
+      sel.dataset.opts=opts;
+    }
+    if([...sel.options].some(o=>o.value===cur)) sel.value=cur;
+  }
+}
+function presetSelect(id){ PRESET.sel=id; renderPresets(STATUS); }
+function presetById(id){ return ((PRESET.st&&PRESET.st.presets)||[]).find(e=>e.id===id)||null; }
+function presetNeed(){
+  if(!PRESET.sel){ toast('先选一个预设', true); return null; }
+  return presetById(PRESET.sel);
+}
+async function presetApply(id,quiet){
+  id=id||PRESET.sel; const e=presetById(id)||{label:id};
+  if(!quiet&&!confirm(`应用「${e.label}」？\n\n会改 nav_ThetaStar.yaml 和 tuning.json。\n正在跑的 nav 不会立刻变，需要重启后生效。`)) return false;
+  if(PRESET.busy) return false;
+  PRESET.busy=true;
+  try{
+    const r=await api('/api/presets/apply?id='+encodeURIComponent(id),{method:'POST'});
+    if(r&&r.ok){
+      toast(`已应用「${r.label||e.label}」：${r.changed||0} 处改动，重启导航后生效`);
+      if(r.warnings&&r.warnings.length) toast(r.warnings[0], true);
+      PRESET.sel=id; setTimeout(refresh,300);
+      return true;
+    }
+    toast((r&&r.msg)||'应用失败', true);
+  } finally { PRESET.busy=false; }
+  return false;
+}
+async function presetApplyRestart(){
+  const e=presetNeed(); if(!e) return;
+  if(!confirm(`应用「${e.label}」并重启导航？\n\n车会先停（约 1 s），然后重新起 nav，40-45 s 后就绪。`)) return;
+  if(await presetApply(e.id,true)){
+    await presetRestart(true);
+  }
+}
+async function presetRestart(silent){
+  if(!silent&&!confirm('重启导航？车会先停，然后重新起 nav（约 40-45 s）。')) return;
+  const r=await api('/api/presets/restart',{method:'POST'});
+  if(r&&r.ok) toast('nav 已启动，约 40-45 s 后就绪');
+  else toast((r&&r.msg)||'重启失败', true);
+  setTimeout(refresh,500);
+}
+async function presetDiff(id){
+  const r=await api('/api/presets/diff?id='+encodeURIComponent(id));
+  const box=$('#presetDiff'); if(!box) return;
+  if(!r||r.ok===false){ toast((r&&r.msg)||'读取差异失败', true); return; }
+  const lines=[];
+  lines.push(`${r.label||r.id}：${r.changed} 处差异（当前 -> 目标）`);
+  (r.rows||[]).forEach(x=>{
+    if(!x.changed) return;
+    lines.push(`  ${x.label.padEnd(18,' ')} ${String(x.current).padEnd(22,' ')} -> ${x.target}`);
+  });
+  (r.other||[]).forEach(x=>lines.push(`  [其它] ${x.path}  ${x.current} -> ${x.target}`));
+  const sc=r.steering_scale||{};
+  if(sc.current!=null&&sc.target!=null&&+sc.current!==+sc.target)
+    lines.push(`  ${'舵机增益'.padEnd(18,' ')} ${String(sc.current).padEnd(22,' ')} -> ${sc.target}`);
+  const sd=r.scan_delay||{};
+  if(sd.current!=null&&sd.target!=null&&+sd.current!==+sd.target)
+    lines.push(`  ${'scan_delay'.padEnd(18,' ')} ${String(sd.current).padEnd(22,' ')} -> ${sd.target}`);
+  ((r.verify&&r.verify.warnings)||[]).forEach(w=>lines.push('  ⚠ '+w));
+  ((r.verify&&r.verify.errors)||[]).forEach(w=>lines.push('  ✘ '+w));
+  box.textContent=lines.join('\n');
+  box.style.display='block';
+}
+async function presetCreate(){
+  const inp=$('#presetNewLabel'); const from=$('#presetNewFrom');
+  const label=(inp&&inp.value||'').trim();
+  if(!label){ toast('先输入名字', true); if(inp) inp.focus(); return; }
+  const r=await api('/api/presets/create?label='+encodeURIComponent(label)+
+                    '&from='+encodeURIComponent((from&&from.value)||'current'),{method:'POST'});
+  if(r&&r.ok){ toast(`已新建「${r.preset.label}」`); if(inp) inp.value=''; PRESET.sel=r.preset.id; refresh(); }
+  else toast((r&&r.msg)||'新建失败', true);
+}
+async function presetUpdate(){
+  const e=presetNeed(); if(!e) return;
+  if(e.builtin){ toast('内置预设不能覆盖；请先「新建」一个自定义档', true); return; }
+  if(!confirm(`用当前车上的 nav 参数覆盖「${e.label}」？`)) return;
+  const r=await api('/api/presets/update?id='+encodeURIComponent(e.id),{method:'POST'});
+  if(r&&r.ok) toast('已更新「'+e.label+'」'); else toast((r&&r.msg)||'更新失败', true);
+  refresh();
+}
+async function presetRename(){
+  const e=presetNeed(); if(!e) return;
+  if(e.builtin){ toast('内置预设不能改名', true); return; }
+  const name=prompt('新名字（≤20 字）', e.label);
+  if(name==null) return;
+  const r=await api('/api/presets/rename?id='+encodeURIComponent(e.id)+
+                    '&label='+encodeURIComponent(name.trim()),{method:'POST'});
+  if(r&&r.ok) toast('已改名'); else toast((r&&r.msg)||'改名失败', true);
+  refresh();
+}
+async function presetDelete(){
+  const e=presetNeed(); if(!e) return;
+  if(e.builtin){ toast('内置预设不能删除', true); return; }
+  if(!confirm(`删除「${e.label}」？\n文件会一起删掉，不能撤销。`)) return;
+  const r=await api('/api/presets/delete?id='+encodeURIComponent(e.id),{method:'POST'});
+  if(r&&r.ok){ toast('已删除'); PRESET.sel=null; } else toast((r&&r.msg)||'删除失败', true);
+  refresh();
+}
+async function presetRollback(){
+  if(!confirm('回滚到最近一次应用前的备份？\n会覆盖当前 nav 参数和 tuning.json，重启后生效。')) return;
+  const r=await api('/api/presets/rollback',{method:'POST'});
+  if(r&&r.ok) toast('已回滚到 '+r.restored); else toast((r&&r.msg)||'回滚失败', true);
+  refresh();
+}
+async function presetFixLaunch(){
+  if(!confirm('修改 Run_car.launch.py，让驱动增益从 tuning.json 读取？\n会先自动备份。')) return;
+  const r=await api('/api/presets/fix_launch',{method:'POST'});
+  if(r&&r.ok) toast(r.msg||'已修复'); else toast((r&&r.msg)||'修复失败', true);
+  refresh();
 }
 async function camSet(on){
   const r=await api('/api/camera?on='+(on?'1':'0'),{method:'POST'});
