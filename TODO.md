@@ -345,6 +345,16 @@
   需要先点「停止」认领（来源：`进度交接.md`）。
   建议：启动时按命令行匹配已存在进程并自动认领，而不是只认自己起的。
 
+- [ ] **P2-9 录制动作表的「恢复抖动/短停顿」按钮：车端部署与验证**
+  本地已完成并通过回归（17 项离线 + HTTP 接口端到端）：
+  - 警告条里可直接点「恢复 N 个抖动 + M 个停顿」，再点「取消恢复（重新剔除）」切回；
+  - 状态写 `seg.keep_short`，旧录制读取时按 `raw` 自动补 `seg`；手动保存动作表后按钮隐藏；
+  - 接口：`POST /api/recording/resegment?name=&keep_short=1`。
+  **未上车（车离线）**。部署：
+  `pc\deploy.ps1 -Go -Only racecar_web.py,racecar_ui.html,teleop_record.py`，再 `bash web_start.sh`。
+  判据：录一段带短抖动/短停顿的动作（或打开现有录制）→ 警告条出现恢复按钮 → 点击后段数增加、
+  再取消后恢复原段数，刷新页面状态保持；手动保存后按钮消失。
+
 - [x] **P2-8 Nav2 性能告警与板温**
   - 日志里仍有 `Behavior Tree tick rate 100 Hz exceeded`、`Control loop missed 20 Hz`；
   - 板子温度实测 **86–95 ℃**，长时间跑可能降频（来源：`当前进度_2026-10-25.md` §11）。

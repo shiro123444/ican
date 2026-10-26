@@ -25,6 +25,7 @@
       "blocks": [                             # 回放只吃这个
         {"id":1, "gap":0.0, "speed":60, "steer":0, "dur":0.8}
       ],
+      "seg": {"keep_short": false, ...},      # 抖动/短停顿的剔除状态
       "events": [{"t":1.2, "ev":"guard"}],
       "warnings": ["..."],
       "meta": {...}
@@ -60,6 +61,10 @@ MIN_BLOCK_SEC = 0.05
 MAX_BLOCK_SEC = 30.0
 MAX_GAP_SEC = 30.0
 MAX_BLOCKS = 500
+
+# 自动分段时默认剔掉多短的碎片；设为 0 就完全保留（网页上可一键恢复/取消恢复）
+MIN_ACTION_SEC = 0.12
+MIN_PAUSE_SEC = 0.20
 
 # 实测：PWM 偏移 < 44 基本推不动；1547≈0.31 m/s；1560≈0.40 m/s
 DEADZONE_PWM = 44
@@ -190,9 +195,11 @@ def _merge_same(groups):
     return out
 
 
-def segment(runs, max_block=MAX_BLOCK_SEC, max_gap=MAX_GAP_SEC):
+def segment(runs, max_block=MAX_BLOCK_SEC, max_gap=MAX_GAP_SEC,
+            min_action=MIN_ACTION_SEC, min_pause=MIN_PAUSE_SEC):
     """把 RLE runs 自动切成动作块。
 
+    min_action / min_pause 是抖动和短停顿的剔除阈值，设成 0 就完全保留。
     返回 (blocks, warnings)。blocks 里每项含 id/gap/speed/steer/dur；
     warnings 是计数器 dict，键：glitch / short_pause / split / gap_cap。
     """
@@ -212,7 +219,9 @@ def segment(runs, max_block=MAX_BLOCK_SEC, max_gap=MAX_GAP_SEC):
         groups.append((qs, qt, dt))
     groups = _merge_same(groups)
 
-    # 反复剔除太短的抖动 / 停顿，直到稳定
+    # 反复剔除太短的抖动 / 停顿，直到稳定；阈值 <=0 时全部保留
+    min_action = max(0.0, float(min_action or 0.0))
+    min_pause = max(0.0, float(min_pause or 0.0))
     for _ in range(1000):
         groups = _merge_same(groups)
         if len(groups) <= 1:
@@ -220,7 +229,7 @@ def segment(runs, max_block=MAX_BLOCK_SEC, max_gap=MAX_GAP_SEC):
         changed = False
         for i, (qs, qt, dt) in enumerate(groups):
             neutral = (qs == 0 and qt == 0)
-            limit = 0.20 if neutral else 0.12
+            limit = min_pause if neutral else min_action
             if dt >= limit:
                 continue
             if neutral:
@@ -292,6 +301,99 @@ def segment(runs, max_block=MAX_BLOCK_SEC, max_gap=MAX_GAP_SEC):
             "dur": round(max(MIN_BLOCK_SEC, b["dur"]), 2),
         })
     return final, warnings
+
+
+def segment_warnings(seg_warn, keep_short=False,
+                     min_action=MIN_ACTION_SEC, min_pause=MIN_PAUSE_SEC):
+    """把 segment() 的计数器变成给人看的提示。
+
+    keep_short=True 表示当前动作表保留了被剔除的碎片；此时仍然用
+    glitch / short_pause 记录「如果重新剔除，会去掉多少个」。
+    """
+    out = []
+    glitch = int(seg_warn.get("glitch") or 0)
+    short_pause = int(seg_warn.get("short_pause") or 0)
+    if keep_short:
+        bits = []
+        if glitch:
+            bits.append("%d 个 <%.2fs 动作" % (glitch, min_action))
+        if short_pause:
+            bits.append("%d 个 <%.2fs 停顿" % (short_pause, min_pause))
+        if bits:
+            out.append("已恢复被剔除的抖动/停顿：保留 " + "、".join(bits)
+                       + "（回放更贴近原始操作，但可能多出碎动作）")
+    else:
+        if glitch:
+            out.append("已忽略 %d 个 <%.2fs 的抖动动作" % (glitch, min_action))
+        if short_pause:
+            out.append("已忽略 %d 个 <%.2fs 的短暂停顿"
+                       % (short_pause, min_pause))
+    if seg_warn.get("split"):
+        out.append("已把 %d 段超过 %.0fs 的动作拆开"
+                   % (seg_warn["split"], MAX_BLOCK_SEC))
+    if seg_warn.get("gap_cap"):
+        out.append("已把 %d 个超过 %.0fs 的停顿截短"
+                   % (seg_warn["gap_cap"], MAX_GAP_SEC))
+    return out
+
+
+def event_warnings(events):
+    """录制期间发生的事件（限时/避障/刹车/卡顿）对应的提示。"""
+    counts = {}
+    for e in events or []:
+        if not isinstance(e, dict):
+            continue
+        ev = str(e.get("ev") or "")
+        if ev:
+            counts[ev] = counts.get(ev, 0) + 1
+    out = []
+    if counts.get("capped"):
+        out.append("录制期间安全限时截断 %d 次（长动作请先关安全锁）"
+                   % counts["capped"])
+    if counts.get("guard"):
+        out.append("录制期间避障拦停 %d 次（回放时障碍还在会再次拦下）"
+                   % counts["guard"])
+    if counts.get("brake"):
+        out.append("录制期间主动刹车 %d 次（已按停顿记录）" % counts["brake"])
+    if counts.get("lag"):
+        out.append("录制期间定时器卡顿 %d 次（>0.3s），时长可能不准"
+                   % counts["lag"])
+    return out
+
+
+def block_warnings(blocks):
+    """动作表本身的提示（死区、空表）。"""
+    out = []
+    deadzone = sum(1 for b in blocks
+                   if b["speed"] and abs(b["speed"]) < DEADZONE_PWM)
+    if deadzone:
+        out.append("%d 段速度低于死区（<%d），回放时可能不动"
+                   % (deadzone, DEADZONE_PWM))
+    if not blocks:
+        out.append("没有录到有效动作（全在中位）")
+    return out
+
+
+def seg_meta(seg_warn, keep_short=False):
+    """写进录制 JSON 的分段状态，网页据此显示「恢复/取消恢复」按钮。"""
+    return {
+        "keep_short": bool(keep_short),
+        "min_action": round(MIN_ACTION_SEC, 3),
+        "min_pause": round(MIN_PAUSE_SEC, 3),
+        "glitch": int(seg_warn.get("glitch") or 0),
+        "short_pause": int(seg_warn.get("short_pause") or 0),
+        "split": int(seg_warn.get("split") or 0),
+        "gap_cap": int(seg_warn.get("gap_cap") or 0),
+    }
+
+
+def is_stale_warning(text):
+    """这条提示是否由分段/事件/动作表重新计算就能覆盖。"""
+    s = str(text or "")
+    if s.startswith(("已忽略 ", "已把 ", "已恢复", "已取消恢复", "已修正 ",
+                     "没有录到有效动作", "录制期间")):
+        return True
+    return "段速度低于死区" in s
 
 
 # ---------------------------------------------------------------------------
@@ -635,39 +737,9 @@ class TeleopRecorder:
         samples.append((end_t, last_s, last_st))
         runs = rle_samples(samples)
         blocks, seg_warn = segment(runs)
-        warnings = []
-        if seg_warn.get("glitch"):
-            warnings.append("已忽略 %d 个 <0.12s 的抖动动作" % seg_warn["glitch"])
-        if seg_warn.get("short_pause"):
-            warnings.append("已忽略 %d 个 <0.20s 的短暂停顿" % seg_warn["short_pause"])
-        if seg_warn.get("split"):
-            warnings.append("已把 %d 段超过 %.0fs 的动作拆开"
-                            % (seg_warn["split"], MAX_BLOCK_SEC))
-        if seg_warn.get("gap_cap"):
-            warnings.append("已把 %d 个超过 %.0fs 的停顿截短"
-                            % (seg_warn["gap_cap"], MAX_GAP_SEC))
-        counts = {}
-        for e in self.events:
-            counts[e["ev"]] = counts.get(e["ev"], 0) + 1
-        if counts.get("capped"):
-            warnings.append("录制期间安全限时截断 %d 次（长动作请先关安全锁）"
-                            % counts["capped"])
-        if counts.get("guard"):
-            warnings.append("录制期间避障拦停 %d 次（回放时障碍还在会再次拦下）"
-                            % counts["guard"])
-        if counts.get("brake"):
-            warnings.append("录制期间主动刹车 %d 次（已按停顿记录）"
-                            % counts["brake"])
-        if counts.get("lag"):
-            warnings.append("录制期间定时器卡顿 %d 次（>0.3s），时长可能不准"
-                            % counts["lag"])
-        deadzone = sum(1 for b in blocks
-                       if b["speed"] and abs(b["speed"]) < DEADZONE_PWM)
-        if deadzone:
-            warnings.append("%d 段速度低于死区（<%d），回放时可能不动"
-                            % (deadzone, DEADZONE_PWM))
-        if not blocks:
-            warnings.append("没有录到有效动作（全在中位）")
+        warnings = (segment_warnings(seg_warn)
+                    + event_warnings(self.events)
+                    + block_warnings(blocks))
         return {
             "version": 1,
             "name": self.name,
@@ -676,6 +748,7 @@ class TeleopRecorder:
             "raw": [[round(float(r[0]), 3), int(r[1]), round(float(r[2]), 1)]
                     for r in runs],
             "blocks": blocks,
+            "seg": seg_meta(seg_warn),
             "events": list(self.events),
             "warnings": warnings,
             "meta": dict(self._meta),

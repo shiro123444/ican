@@ -298,6 +298,12 @@ python pc\local_console.py --host 0.0.0.0
 录制时会顺带记：安全限时截断、避障拦停、主动刹车、低于死区的速度段、定时器卡顿（>0.3s）。
 这些会显示在「录制列表」下面的警告条里。
 
+分段时默认会剔除 **<0.12s 的抖动动作** 和 **<0.20s 的短暂停顿**（20 Hz 采样下只有
+1–4 帧，车和舵机基本来不及响应）。警告条会写「已忽略 N 个…」，旁边带
+**「恢复 … 个抖动 + … 个停顿」** 按钮；点一下会按 `raw` 原样保留这些碎片，
+按钮变成 **「取消恢复（重新剔除）」**，可以来回切换。手动保存过动作表后按钮会消失
+（动作表已不对应 `raw`），仍可用「恢复原始分段」。
+
 > ⚠ 录制中**不要重启控制台**：当前录制还在内存里，重启会丢；先点「停止并保存」。
 > 到 300s 上限会自动保存，之后可以继续手动开，但那段不会录进去。
 
@@ -370,7 +376,8 @@ GET  /api/recordings                 录制列表
 GET  /api/recording?name=            读一份录制
 GET  /api/recording/download?name=   下载 JSON
 POST /api/record/start|stop          开始/停止录制
-POST /api/recording/save|resegment|delete
+POST /api/recording/save|delete
+POST /api/recording/resegment?name=&keep_short=1   # 1=保留抖动/短停顿
 GET  /api/replay/preflight?name=&from=&to=&scale=
 POST /api/replay/start|stop|pause|resume|beat
 GET  /api/replay/status

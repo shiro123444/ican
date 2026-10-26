@@ -83,6 +83,42 @@ def test_segment_short_glitch():
     ok(blocks[0]["speed"] == 60, "抖动后方向")
 
 
+def test_segment_keep_short():
+    # 阈值设 0：短抖动和短停顿都保留，可逆地恢复原始操作
+    runs = [[0.5, 60, 0], [0.05, -60, 0], [0.5, 60, 0]]
+    blocks, warn = TR.segment(runs, min_action=0, min_pause=0)
+    ok(len(blocks) == 3, "保留短抖动：%d 段" % len(blocks))
+    ok(blocks[1]["speed"] == -60 and close(blocks[1]["dur"], 0.05),
+       "保留的反向碎片：%s" % blocks[1])
+    ok(warn["glitch"] == 0, "不剔除就不该有 glitch 计数")
+
+    runs = [[0.5, 60, 0], [0.05, 0, 0], [0.5, 60, 0]]
+    blocks, _ = TR.segment(runs, min_action=0, min_pause=0)
+    ok(len(blocks) == 2, "保留短停顿：%d 段" % len(blocks))
+    ok(close(blocks[1]["gap"], 0.05), "短停顿应成为 gap：%.2f" % blocks[1]["gap"])
+
+    # 默认阈值下仍然合并/剔除，切回去结果可复现
+    blocks, warn = TR.segment([[0.5, 60, 0], [0.05, 0, 0], [0.5, 60, 0]])
+    ok(len(blocks) == 1 and close(blocks[0]["dur"], 1.05), "默认短停顿合并")
+    ok(warn["short_pause"] == 0, "夹在同动作间的停顿应并入而非丢弃")
+
+
+def test_segment_warnings_and_meta():
+    w = TR.segment_warnings({"glitch": 2, "short_pause": 3})
+    ok(any("已忽略 2 个" in x and "0.12" in x for x in w), "抖动提示：%s" % w)
+    ok(any("已忽略 3 个" in x and "0.20" in x for x in w), "停顿提示：%s" % w)
+    w2 = TR.segment_warnings({"glitch": 2, "short_pause": 3}, keep_short=True)
+    ok(any("已恢复" in x and "2 个" in x and "3 个" in x for x in w2),
+       "恢复提示：%s" % w2)
+    m = TR.seg_meta({"glitch": 2, "short_pause": 3, "split": 1}, keep_short=True)
+    ok(m["keep_short"] is True and m["glitch"] == 2 and m["short_pause"] == 3,
+       "seg 元数据：%s" % m)
+    ok(TR.is_stale_warning("已忽略 1 个 <0.12s 的抖动动作"), "旧抖动提示可覆盖")
+    ok(TR.is_stale_warning("2 段速度低于死区（<44），回放时可能不动"),
+       "死区提示可覆盖")
+    ok(not TR.is_stale_warning("这条提示别删"), "未知提示应保留")
+
+
 def test_segment_direction():
     runs = [[0.5, 60, 0], [0.5, -60, 0]]
     blocks, _ = TR.segment(runs)
@@ -207,6 +243,8 @@ def test_recorder():
     ok(close(doc["blocks"][1]["gap"], 0.4, 0.1),
        "录制停顿 %.2f" % doc["blocks"][1]["gap"])
     ok(close(doc["duration"], 2.0, 0.1), "录制总时长 %.2f" % doc["duration"])
+    ok(doc.get("seg") and doc["seg"]["keep_short"] is False,
+       "录制应带默认分段状态：%s" % doc.get("seg"))
     ok(rec.status()["running"] is False, "录制应停止")
 
 
@@ -336,6 +374,8 @@ def main():
         test_segment_basic,
         test_segment_short_pause,
         test_segment_short_glitch,
+        test_segment_keep_short,
+        test_segment_warnings_and_meta,
         test_segment_direction,
         test_segment_pure_steer,
         test_segment_long_and_gap,

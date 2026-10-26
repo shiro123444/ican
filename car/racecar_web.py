@@ -5346,6 +5346,15 @@ def make_handler(camera, bridge):
                         doc["blocks"] = []
                         doc.setdefault("warnings", []).append(
                             "录制动作表读不了：%s" % exc)
+                    # 旧录制没有 seg：按 raw 推算，让提示里也能出现恢复按钮
+                    if not isinstance(doc.get("seg"), dict) and doc.get("raw"):
+                        try:
+                            _b, _sw = TR.segment(doc["raw"])
+                            doc["seg"] = TR.seg_meta(_sw)
+                            if doc.get("edited"):
+                                doc["seg"]["custom"] = True
+                        except Exception:  # noqa: BLE001
+                            pass
                 return self._json({"ok": True, "recording": doc})
             if path == "/api/recording/download":
                 try:
@@ -5807,6 +5816,7 @@ def make_handler(camera, bridge):
                     "ok": True, "name": name, "auto": was_auto,
                     "duration": doc.get("duration"),
                     "blocks": len(doc["blocks"]),
+                    "seg": doc.get("seg"),
                     "warnings": list(doc.get("warnings") or []),
                     "events": list(doc.get("events") or [])[-20:],
                 })
@@ -5831,6 +5841,10 @@ def make_handler(camera, bridge):
                 doc["blocks"] = blocks
                 doc["notes"] = str(body.get("notes", ""))[:2000]
                 doc["edited"] = True
+                # 手动编辑后动作表已不对应 raw 的任一自动分段结果，
+                # 不再提供「恢复/取消恢复抖动剔除」（仍可用「恢复原始分段」）。
+                if isinstance(doc.get("seg"), dict):
+                    doc["seg"]["custom"] = True
                 doc["edited_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
                 doc["edited_duration"] = TR.blocks_total(blocks,
                                                           include_first_gap=False)
@@ -5855,16 +5869,38 @@ def make_handler(camera, bridge):
                     return self._json({"ok": False, "msg": str(exc)}, 409)
                 if not doc.get("raw"):
                     return self._json({"ok": False, "msg": "这个录制没有 raw 数据"}, 409)
-                blocks, _warn = TR.segment(doc["raw"])
+                keep = str(self._q().get("keep_short", "")).lower() in (
+                    "1", "true", "yes", "on")
+                if keep:
+                    # 先按默认阈值跑一遍，拿到「会剔除多少」用于提示和按钮；
+                    # 再用 0 阈值完全保留抖动/短停顿。
+                    _filtered, filt_warn = TR.segment(doc["raw"])
+                    blocks, seg_warn = TR.segment(doc["raw"],
+                                                  min_action=0.0,
+                                                  min_pause=0.0)
+                    seg_warn["glitch"] = filt_warn.get("glitch", 0)
+                    seg_warn["short_pause"] = filt_warn.get("short_pause", 0)
+                else:
+                    blocks, seg_warn = TR.segment(doc["raw"])
                 if not blocks:
                     return self._json({"ok": False, "msg": "重新分段后没有动作"}, 409)
                 doc["blocks"] = blocks
+                doc["seg"] = TR.seg_meta(seg_warn, keep)
                 doc["edited"] = False
                 doc["resegmented_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
                 doc["edited_duration"] = TR.blocks_total(blocks,
                                                           include_first_gap=False)
+                # 分段提示整体重建；录制期间的事件提示保留
+                stale = [str(w) for w in (doc.get("warnings") or [])
+                         if not TR.is_stale_warning(w)]
+                doc["warnings"] = (TR.segment_warnings(seg_warn, keep)
+                                   + TR.event_warnings(doc.get("events"))
+                                   + TR.block_warnings(blocks)
+                                   + stale)
                 name = save_recording_doc(doc)
                 return self._json({"ok": True, "name": name, "blocks": blocks,
+                                   "seg": doc["seg"],
+                                   "warnings": list(doc.get("warnings") or []),
                                    "duration": doc["edited_duration"]})
             if path == "/api/recording/delete":
                 name = sanitize_recording_name(self._q().get("name", ""))

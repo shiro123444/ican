@@ -228,6 +228,9 @@ def main():
                      "POST", {"blocks": blocks})
         ok(st == 200 and r["ok"] and len(r["blocks"]) == 2,
            "保存编辑：%s %s" % (st, r))
+        st, r = call("/api/recording?name=" + urllib.parse.quote(rec_name))
+        ok(st == 200 and r["recording"].get("seg", {}).get("custom") is True,
+           "手动保存后应隐藏恢复按钮：%s" % r.get("recording", {}).get("seg"))
         st, r = call("/api/replay/preflight?name=" + urllib.parse.quote(rec_name) +
                      "&from=1&to=2")
         ok(st == 200 and r["ok"] and r["doc_ok"] and r["hw_ok"],
@@ -284,6 +287,41 @@ def main():
         ok(st == 200 and r["ok"], "删除：%s %s" % (st, r))
         st, r = call("/api/recordings")
         ok(st == 200 and not r["items"], "删除后列表应为空")
+
+        # 7. 抖动/短停顿：恢复与取消恢复（keep_short）
+        jitter_name = "抖动恢复测试"
+        W.save_recording_doc({
+            "version": 1, "name": jitter_name,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "duration": 1.25,
+            "raw": [[0.5, 60, 0], [0.05, -60, 0], [0.2, 0, 0],
+                    [0.5, 60, -20]],
+            "blocks": [], "warnings": [], "events": [], "meta": {},
+            "source": "test",
+        })
+        jitter_q = "/api/recording/resegment?name=" + urllib.parse.quote(jitter_name)
+        st, r = call(jitter_q, "POST")
+        ok(st == 200 and r["ok"], "默认重新分段：%s %s" % (st, r))
+        ok(len(r["blocks"]) == 2, "默认应剔除短抖动：%s" % r["blocks"])
+        ok(r["seg"]["glitch"] == 1 and r["seg"]["keep_short"] is False,
+           "默认分段状态：%s" % r["seg"])
+
+        st, r = call(jitter_q + "&keep_short=1", "POST")
+        ok(st == 200 and r["ok"], "恢复抖动：%s %s" % (st, r))
+        ok(len(r["blocks"]) == 3, "恢复后应保留 3 段：%s" % r["blocks"])
+        ok(r["seg"]["keep_short"] is True and r["seg"]["glitch"] == 1,
+           "恢复后的分段状态：%s" % r["seg"])
+        ok(any("已恢复被剔除" in w for w in r["warnings"]),
+           "恢复提示：%s" % r["warnings"])
+
+        st, r = call(jitter_q, "POST")
+        ok(st == 200 and r["ok"] and len(r["blocks"]) == 2,
+           "取消恢复：%s %s" % (st, r))
+        ok(r["seg"]["keep_short"] is False, "取消恢复后的状态：%s" % r["seg"])
+
+        st, r = call("/api/recording/delete?name=" +
+                     urllib.parse.quote(jitter_name), "POST")
+        ok(st == 200 and r["ok"], "删除抖动测试录制")
 
         print("全部 HTTP 接口测试通过")
     finally:

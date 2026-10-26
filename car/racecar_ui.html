@@ -271,6 +271,9 @@ input[type=checkbox]:not(.sw):disabled{opacity:.45;cursor:default}
 .warnbox{background:var(--danger-bg);color:var(--danger-ink);border-radius:var(--r-md);
   padding:12px 14px;font-size:13px;margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .warnbox .btn{background:var(--danger);color:#fff}
+.warnbox .recWarnOps{display:flex;align-items:center;gap:10px;flex-wrap:wrap;width:100%}
+.warnbox .btn.ghost{background:transparent;color:inherit;border:1px solid currentColor}
+.warnbox .recWarnOps .mut{opacity:.8;font-size:12px}
 kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border-radius:5px;
   background:var(--bg);border:1px solid var(--line-2);font-size:11.5px}
 
@@ -5270,9 +5273,32 @@ function recInfo(doc){
     if(doc.edited) bits.push('已编辑');
     info.textContent=bits.join(' · ')||'—';
   }
+  recWarnRender(doc);
+}
+
+function recWarnRender(doc){
   const w=$('#recWarn'); if(!w) return;
-  const ws=(doc.warnings||[]);
-  if(ws.length){ w.style.display='flex'; w.innerHTML=ws.map(x=>`<div>${esc(x)}</div>`).join(''); }
+  const ws=(doc&&doc.warnings)||[];
+  const seg=(doc&&doc.seg)||null;
+  const parts=ws.map(x=>`<div>${esc(x)}</div>`);
+  if(seg&&!seg.custom){
+    const glitch=+seg.glitch||0, pause=+seg.short_pause||0;
+    if(seg.keep_short){
+      parts.push(`<div class="recWarnOps">
+        <button class="btn ghost sm" onclick="recToggleKeepShort(false)">取消恢复（重新剔除）</button>
+        <span class="mut">当前保留低于 ${(+seg.min_action||0).toFixed(2)}s 的动作和低于 ${(+seg.min_pause||0).toFixed(2)}s 的停顿</span>
+      </div>`);
+    }else if(glitch+pause>0){
+      const bits=[];
+      if(glitch) bits.push(glitch+' 个抖动');
+      if(pause) bits.push(pause+' 个停顿');
+      parts.push(`<div class="recWarnOps">
+        <button class="btn ghost sm" onclick="recToggleKeepShort(true)">恢复 ${bits.join(' + ')}</button>
+        <span class="mut">按原始采样重建，可随时取消</span>
+      </div>`);
+    }
+  }
+  if(parts.length){ w.style.display='flex'; w.innerHTML=parts.join(''); }
   else { w.style.display='none'; w.innerHTML=''; }
 }
 
@@ -5453,9 +5479,7 @@ async function recSave(){
   REC_UI.doc.edited=true;
   if(r.duration!=null) REC_UI.doc.edited_duration=r.duration;
   if(r.warnings) REC_UI.doc.warnings=r.warnings;
-  if(r.warnings&&r.warnings.length){
-    const w=$('#recWarn'); if(w){ w.style.display='flex'; w.innerHTML=r.warnings.map(x=>`<div>${esc(x)}</div>`).join(''); }
-  }
+  if(REC_UI.doc.seg) REC_UI.doc.seg.custom=true;
   recInfo(REC_UI.doc);
   recClearPreview();
   recRender();
@@ -5473,6 +5497,16 @@ async function recResegment(){
   if(!r||!r.ok) return toast((r&&r.msg)||'重新分段失败',true);
   await recLoad(true);
   toast('已恢复原始分段');
+}
+async function recToggleKeepShort(keep){
+  if(!REC_UI.name) return toast('先选一个录制',true);
+  if(REC_UI.dirty && !confirm('会丢掉当前编辑，按原始采样重新分段。继续？')) return;
+  const q='name='+encodeURIComponent(REC_UI.name)+'&keep_short='+(keep?'1':'0');
+  let r=null;
+  try{ r=await api('/api/recording/resegment?'+q,{method:'POST'}); }catch(e){}
+  if(!r||!r.ok) return toast((r&&r.msg)||(keep?'恢复失败':'取消恢复失败'),true);
+  await recLoad(true);
+  toast(keep?'已恢复被剔除的抖动/停顿':'已取消恢复，重新剔除抖动/停顿');
 }
 function recDownload(){
   if(!REC_UI.name) return toast('先选一个录制',true);
@@ -5572,9 +5606,10 @@ async function recStop(){
   }else{
     toast('已保存：'+(r.name||'')+'（'+(r.blocks||0)+' 段 / '+recSec(r.duration||0)+'）');
   }
-  if(r.warnings&&r.warnings.length){
-    const w=$('#recWarn'); if(w){ w.style.display='flex'; w.innerHTML=r.warnings.map(x=>`<div>${esc(x)}</div>`).join(''); }
-  }
+  REC_UI.doc=REC_UI.doc||{};
+  REC_UI.doc.warnings=r.warnings||[];
+  if(r.seg) REC_UI.doc.seg=r.seg;
+  recInfo(REC_UI.doc);
   if(r.name){
     REC_UI.name=r.name;
     const fold=$('#foldRecList'); if(fold) fold.open=true;
