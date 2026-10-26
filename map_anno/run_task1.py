@@ -242,6 +242,9 @@ ls -l $(grep -m1 -oE "/[^'\"]+\.csv" src/racecar/scripts/go.py 2>/dev/null) 2>/d
 echo "--- 车上地图 ---"
 ls -l src/racecar/map/test_map.pgm src/racecar/map/test_map.yaml 2>/dev/null
 md5sum src/racecar/map/test_map.pgm 2>/dev/null
+echo "--- 地图页当前地图（.active_map）---"
+if [ -f .active_map ]; then echo "当前: $(cat .active_map)"; else echo "(没有 .active_map，默认 test_map)"; fi
+ls -1 src/racecar/map/*.yaml 2>/dev/null | sed 's#.*/##' | tail -12
 echo "--- install 里的地图（软链就不用管）---"
 ls -l install/racecar/share/racecar/map/test_map.pgm 2>/dev/null
 echo "--- 进程 ---"
@@ -764,6 +767,17 @@ def step_loc(pose_arg=None):
             die("传 %s 失败: %s" % (f, out.strip()[-200:]))
 
     map_yaml = "%s/%s/%s.yaml" % (WS, MAP_DIR, TARGET)
+    # 默认（--target 没显式改）跟随地图页的「当前地图」；.active_map 指到哪张就用哪张。
+    if TARGET == "test_map":
+        rc, out = sh("cat %s/.active_map 2>/dev/null" % WS, timeout=15)
+        act = (out or "").strip()
+        if act:
+            rc, chk = sh("test -f %s/%s/%s.yaml && echo yes" % (WS, MAP_DIR, act), timeout=15)
+            if "yes" in (chk or ""):
+                map_yaml = "%s/%s/%s.yaml" % (WS, MAP_DIR, act)
+                log("  当前地图（地图页 .active_map）：%s" % act)
+            else:
+                log("  .active_map 指向 %s，但车上没有这张图；仍用 %s" % (act, TARGET))
     wrapper = """#!/bin/bash
 cd %s || exit 3
 . /opt/ros/humble/setup.bash

@@ -66,7 +66,7 @@ except ImportError:      # pragma: no cover - Windows 上跑不到
 # ---------------------------------------------------------------------------
 # 全局配置（main 里填充）
 # ---------------------------------------------------------------------------
-UI_VERSION = 4          # 4=带遥控动作录制/回放；3=带 /api/sys /api/top
+UI_VERSION = 5          # 5=带地图页建图/存图接口；4=遥控动作录制/回放；3=带 /api/sys /api/top
 
 CONFIG = {
     "workspace": os.path.expanduser("~/racecar"),
@@ -2115,6 +2115,293 @@ def list_routes():
     return out
 
 
+# ---------------------------------------------------------------------------
+# 地图文件管理（地图页「建图 / 存图」用）
+#   车端地图都放在 src/racecar/map/<名字>.{pgm,yaml}；
+#   .active_map 记「当前地图」，map_static.sh / 定位启动时都读它。
+# ---------------------------------------------------------------------------
+DEFAULT_MAP = "test_map"
+ACTIVE_MAP_FILE = ".active_map"
+MAP_SAVE_TIMEOUT = 30
+MAP_NAME_RE = re.compile(r"^[A-Za-z0-9_\-\u4e00-\u9fff]{1,48}$")
+_MAP_SAVE_LOCK = threading.Lock()
+
+SLAM_ACTION_KEYS = ("gmapping", "gmapping_rviz", "cartographer",
+                    "cartographer_rviz", "explorer", "explorer_save")
+
+
+def map_dir():
+    return os.path.join(CONFIG["workspace"], "src", "racecar", "map")
+
+
+def sanitize_map_name(name, default=""):
+    """图名：中英文/数字/下划线/短横线，1~48 字（和本地标注工具同一套规则）。"""
+    name = (name or "").strip()
+    if not name:
+        name = default
+    if not MAP_NAME_RE.match(name or ""):
+        raise ValueError("图名只能用中英文、数字、下划线、短横线（1~48 个字符）")
+    return name
+
+
+def default_map_name():
+    return time.strftime("field_%Y%m%d_%H%M%S")
+
+
+def map_files(name):
+    d = map_dir()
+    return os.path.join(d, name + ".pgm"), os.path.join(d, name + ".yaml")
+
+
+def map_exists(name):
+    pgm, yml = map_files(name)
+    return os.path.isfile(pgm) and os.path.isfile(yml)
+
+
+def active_map_path():
+    return os.path.join(CONFIG["workspace"], ACTIVE_MAP_FILE)
+
+
+def read_active_map():
+    """当前地图名；文件坏了/图被删了 → 回退 test_map（都没有就返回空）。"""
+    name = ""
+    try:
+        with open(active_map_path(), "r", encoding="utf-8") as fh:
+            name = fh.read().strip()
+    except OSError:
+        pass
+    if name and MAP_NAME_RE.match(name) and map_exists(name):
+        return name
+    if map_exists(DEFAULT_MAP):
+        return DEFAULT_MAP
+    return ""
+
+
+def write_active_map(name):
+    p = active_map_path()
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(name + "\n")
+    os.replace(tmp, p)
+
+
+def _pgm_size(path):
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(256)
+    except OSError:
+        return None
+    m = re.search(rb"P[25]\s+(?:#[^\n]*\n\s*)*(\d+)\s+(\d+)", head)
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2))
+
+
+def _parse_map_yaml(txt):
+    """读 yaml 里的 image/resolution/origin；有 PyYAML 就用，没有就正则兜底。"""
+    out = {}
+    try:
+        import yaml
+        d = yaml.safe_load(txt) or {}
+        if isinstance(d, dict):
+            out["image"] = str(d.get("image") or "")
+            out["resolution"] = round(float(d.get("resolution") or 0.0), 4)
+            org = d.get("origin") or [0.0, 0.0, 0.0]
+            if isinstance(org, (list, tuple)) and len(org) >= 3:
+                out["origin"] = [round(float(v), 3) for v in org[:3]]
+            return out
+    except Exception:  # noqa: BLE001 - 车上有 PyYAML，PC 上没有也不影响
+        pass
+    m = re.search(r"(?mi)^image:\s*(.+?)\s*$", txt)
+    if m:
+        out["image"] = m.group(1).strip().strip("'\"")
+    m = re.search(r"(?mi)^resolution:\s*([-0-9.eE+]+)", txt)
+    if m:
+        out["resolution"] = round(float(m.group(1)), 4)
+    m = re.search(r"(?mi)^origin:\s*\[([^\]]*)\]", txt)
+    if m:
+        try:
+            out["origin"] = [round(float(v), 3) for v in m.group(1).split(",")[:3]]
+        except ValueError:
+            pass
+    return out
+
+
+def read_map_info(name):
+    """一张已存地图的完整信息；文件不全返回 None。"""
+    pgm, yml = map_files(name)
+    if not os.path.isfile(pgm) or not os.path.isfile(yml):
+        return None
+    try:
+        st = os.stat(pgm)
+    except OSError:
+        return None
+    info = {
+        "name": name,
+        "pgm": os.path.basename(pgm),
+        "yaml": os.path.basename(yml),
+        "pgm_bytes": st.st_size,
+        "mtime": int(st.st_mtime),
+        "mtime_text": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+        "active": (name == read_active_map()),
+    }
+    try:
+        with open(yml, "r", encoding="utf-8", errors="replace") as fh:
+            info.update(_parse_map_yaml(fh.read()))
+    except OSError:
+        pass
+    size = _pgm_size(pgm)
+    if size:
+        info["width"], info["height"] = size
+    return info
+
+
+def list_saved_maps():
+    out = []
+    try:
+        names = sorted(os.listdir(map_dir()))
+    except OSError:
+        return out
+    for fn in names:
+        if not fn.lower().endswith(".yaml"):
+            continue
+        name = fn[:-5]
+        if not MAP_NAME_RE.match(name):
+            continue
+        info = read_map_info(name)
+        if info:
+            out.append(info)
+    out.sort(key=lambda x: (-x.get("mtime", 0), x["name"]))
+    return out
+
+
+def _normalize_map_yaml(name):
+    """map_saver_cli 可能把 image 写成车上的绝对路径；改成同目录相对名，方便拷到 PC。"""
+    _pgm, yml = map_files(name)
+    try:
+        with open(yml, "r", encoding="utf-8") as fh:
+            txt = fh.read()
+    except OSError:
+        return
+    new = re.sub(r"(?m)^image:.*$", "image: %s.pgm" % name, txt)
+    if new == txt:
+        return
+    tmp = yml + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(new)
+        os.replace(tmp, yml)
+    except OSError:
+        pass
+
+
+def save_map_as(name, runner=None):
+    """用 nav2 的 map_saver_cli 把当前 /map 存成 src/racecar/map/<name>.{pgm,yaml}。
+
+    runner 只给离线测试用：runner(cmd) -> (returncode, output)。
+    """
+    name = sanitize_map_name(name)
+    d = map_dir()
+    os.makedirs(d, exist_ok=True)
+    target = os.path.join(d, name)
+    if map_exists(name):
+        # 覆盖前留一份 .bak_时间戳，存坏了还能捞回来（列图时不会把它当一张图）
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        for p in map_files(name):
+            try:
+                shutil.copy2(p, p + ".bak_" + stamp)
+            except OSError:
+                pass
+    cmd = ["bash", "-lc",
+           'source /opt/ros/humble/setup.bash 2>/dev/null; '
+           'source "%s/install/setup.bash" 2>/dev/null; '
+           'exec ros2 run nav2_map_server map_saver_cli -f "%s"'
+           % (CONFIG["workspace"], target)]
+    t0 = time.time()
+    if runner is not None:
+        rc, out = runner(cmd)
+    else:
+        try:
+            cp = subprocess.run(cmd, capture_output=True, text=True,
+                                timeout=MAP_SAVE_TIMEOUT)
+            rc = cp.returncode
+            out = (cp.stdout or "") + (cp.stderr or "")
+        except subprocess.TimeoutExpired:
+            rc, out = 124, "map_saver_cli 超时（%d s）" % MAP_SAVE_TIMEOUT
+        except OSError as exc:
+            rc, out = 127, "跑 map_saver_cli 失败：%s" % exc
+    info = read_map_info(name)
+    if rc == 0 and info:
+        _normalize_map_yaml(name)
+        info = read_map_info(name)
+    return {
+        "ok": bool(rc == 0 and info),
+        "name": name,
+        "rc": rc,
+        "secs": round(time.time() - t0, 2),
+        "log": (out or "").strip()[-1500:],
+        "map": info,
+        "target": target,
+    }
+
+
+def delete_map_files(name):
+    """删图不真删：挪到 map/.trash/，当前地图拒绝。"""
+    name = sanitize_map_name(name)
+    if name == read_active_map():
+        raise ValueError("「%s」是当前地图，先切到别的图再删" % name)
+    trash = os.path.join(map_dir(), ".trash")
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    moved = []
+    for p in map_files(name):
+        if not os.path.isfile(p):
+            continue
+        os.makedirs(trash, exist_ok=True)
+        dst = os.path.join(trash, os.path.basename(p) + "." + stamp)
+        shutil.move(p, dst)
+        moved.append(os.path.basename(dst))
+    if not moved:
+        raise FileNotFoundError(name)
+    return moved
+
+
+def action_live(key):
+    p = PROCESSES.get(key)
+    return bool(p and (p.running() or p.external_running()))
+
+
+def stop_action(key):
+    """停一个动作（控制台起的或外部起的都行）。返回 (ok, msg)。"""
+    p = PROCESSES.get(key)
+    if not p:
+        return False, "未知动作"
+    try:
+        if p.external_running():
+            return p.stop_external()
+        return p.stop()
+    except Exception as exc:  # noqa: BLE001
+        return False, "停止 %s 失败：%s" % (key, exc)
+
+
+def slam_running_keys():
+    return [k for k in SLAM_ACTION_KEYS if action_live(k)]
+
+
+def maps_state(br=None):
+    """给地图页「建图 / 存图」卡片的一整包状态。"""
+    return {
+        "ok": True,
+        "dir": map_dir(),
+        "active": read_active_map(),
+        "default": default_map_name(),
+        "maps": list_saved_maps(),
+        "slam": slam_running_keys(),
+        "mapstatic": action_live("mapstatic"),
+        "loc": action_live("loc"),
+        "live": (br.pub_count("/map") if br is not None else -1),
+    }
+
+
 _ROUTE_CACHE = {"key": None, "pts": None, "total": 0.0, "mod": None}
 
 
@@ -2796,13 +3083,21 @@ def build_actions(ws):
     entries = [
         ("car", "底盘+传感器 (car.sh)", sh("car.sh"), "启动底盘驱动、雷达、IMU、RF2O，供遥控使用"),
         ("nav", "RF2O 导航 (nav.sh)", sh("nav.sh"), "Run_car + Nav2，加载静态地图"),
-        ("mapstatic", "加载静态地图 (map_server)", sh("map_static.sh"),
-         "只把 test_map.yaml 发到 /map，给地图页画图用（不导航）"),
+        ("mapstatic", "加载当前地图 (map_server)",
+         ["bash", "-lc",
+          'MAP="$(cat %s/%s 2>/dev/null)"; [ -n "$MAP" ] || MAP=%s; '
+          '[ -f "%s/src/racecar/map/$MAP.yaml" ] || MAP=%s; '
+          'exec bash "%s/map_static.sh" "%s/src/racecar/map/$MAP.yaml"'
+          % (ws, ACTIVE_MAP_FILE, DEFAULT_MAP, ws, DEFAULT_MAP, ws, ws)],
+         "把当前地图（.active_map，默认 test_map）发到 /map，给地图页画图用（不导航）"),
         ("loc", "自带定位 (map_localizer)", ros(
-            "exec python3 -u " + os.path.join(ws, "src/racecar/scripts/map_localizer.py") +
-            " --map " + os.path.join(ws, "src/racecar/map/test_map.yaml") +
-            " --start=none --rate 3.0 --status-file /tmp/loc_status.json"),
-         "扫描匹配定位；启动后等地图页点位置（/initialpose）"),
+            'MAP="$(cat ' + os.path.join(ws, ACTIVE_MAP_FILE) + ' 2>/dev/null)"; '
+            '[ -n "$MAP" ] || MAP=' + DEFAULT_MAP + '; '
+            '[ -f "' + os.path.join(ws, "src/racecar/map") + '/$MAP.yaml" ] || MAP=' + DEFAULT_MAP + '; '
+            'exec python3 -u ' + os.path.join(ws, "src/racecar/scripts/map_localizer.py") +
+            ' --map "' + os.path.join(ws, "src/racecar/map") + '/$MAP.yaml"'
+            ' --start=none --rate 3.0 --status-file /tmp/loc_status.json'),
+         "扫描匹配定位；启动后等地图页点位置（/initialpose）；地图用当前地图"),
         ("nav_one", "单点导航 (nav_one.sh)", sh("nav_one.sh"), "Cartographer 里程计 + Nav2"),
         ("gmapping", "GMapping 建图", sh("gmapping.sh"), "RF2O + GMapping"),
         ("gmapping_rviz", "GMapping 建图 + RViz", sh("gmapping.sh", "--rviz"), "同上，带 rviz"),
@@ -2810,7 +3105,8 @@ def build_actions(ws):
         ("cartographer_rviz", "Cartographer 建图 + RViz", sh("cartographer.sh", "--rviz"), "同上，带 rviz"),
         ("explorer", "自主探索 (explorer.sh)", sh("explorer.sh", "--no-rviz"), "Cartographer + Nav2 一体化"),
         ("explorer_save", "自主探索 + 存图", sh("explorer.sh", "--save-map", "--no-rviz"), "退出时自动保存地图"),
-        ("save_map", "保存地图 (save.sh)", sh("save.sh"), "把当前 /map 存到 src/racecar/map/test_map"),
+        ("save_map", "保存地图 (save.sh)", sh("save.sh"),
+         "固定存到 src/racecar/map/test_map；要另存名请用地图页「存为新图」"),
         ("go", "多点导航 go.py", ros("exec python3 -u " + os.path.join(ws, "src/racecar/scripts/go.py")),
          "按 out_test.csv 多点导航，含红绿灯停车"),
         ("go_one", "单点导航 go_one.py", ros("exec python3 -u " + os.path.join(ws, "src/racecar/scripts/go_one.py")),
@@ -5085,6 +5381,8 @@ def make_handler(camera, bridge):
                 return self._json({"ok": True})
             if path == "/api/map_meta":
                 return self._json(self._map_meta())
+            if path == "/api/maps":
+                return self._json(maps_state(bridge))
             if path == "/api/perception":
                 return self._json(self._perception_obj())
             if path == "/api/sys":
@@ -5097,6 +5395,8 @@ def make_handler(camera, bridge):
                                            q.get("n", 20), q.get("win", 0.3)))
             if path == "/api/map.png":
                 return self._map_png()
+            if path == "/api/map/file":
+                return self._map_file()
             if path == "/api/scan.png":
                 return self._scan_png()
             if path == "/stream.mjpg":
@@ -5161,6 +5461,9 @@ def make_handler(camera, bridge):
                     info["proj"] = route_projection(pose[0], pose[1])
                 except Exception:  # noqa: BLE001
                     pass
+            info["active"] = read_active_map()
+            info["live"] = (bridge.pub_count("/map") if bridge else -1)
+            info["slam"] = slam_running_keys()
             return info
 
         def _scan_png(self):
@@ -5195,6 +5498,36 @@ def make_handler(camera, bridge):
             if png is None:
                 return self._send(404, b"no map", "text/plain")
             return self._send(200, png, "image/png")
+
+        def _map_file(self):
+            """下载已存地图文件（pgm/yaml），给 PC 标注工具用。"""
+            q = self._q()
+            try:
+                name = sanitize_map_name(q.get("name") or "")
+            except ValueError as exc:
+                return self._send(400, str(exc).encode("utf-8"), "text/plain")
+            ext = (q.get("ext") or "pgm").lower()
+            if ext not in ("pgm", "yaml"):
+                return self._send(400, b"ext must be pgm or yaml", "text/plain")
+            pgm, yml = map_files(name)
+            fn = pgm if ext == "pgm" else yml
+            try:
+                with open(fn, "rb") as fh:
+                    body = fh.read()
+            except OSError:
+                return self._send(404, b"no such map file", "text/plain")
+            ctype = ("image/x-portable-graymap" if ext == "pgm"
+                     else "text/yaml; charset=utf-8")
+            quoted = urllib.parse.quote(name + "." + ext, safe="")
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Disposition",
+                             'attachment; filename="%s.%s"; filename*=UTF-8\'\'%s'
+                             % (name.encode("ascii", "replace").decode("ascii"), ext, quoted))
+            self.end_headers()
+            self.wfile.write(body)
 
         def _stream(self):
             if not camera or not camera.enabled:
@@ -5604,6 +5937,185 @@ def make_handler(camera, bridge):
                 n0 = bridge.stop_cmd(12) if bridge else 0
                 return self._json({"ok": True, "msg": msg, "zeros": n0,
                                    "running": bool(FOLLOW and FOLLOW.running())})
+            if path == "/api/map/save":
+                q = self._q()
+                try:
+                    name = sanitize_map_name(q.get("name") or default_map_name())
+                except ValueError as exc:
+                    return self._json({"ok": False, "msg": str(exc)}, 400)
+                overwrite = q.get("overwrite", "0") in ("1", "true", "yes")
+                set_active = q.get("set_active", "0") in ("1", "true", "yes")
+                if bridge is None or not bridge.available:
+                    return self._json({"ok": False, "msg": "ROS 不可用，存不了图"}, 503)
+                pubs = bridge.pub_count("/map")
+                if pubs < 0:
+                    return self._json({"ok": False, "msg": "读不到 /map 状态"}, 503)
+                if pubs == 0:
+                    return self._json(
+                        {"ok": False, "msg": "没有程序在发布 /map —— 先「GMapping 建图」再存",
+                         "live": 0}, 409)
+                age = (time.time() - bridge._map_time) if bridge._map_time else None
+                if age is None or age > 30.0:
+                    return self._json(
+                        {"ok": False,
+                         "msg": "地图数据不新鲜（%s）—— 等建图刷新一下再存"
+                                % ("还没收到" if age is None else "%.1f s 没更新" % age)}, 409)
+                if map_exists(name) and not overwrite:
+                    return self._json(
+                        {"ok": False, "exists": True,
+                         "msg": "已经有一张「%s」了；要覆盖请勾「覆盖同名」" % name}, 409)
+                with _MAP_SAVE_LOCK:
+                    res = save_map_as(name)
+                if not res["ok"]:
+                    return self._json(
+                        {**res, "ok": False,
+                         "msg": "保存失败（map_saver_cli 返回 %s）" % res["rc"]}, 500)
+                if set_active:
+                    try:
+                        write_active_map(name)
+                    except OSError as exc:
+                        return self._json(
+                            {**res, "ok": False,
+                             "msg": "图存好了，但写当前地图失败：%s" % exc}, 500)
+                live_slam = bool(slam_running_keys())
+                msg = "已保存 %s（%.1f KB）" % (name, (res["map"] or {}).get("pgm_bytes", 0) / 1024.0)
+                return self._json({
+                    **res,
+                    "ok": True, "msg": msg, "name": name, "set_active": set_active,
+                    "active": read_active_map(), "maps": list_saved_maps(),
+                    "warning": ("" if live_slam else
+                                "当前没有建图程序在跑，存下来的是 /map 的当前快照"),
+                })
+            if path == "/api/map/activate":
+                q = self._q()
+                try:
+                    name = sanitize_map_name(q.get("name") or "")
+                except ValueError as exc:
+                    return self._json({"ok": False, "msg": str(exc)}, 400)
+                if not map_exists(name):
+                    return self._json({"ok": False, "msg": "车上没有这张图：%s" % name}, 404)
+                slam = slam_running_keys()
+                if slam:
+                    return self._json(
+                        {"ok": False, "slam": slam,
+                         "msg": "建图还在跑（%s）—— 先「停止建图」，否则两个 /map 会打架"
+                                % "、".join(slam)}, 409)
+                if FOLLOW is not None and FOLLOW.running():
+                    return self._json({"ok": False, "msg": "循迹还在跑，先停车再换图"}, 409)
+                loc_was = action_live("loc")
+                stopped = []
+                for key in ("loc", "mapstatic"):
+                    if action_live(key):
+                        _ok, _msg = stop_action(key)
+                        if action_live(key):
+                            return self._json(
+                                {"ok": False,
+                                 "msg": "停不掉「%s」（%s）—— 先手动停掉再换图" % (key, _msg)},
+                                409)
+                        stopped.append(key)
+                try:
+                    write_active_map(name)
+                except OSError as exc:
+                    return self._json(
+                        {"ok": False, "msg": "写当前地图失败：%s" % exc}, 500)
+                started = []
+                p_static = PROCESSES.get("mapstatic")
+                if p_static is not None:
+                    # 显式把 yaml 传给脚本：就算车上还是旧版 map_static.sh（写死
+                    # test_map）也能加载选中的图。启动后把 cmd 还原，免得以后
+                    # 从动作卡「加载当前地图」时还惦记着这张旧图。
+                    old_cmd = p_static.cmd
+                    p_static.cmd = ["bash",
+                                    os.path.join(CONFIG["workspace"], "map_static.sh"),
+                                    map_files(name)[1]]
+                    try:
+                        _ok, s_msg = p_static.start()
+                    finally:
+                        p_static.cmd = old_cmd
+                else:
+                    _ok, s_msg = False, "没这个动作"
+                if _ok:
+                    started.append("mapstatic")
+                loc_msg = ""
+                if loc_was:
+                    _ok, loc_msg = (PROCESSES["loc"].start()
+                                    if PROCESSES.get("loc") else (False, "没这个动作"))
+                    if _ok:
+                        started.append("loc")
+                return self._json({
+                    "ok": ("mapstatic" in started),
+                    "msg": "当前地图已切成 %s" % name,
+                    "active": name, "stopped": stopped, "started": started,
+                    "need_pose": bool(loc_was), "loc_msg": loc_msg,
+                    "mapstatic_msg": s_msg,
+                    "maps": list_saved_maps(),
+                })
+            if path == "/api/map/delete":
+                q = self._q()
+                try:
+                    name = sanitize_map_name(q.get("name") or "")
+                except ValueError as exc:
+                    return self._json({"ok": False, "msg": str(exc)}, 400)
+                try:
+                    moved = delete_map_files(name)
+                except ValueError as exc:
+                    return self._json({"ok": False, "msg": str(exc)}, 409)
+                except FileNotFoundError:
+                    return self._json({"ok": False, "msg": "车上没有这张图：%s" % name}, 404)
+                return self._json(
+                    {"ok": True, "msg": "已删除 %s（挪到 map/.trash/，可反悔）" % name,
+                     "moved": moved, "active": read_active_map(),
+                     "maps": list_saved_maps()})
+            if path == "/api/map/slam":
+                q = self._q()
+                engine = (q.get("engine") or "gmapping").strip()
+                on = q.get("on", "1") not in ("0", "false", "off")
+                if engine not in SLAM_ACTION_KEYS:
+                    return self._json({"ok": False, "msg": "未知建图引擎：%s" % engine}, 400)
+                if not on:
+                    stopped, failed = [], []
+                    for key in SLAM_ACTION_KEYS:
+                        if action_live(key):
+                            _ok, _msg = stop_action(key)
+                            if action_live(key):
+                                failed.append(key)
+                            else:
+                                stopped.append(key)
+                    if failed:
+                        return self._json(
+                            {"ok": False, "stopped": stopped, "failed": failed,
+                             "msg": "这些没停下来：%s（先手动停）" % "、".join(failed)}, 409)
+                    return self._json(
+                        {"ok": True, "msg": ("已停止建图" if stopped else "建图没在跑"),
+                         "stopped": stopped})
+                if FOLLOW is not None and FOLLOW.running():
+                    return self._json({"ok": False, "msg": "循迹还在跑，先停车再建图"}, 409)
+                p = PROCESSES.get(engine)
+                if p is None:
+                    return self._json({"ok": False, "msg": "车上没有 %s 这个动作" % engine}, 404)
+                if p.running():
+                    return self._json({"ok": True, "msg": "已经在建图", "already": True,
+                                       "engine": engine})
+                if p.external_running():
+                    return self._json(
+                        {"ok": False, "conflict": True,
+                         "msg": "「%s」已经在跑（控制台不记得），先点它的「停止」" % p.label}, 409)
+                why = action_conflict(engine)
+                if why:
+                    return self._json({"ok": False, "conflict": True, "msg": why}, 409)
+                stopped = []
+                for key in ("loc", "mapstatic"):
+                    if action_live(key):
+                        _ok, _msg = stop_action(key)
+                        if action_live(key):
+                            return self._json(
+                                {"ok": False,
+                                 "msg": "停不掉「%s」（%s）—— 先手动停掉再建图" % (key, _msg)},
+                                409)
+                        stopped.append(key)
+                ok, msg = p.start()
+                return self._json({"ok": ok, "msg": msg, "engine": engine,
+                                   "stopped": stopped})
             if path.startswith("/api/start/"):
                 key = path.rsplit("/", 1)[-1]
                 p = PROCESSES.get(key)
@@ -5631,6 +6143,19 @@ def make_handler(camera, bridge):
                 why = action_conflict(p.key)
                 if why and self._q().get("force") != "1":
                     return self._json({"ok": False, "msg": why, "conflict": True}, 409)
+                # 建图会同时发 /map 和 map→odom；和「加载地图 / 定位」抢同一个槽位，
+                # 从动作卡启动时也拦一下（地图页的建图按钮会自动停掉它们）。
+                if key in SLAM_ACTION_KEYS and (action_live("loc") or action_live("mapstatic")):
+                    return self._json(
+                        {"ok": False, "conflict": True,
+                         "msg": "先停掉「加载当前地图」和「启动定位」再建图，否则两个 /map、"
+                                "两个 map→odom 会打架。也可以直接用地图页的建图按钮（会自动停）。"},
+                        409)
+                if key in ("loc", "mapstatic") and slam_running_keys():
+                    return self._json(
+                        {"ok": False, "conflict": True,
+                         "msg": "建图还在跑（%s）—— 先「停止建图」再启动它。"
+                                % "、".join(slam_running_keys())}, 409)
                 ok, msg = p.start()
                 return self._json({"ok": ok, "msg": msg})
             if path == "/api/cleanup":

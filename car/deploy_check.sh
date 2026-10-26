@@ -33,6 +33,29 @@ echo
 echo "=== teleop_record 导入 ==="
 cd ~/racecar && python3 -c "import teleop_record as t; print('  OK', t.__file__)" 2>&1 | tail -2
 echo
+echo "=== 地图页 建图/存图（C 块） ==="
+curl -s -m 15 "$W/api/maps" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)
+print('  active=%s  /map 发布者=%s  建图=%s  mapstatic=%s  loc=%s'%(
+    d.get('active'),d.get('live'),d.get('slam'),d.get('mapstatic'),d.get('loc')))
+for m in (d.get('maps') or [])[:8]:
+    print('    - %-24s %sx%s res=%s  %.1f KB %s'%(
+        m.get('name'),m.get('width'),m.get('height'),m.get('resolution'),
+        (m.get('pgm_bytes') or 0)/1024.0,'(当前)' if m.get('active') else ''))
+" 2>&1 | tail -12
+if [ -f ~/racecar/.active_map ]; then
+  echo "  .active_map = $(cat ~/racecar/.active_map)"
+else
+  echo "  .active_map 还没建（默认 test_map）"
+fi
+( . /opt/ros/humble/setup.bash 2>/dev/null; . ~/racecar/install/setup.bash 2>/dev/null
+  if ros2 pkg executables nav2_map_server 2>/dev/null | grep -q map_saver_cli; then
+    echo "  map_saver_cli ✔"
+  else
+    echo "  ⚠ nav2_map_server 里没有 map_saver_cli（存图会失败）"
+  fi )
+echo
 echo "=== /api/offsets ==="
 curl -s "$W/api/offsets" | head -c 300; echo
 echo

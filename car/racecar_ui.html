@@ -706,6 +706,37 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
           </div>
         </div>
 
+        <!-- 建图 / 存图 -->
+        <div class="card" id="mapBuildCard" style="margin-top:14px">
+          <div class="row wrap">
+            <h3 style="margin:0;font-size:14px">建图 / 存图</h3>
+            <span class="tag" id="slamTag">未建图</span>
+            <span class="tag" id="mapSrcTag">地图来源 —</span>
+            <div class="sp"></div>
+            <button class="btn sm" id="btnSlamGmap" onclick="slamStart('gmapping')">GMapping 建图</button>
+            <button class="btn ghost sm" id="btnSlamCarto" onclick="slamStart('cartographer')">Cartographer</button>
+            <button class="btn ghost sm" id="btnSlamStop" onclick="slamStop()">停止建图</button>
+          </div>
+          <div class="mut" style="font-size:12.5px;margin-top:6px">
+            建图时车要靠遥控慢慢走，地图每秒刷新；保存只是当前快照。GMapping 不吃 IMU，Cartographer 需要 IMU。
+          </div>
+          <div class="pgrid" style="margin-top:10px">
+            <label class="field">新图名<input id="mapName" placeholder="field_20261026_153012" autocomplete="off"></label>
+            <label class="field">车上地图<select id="mapSel"></select></label>
+          </div>
+          <div class="row wrap" style="margin-top:12px;gap:14px">
+            <label class="mut" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="mapOverwrite"> 覆盖同名</label>
+            <label class="mut" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="mapSetActive" checked> 存完设为当前</label>
+            <button class="btn" id="mapSaveBtn" onclick="mapSave()">存为新图</button>
+            <div class="sp"></div>
+            <button class="btn ghost sm" id="mapLoadBtn" onclick="mapActivate()">加载选中图</button>
+            <a class="btn ghost sm" id="mapDlPgm" href="#" download>下载 pgm</a>
+            <a class="btn ghost sm" id="mapDlYaml" href="#" download>下载 yaml</a>
+            <button class="btn ghost sm danger" id="mapDelBtn" onclick="mapDelete()">删除</button>
+          </div>
+          <div class="warnbox" id="mapSaveWarn" style="display:none;margin-top:10px"></div>
+        </div>
+
         <!-- 车的位置 / 朝向 -->
         <div class="card" id="posCard" style="margin-top:14px;display:none">
           <div class="row wrap">
@@ -2030,6 +2061,7 @@ function startApp(){
   $('#setConn').style.display = CONN.local?'block':'none';
   $('#annotateRow').style.display = (CONN.hasServer && isLoopbackHost())?'':'none';
   const ma=$('#mapAnnoBtn'); if(ma) ma.style.display=(CONN.hasServer && isLoopbackHost())?'':'none';
+  const mb=$('#mapBuildCard'); if(mb) mb.style.display=(CONN.version>=5)?'':'none';
   const fl=$('#flDl'); if(fl) fl.href=u('/api/follow.csv');
   setConnBadge();
   go('dash');
@@ -3039,6 +3071,7 @@ function renderSettings(s){
   if(lt){ lt.textContent=s.safety?'已锁':'已解锁'; lt.className='tag '+(s.safety?'ok':'warn'); }
   const ar=$('#annotateRow'); if(ar) ar.style.display=(CONN.hasServer&&isLoopbackHost())?'':'none';
   const ma=$('#mapAnnoBtn'); if(ma) ma.style.display=(CONN.hasServer&&isLoopbackHost())?'':'none';
+  const mb=$('#mapBuildCard'); if(mb) mb.style.display=(CONN.version>=5)?'':'none';
 }
 async function camSet(on){
   const r=await api('/api/camera?on='+(on?'1':'0'),{method:'POST'});
@@ -3444,12 +3477,176 @@ function startMap(){
   if(!MAP_TIMER){ loadMap(true); MAP_TIMER=setInterval(()=>loadMap(),1000); }
   refreshRoutes();
   refreshFollow();
+  refreshMaps();
+  if(!MAPS_TIMER) MAPS_TIMER=setInterval(refreshMaps,5000);
 }
 function stopMap(){
   if(MAP_TIMER){clearInterval(MAP_TIMER);MAP_TIMER=null;}
+  if(MAPS_TIMER){clearInterval(MAPS_TIMER);MAPS_TIMER=null;}
   stopFollowPoll();
 }
 ['kLaser','kPlan','kRobot'].forEach(id=>$('#'+id).addEventListener('change',()=>loadMap(true)));
+
+/* ================= 地图：建图 / 存图 ================= */
+let MAPS=null, MAPS_TIMER=null, MAPS_INIT=false, MAP_BUSY=false;
+
+function mapOpBusy(on, msg){
+  MAP_BUSY=!!on;
+  ['#mapLoadBtn','#btnSlamGmap','#btnSlamCarto','#btnSlamStop','#mapSaveBtn','#mapDelBtn']
+    .forEach(s=>{ const el=$(s); if(el) el.disabled=!!on; });
+  if(msg) toast(msg);
+  if(!on) syncMapButtons();
+}
+
+function refreshMaps(){
+  if(CONN.version && CONN.version<5) return Promise.resolve();
+  return api('/api/maps').then(r=>{
+    if(!r||!r.ok) return;
+    MAPS=r;
+    renderMapState();
+    const sel=$('#mapSel'); if(!sel) return;
+    const cur=sel.value||r.active;
+    sel.innerHTML=(r.maps||[]).map(m=>`<option value="${esc(m.name)}">${esc(m.name)}${m.active?'（当前）':''}</option>`).join('');
+    if((r.maps||[]).some(m=>m.name===cur)) sel.value=cur;
+    else if(r.active) sel.value=r.active;
+    if(!MAPS_INIT){
+      MAPS_INIT=true;
+      if(!$('#mapName').value) $('#mapName').value=r.default||'';
+    }
+    syncMapButtons();
+  }).catch(()=>{});
+}
+function renderMapState(){
+  const r=MAPS||{}, slam=r.slam||[];
+  const label={gmapping:'GMapping',gmapping_rviz:'GMapping+RViz',cartographer:'Cartographer',
+               cartographer_rviz:'Cartographer+RViz',explorer:'自主探索',explorer_save:'自主探索'};
+  const tag=$('#slamTag');
+  if(tag){
+    if(slam.length){ tag.className='tag ok'; tag.textContent='建图中：'+slam.map(k=>label[k]||k).join('、'); }
+    else { tag.className='tag'; tag.textContent='未建图'; }
+  }
+  const src=$('#mapSrcTag');
+  if(src){
+    const active=r.active||'—';
+    if(slam.length){ src.className='tag warn'; src.textContent='SLAM 实时图 · 还没存'; }
+    else if(r.live>0 && r.mapstatic){ src.className='tag ok'; src.textContent='静态图 · '+active; }
+    else if(r.live>0){ src.className='tag'; src.textContent='/map 实时 · '+active; }
+    else if(STATUS&&STATUS.map_ready){ src.className='tag warn'; src.textContent='旧快照 · '+active; }
+    else { src.className='tag'; src.textContent='没有地图'; }
+  }
+}
+function syncMapButtons(){
+  if(MAP_BUSY){
+    ['#mapLoadBtn','#btnSlamGmap','#btnSlamCarto','#btnSlamStop','#mapSaveBtn','#mapDelBtn']
+      .forEach(s=>{ const el=$(s); if(el) el.disabled=true; });
+    return;
+  }
+  const r=MAPS||{}, slam=(r.slam||[]).length>0;
+  const g=$('#btnSlamGmap'), c=$('#btnSlamCarto'), s=$('#btnSlamStop');
+  if(g) g.disabled=slam;
+  if(c) c.disabled=slam;
+  if(s) s.disabled=!slam;
+  const load=$('#mapLoadBtn'); if(load) load.disabled=slam;
+  const sel=$('#mapSel');
+  const name=sel?sel.value:'';
+  const enc=encodeURIComponent(name||'');
+  const dlp=$('#mapDlPgm'), dly=$('#mapDlYaml'), del=$('#mapDelBtn');
+  if(dlp){ dlp.style.display=name?'inline-flex':'none'; dlp.href=u(`/api/map/file?name=${enc}&ext=pgm`); }
+  if(dly){ dly.style.display=name?'inline-flex':'none'; dly.href=u(`/api/map/file?name=${enc}&ext=yaml`); }
+  if(del) del.disabled=!name||name===(r.active||'');
+  if(load) load.disabled=slam;
+}
+function showMapWarn(msg){
+  const box=$('#mapSaveWarn'); if(!box) return;
+  box.style.whiteSpace='pre-wrap';
+  if(!msg){ box.style.display='none'; box.textContent=''; return; }
+  box.textContent=msg; box.style.display='flex';
+}
+async function slamStart(engine){
+  if(MAP_BUSY) return;
+  const label=engine==='cartographer'?'Cartographer':'GMapping';
+  if(!confirm(`启动 ${label} 建图？\n\n会先停掉「加载地图」和「定位」；如果 car.sh 正在跑会提示冲突。\n建图本身不会让车动，车要靠遥控慢慢走。`)) return;
+  showMapWarn('');
+  mapOpBusy(true, '正在启动建图（先停地图/定位，约 10 秒）…');
+  let r;
+  try{ r=await api(`/api/map/slam?engine=${engine}&on=1`,{method:'POST'}); }
+  catch(e){ toast('启动失败：'+e, true); return; }
+  finally { mapOpBusy(false); }
+  toast((r&&r.msg)||'已发送', !(r&&r.ok));
+  setTimeout(()=>{ refreshMaps(); loadMap(true); }, 1200);
+}
+async function slamStop(){
+  if(MAP_BUSY) return;
+  if(!confirm('停止建图？\n\n如果建图脚本自带底盘（gmapping.sh），底盘和雷达会一起停。')) return;
+  mapOpBusy(true, '正在停止建图…');
+  let r;
+  try{ r=await api('/api/map/slam?engine=gmapping&on=0',{method:'POST'}); }
+  catch(e){ toast('停止失败：'+e, true); return; }
+  finally { mapOpBusy(false); }
+  toast((r&&r.msg)||'已停止', !(r&&r.ok));
+  setTimeout(()=>{ refreshMaps(); loadMap(true); }, 1200);
+}
+async function mapSave(){
+  if(MAP_BUSY) return;
+  const name=($('#mapName').value||'').trim();
+  if(!name){ toast('先给新图起个名字', true); return; }
+  mapOpBusy(true, '正在保存地图…');
+  showMapWarn('');
+  try{
+    const q=new URLSearchParams({name:name,
+      overwrite:$('#mapOverwrite').checked?'1':'0',
+      set_active:$('#mapSetActive').checked?'1':'0'});
+    let r=await api('/api/map/save?'+q.toString(),{method:'POST'});
+    if(r&&!r.ok&&r.exists){
+      if(!confirm(`已经有一张「${name}」了，覆盖吗？`)) return;
+      q.set('overwrite','1');
+      r=await api('/api/map/save?'+q.toString(),{method:'POST'});
+    }
+    if(!r||!r.ok){
+      const m=(r&&r.msg)||'保存失败';
+      showMapWarn(m+(r&&r.log?('\n'+r.log):''));
+      toast(m, true); return;
+    }
+    toast(r.msg||'已保存');
+    MAPS_INIT=true;
+    if(r.warning) showMapWarn(r.warning);
+    else if(r.set_active && MAPS && MAPS.loc){
+      showMapWarn('当前地图已设为 '+name+'，但定位还在用旧图：点「加载选中图」才会切（需要重新点车位）。');
+    }
+    await refreshMaps();
+    loadMap(true);
+  }catch(e){ toast('保存失败：'+e, true); }
+  finally { mapOpBusy(false); }
+}
+async function mapActivate(){
+  if(MAP_BUSY) return;
+  const sel=$('#mapSel'); const name=sel?sel.value:'';
+  if(!name){ toast('先选一张图', true); return; }
+  if(!confirm(`加载「${name}」？\n\n会停掉当前静态地图并重新加载；如果定位在跑，会重启用定位（需要重新点一次车位）。`)) return;
+  mapOpBusy(true, '正在切换地图（约 10 秒）…');
+  let r;
+  try{ r=await api('/api/map/activate?name='+encodeURIComponent(name),{method:'POST'}); }
+  catch(e){ toast('切换失败：'+e, true); return; }
+  finally { mapOpBusy(false); }
+  if(!r||!r.ok){ toast((r&&r.msg)||'切换失败', true); refreshMaps(); return; }
+  toast(r.msg||'已切换');
+  if(r.need_pose) showMapWarn('定位已重启：请在「定位」里重新点车位/朝向，再点「应用」。');
+  else showMapWarn('');
+  setTimeout(()=>{ refreshMaps(); loadMap(true); }, 1200);
+}
+async function mapDelete(){
+  if(MAP_BUSY) return;
+  const sel=$('#mapSel'); const name=sel?sel.value:'';
+  if(!name) return;
+  if(!confirm(`删除「${name}」？\n\n会挪到车上的 map/.trash/，不是永久删除。`)) return;
+  let r;
+  try{ r=await api('/api/map/delete?name='+encodeURIComponent(name),{method:'POST'}); }
+  catch(e){ toast('删除失败：'+e, true); return; }
+  toast((r&&r.msg)||'已删除', !(r&&r.ok));
+  if(r&&r.ok) await refreshMaps();
+  else if(r&&r.msg) showMapWarn(r.msg);
+}
+on('#mapSel','change',syncMapButtons);
 
 /* ================= 地图：定位置/朝向 + 跑车 ================= */
 let POSMODE=false, PEND=null, DRAG=null, FL_TIMER=null, OFFT=null;

@@ -380,6 +380,25 @@ GET  /api/replay/status
 - 查询参数：`/api/map.png?laser=1&plan=1&robot=1`；`/api/map_meta` 返回分辨率、尺寸、车速位姿、建图时间等。
 - 前端 600ms 自动刷新，约 1.7 fps，足够看建图/导航效果。
 
+### 5.1 建图 / 存图 / 地图管理（地图页卡片）
+
+地图页「建图 / 存图」卡片把整条链路收在一个地方：
+
+| 操作 | 说明 |
+|---|---|
+| `GMapping 建图` / `Cartographer` | 起 SLAM；启动前自动停 `mapstatic` 与 `loc`（避免两个 `/map`、两个 `map→odom`） |
+| `停止建图` | 停掉建图（脚本自带底盘的话底盘一起停） |
+| `存为新图` | 调 `nav2_map_server/map_saver_cli -f src/racecar/map/<新名>`；同名需勾「覆盖同名」 |
+| `车上地图` + `加载选中图` | 写 `~/racecar/.active_map`，重起 `mapstatic`；定位在跑会重启并提示重新点车位 |
+| `下载 pgm/yaml` | 下载到 PC（给 `map_anno/serve.py` 标注航点用） |
+| `删除` | 挪到 `src/racecar/map/.trash/`；当前地图不能删 |
+
+接口：`GET /api/maps`、`POST /api/map/save`、`POST /api/map/activate`、
+`POST /api/map/delete`、`POST /api/map/slam`、`GET /api/map/file`。
+`map_static.sh` 和定位动作都读 `.active_map`（默认 `test_map`）。
+
+> 建图本身不会发速度：车仍要用遥控页慢慢走。建图期间不允许切换静态地图。
+
 ## 六、局域网发现（IP 变了也不怕）
 
 ```powershell
