@@ -612,10 +612,20 @@ def _run(cmd, timeout=40):
         return -2, "启动失败: %s（检查 car.json 里的 plink / pscp 路径）" % exc
 
 
+def car_port(cfg):
+    """SSH 端口：car.json 的 port，默认 22（有的网络映射到 2224 之类）。"""
+    try:
+        port = int(cfg.get("port") or 22)
+    except (TypeError, ValueError):
+        port = 22
+    return port if 1 <= port <= 65535 else 22
+
+
 def car_plink(cfg, remote_cmd, timeout=40):
     key = cfg.get("hostkey", "")
     target = "%s@%s" % (cfg["user"], cfg["host"])
-    cmd = [cfg.get("plink", "plink"), "-ssh", "-batch", "-pw", cfg.get("password", "")]
+    cmd = [cfg.get("plink", "plink"), "-ssh", "-batch", "-P", str(car_port(cfg)),
+           "-pw", cfg.get("password", "")]
     if key:
         cmd += ["-hostkey", key]
     cmd += [target, remote_cmd]
@@ -625,7 +635,8 @@ def car_plink(cfg, remote_cmd, timeout=40):
 def car_pscp(cfg, local, remote, timeout=120):
     key = cfg.get("hostkey", "")
     target = "%s@%s:%s" % (cfg["user"], cfg["host"], remote)
-    cmd = [cfg.get("pscp", "pscp"), "-batch", "-pw", cfg.get("password", "")]
+    cmd = [cfg.get("pscp", "pscp"), "-batch", "-P", str(car_port(cfg)),
+           "-pw", cfg.get("password", "")]
     if key:
         cmd += ["-hostkey", key]
     cmd += [local, target]
@@ -635,7 +646,8 @@ def car_pscp(cfg, local, remote, timeout=120):
 def car_pscp_down(cfg, remote, local, timeout=120):
     key = cfg.get("hostkey", "")
     src = "%s@%s:%s" % (cfg["user"], cfg["host"], remote)
-    cmd = [cfg.get("pscp", "pscp"), "-batch", "-pw", cfg.get("password", "")]
+    cmd = [cfg.get("pscp", "pscp"), "-batch", "-P", str(car_port(cfg)),
+           "-pw", cfg.get("password", "")]
     if key:
         cmd += ["-hostkey", key]
     cmd += [src, local]

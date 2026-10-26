@@ -37,6 +37,7 @@ foreach ($k in @("host", "user", "password")) {
 }
 $ws = if ($cfg.remote_ws) { $cfg.remote_ws } else { "/home/bianbu/racecar" }
 $target_dir = "$ws/"
+$port = if ($cfg.port) { [int]$cfg.port } else { 22 }
 
 function Resolve-Bin($value, $name) {
     if ($value -and (Test-Path $value)) { return $value }
@@ -73,7 +74,7 @@ if (-not $files -and -not $assetFiles -and -not $presetFiles) { throw "没有文
 
 $totalKB = [math]::Round(((@($files) + @($assetFiles) + @($presetFiles)) |
     Measure-Object Length -Sum).Sum / 1KB, 1)
-Write-Host "目标: $($cfg.user)@$($cfg.host):$target_dir"
+Write-Host "目标: $($cfg.user)@$($cfg.host):$port $target_dir"
 Write-Host "文件: $($files.Count) 个 + term_assets $($assetFiles.Count) 个 + presets $($presetFiles.Count) 个，共 $totalKB KB"
 foreach ($f in $files) { Write-Host ("  {0,-34} {1,9:N1} KB" -f $f.Name, ($f.Length / 1KB)) }
 foreach ($f in $assetFiles) { Write-Host ("  term_assets/{0,-22} {1,9:N1} KB" -f $f.Name, ($f.Length / 1KB)) }
@@ -86,7 +87,7 @@ if (-not $Go) {
     exit 0
 }
 
-$pscpArgs = @("-batch", "-pw", $cfg.password)
+$pscpArgs = @("-batch", "-P", "$port", "-pw", $cfg.password)
 if ($cfg.hostkey) { $pscpArgs += @("-hostkey", $cfg.hostkey) }
 $pscpArgs += @(($files | ForEach-Object { $_.FullName }))
 $pscpArgs += @("$($cfg.user)@$($cfg.host):$target_dir")
@@ -99,12 +100,12 @@ if ($files) {
 }
 if ($assetFiles) {
     if (-not $plink) { throw "要传 term_assets，但找不到 plink（需要在车上建目录）" }
-    $sshArgs = @("-ssh", "-batch", "-pw", $cfg.password)
+    $sshArgs = @("-ssh", "-batch", "-P", "$port", "-pw", $cfg.password)
     if ($cfg.hostkey) { $sshArgs += @("-hostkey", $cfg.hostkey) }
     $sshArgs += @("$($cfg.user)@$($cfg.host)", "mkdir -p '$ws/term_assets'")
     & $plink @sshArgs
     if ($LASTEXITCODE -ne 0) { throw "远程建 term_assets 目录失败" }
-    $assetArgs = @("-batch", "-pw", $cfg.password)
+    $assetArgs = @("-batch", "-P", "$port", "-pw", $cfg.password)
     if ($cfg.hostkey) { $assetArgs += @("-hostkey", $cfg.hostkey) }
     $assetArgs += @(($assetFiles | ForEach-Object { $_.FullName }))
     $assetArgs += @("$($cfg.user)@$($cfg.host):$ws/term_assets/")
@@ -113,12 +114,12 @@ if ($assetFiles) {
 }
 if ($presetFiles) {
     if (-not $plink) { throw "要传 presets，但找不到 plink（需要在车上建目录）" }
-    $sshArgs = @("-ssh", "-batch", "-pw", $cfg.password)
+    $sshArgs = @("-ssh", "-batch", "-P", "$port", "-pw", $cfg.password)
     if ($cfg.hostkey) { $sshArgs += @("-hostkey", $cfg.hostkey) }
     $sshArgs += @("$($cfg.user)@$($cfg.host)", "mkdir -p '$ws/presets'")
     & $plink @sshArgs
     if ($LASTEXITCODE -ne 0) { throw "远程建 presets 目录失败" }
-    $presetArgs = @("-batch", "-pw", $cfg.password)
+    $presetArgs = @("-batch", "-P", "$port", "-pw", $cfg.password)
     if ($cfg.hostkey) { $presetArgs += @("-hostkey", $cfg.hostkey) }
     $presetArgs += @(($presetFiles | ForEach-Object { $_.FullName }))
     $presetArgs += @("$($cfg.user)@$($cfg.host):$ws/presets/")
@@ -130,7 +131,7 @@ Write-Host "传输完成 ✅"
 if ($Check) {
     Write-Host ""
     Write-Host "跑车上自检 deploy_check.sh ..."
-    $sshArgs = @("-ssh", "-batch", "-pw", $cfg.password)
+    $sshArgs = @("-ssh", "-batch", "-P", "$port", "-pw", $cfg.password)
     if ($cfg.hostkey) { $sshArgs += @("-hostkey", $cfg.hostkey) }
     $sshArgs += @("$($cfg.user)@$($cfg.host)", "cd $ws && bash deploy_check.sh")
     & $plink @sshArgs

@@ -14,6 +14,9 @@ ls -l $(grep -m1 -oE "/[^'\"]+\.csv" src/racecar/scripts/go.py 2>/dev/null) 2>/d
 echo "--- 车上地图 ---"
 ls -l src/racecar/map/test_map.pgm src/racecar/map/test_map.yaml 2>/dev/null
 md5sum src/racecar/map/test_map.pgm 2>/dev/null
+echo "--- 地图页当前地图（.active_map）---"
+if [ -f .active_map ]; then echo "当前: $(cat .active_map)"; else echo "(没有 .active_map，默认 test_map)"; fi
+ls -1 src/racecar/map/*.yaml 2>/dev/null | sed 's#.*/##' | tail -12
 echo "--- install 里的地图（软链就不用管）---"
 ls -l install/racecar/share/racecar/map/test_map.pgm 2>/dev/null
 echo "--- 进程 ---"

@@ -60,9 +60,13 @@ def main():
           "steer=%+.3f" % r_right["steer"])
 
     # 防摆死区：小横向偏差 + 小航向差 → 不打舵；偏差大 → 仍然要修
-    r_dead = AK.follow_step(line, 0.0, 0.10, 0.0, s_hint=0.0, seg_hint=0,
+    # 死区按当前参数算：off 取 alpha≈半个死区 的位置，避免把 12°/6° 写死
+    dead_deg = abs(float(p.get("alpha_deadband_deg", 0.0)))
+    dead_off = math.tan(math.radians(max(dead_deg * 0.5, 0.5))) * 0.50
+    r_dead = AK.follow_step(line, 0.0, dead_off, 0.0, s_hint=0.0, seg_hint=0,
                             params=p, look=0.50, v_actual=0.15)
-    check("死区内不打舵", abs(r_dead["steer"]) < 1e-9, "steer=%+.3f" % r_dead["steer"])
+    check("死区内不打舵", abs(r_dead["steer"]) < 1e-9,
+          "steer=%+.3f off=%.3f dead=%.0f°" % (r_dead["steer"], dead_off, dead_deg))
     r_big = AK.follow_step(line, 0.0, 0.30, 0.0, s_hint=0.0, seg_hint=0,
                            params=p, look=0.50, v_actual=0.15)
     check("偏差大仍要修", abs(r_big["steer"]) > 1e-4, "steer=%+.3f" % r_big["steer"])

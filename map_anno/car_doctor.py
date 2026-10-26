@@ -97,7 +97,8 @@ def main():
         fail("car.json 缺少字段：%s" % ", ".join(missing),
              "对照 car.example.json 补齐；host 是车的 WiFi 热点地址。")
     else:
-        ok("host / user 已填", "%s@%s" % (cfg.get("user"), cfg.get("host")))
+        ok("host / user 已填", "%s@%s%s" % (cfg.get("user"), cfg.get("host"),
+                                          (":%s" % cfg.get("port")) if cfg.get("port") else ""))
 
     if not str(cfg.get("password") or ""):
         fail("password 为空",
@@ -147,17 +148,21 @@ def main():
     # 6) 端口可达（车没开就只是提示）
     host = cfg["host"]
     try:
-        with socket.create_connection((host, 22), timeout=3):
-            ok("22 端口可连", host)
+        port = int(cfg.get("port") or 22)
+    except (TypeError, ValueError):
+        port = 22
+    try:
+        with socket.create_connection((host, port), timeout=3):
+            ok("%d 端口可连" % port, host)
     except OSError as exc:
-        warning("连不上 %s:22（车没开机 / 没连车热点 / IP 变了）" % host, str(exc))
+        warning("连不上 %s:%d（车没开机 / 没连车热点 / IP 或端口变了）" % (host, port), str(exc))
         summary()
         return
 
     # 7) SSH 登录 + 远端目录
     ws = cfg.get("remote_ws") or "/home/bianbu/racecar"
     remote = "echo CAR_DOCTOR_OK; test -d '%s' && echo WS_OK" % ws
-    cmd = [plink, "-ssh", "-batch", "-pw", str(cfg.get("password") or "")]
+    cmd = [plink, "-ssh", "-batch", "-P", str(port), "-pw", str(cfg.get("password") or "")]
     if cfg.get("hostkey"):
         cmd += ["-hostkey", cfg["hostkey"]]
     cmd += ["%s@%s" % (cfg.get("user"), host), remote]
@@ -179,8 +184,8 @@ def main():
     if "does not match" in low or "host key" in low and "match" in low:
         fail("hostkey 不匹配（车重刷过系统？）",
              "在 PC 上执行一次，按提示接受并抄下新的 SHA256 指纹：\n"
-             '  "%s" -ssh %s@%s\n'
-             "然后填回 car.json 的 hostkey。" % (plink, cfg.get("user"), host))
+             '  "%s" -ssh -P %d %s@%s\n'
+             "然后填回 car.json 的 hostkey。" % (plink, port, cfg.get("user"), host))
     elif "access denied" in low or "wrong password" in low:
         fail("密码被拒绝", "检查 car.json 的 user / password。")
     elif "CAR_DOCTOR_OK" not in out:

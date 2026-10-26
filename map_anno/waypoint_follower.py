@@ -12,7 +12,11 @@
 用法：
   python3 waypoint_follower.py --route out/test_map_run_smooth.csv --dry
   python3 waypoint_follower.py --route out/test_map_run_smooth.csv \
-      --vcruise 0.12 --max-dist 0.30
+      --vcruise 0.52 --max-dist 0.30
+
+速度：底盘死区 ±0.30，稳态 <0.60 推不动；0.52 能跑是因为起步 0.45 s
+给 0.62（见 car_params.json 的 launch_v/launch_sec）。非 --dry 时
+vcruise < 0.45 会直接拒绝启动，避免“发了指令车不动”。
 """
 import argparse
 import collections
@@ -219,7 +223,7 @@ class WaypointFollower(Node):
                     self.pose[1] - self.start_xy[1]), 3)
         d["v_odom"] = round(self.v_est, 2)
         d["hz"] = round(self.tick_hz, 1)
-        d["tick_ms"] = round(self.tick_ms * 1000.0, 1)
+        d["tick_ms"] = round(self.tick_ms, 1)
         d["braking"] = bool(self.braking)
         d["imu"] = {"ready": bool(self.imu_ready),
                     "msgs": int(self.imu_msgs),
@@ -742,11 +746,26 @@ def main():
 
     rclpy.init(args=[])
     n = WaypointFollower(a)
+    if not a.dry and n.v_cruise < 0.45:
+        n.get_logger().error(
+            "vcruise=%.2f 低于底盘可起步下限 0.45（稳态 <0.60 推不动，"
+            "0.52 靠 0.45 s 起步补偿）。改用 --vcruise 0.52，"
+            "或加 --dry 只试算不发速度。" % n.v_cruise)
+        n.destroy_node()
+        rclpy.shutdown()
+        raise SystemExit(2)
     try:
         while rclpy.ok() and not (n.done and not n.braking):
             rclpy.spin_once(n, timeout_sec=0.1)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except Exception as exc:  # noqa: BLE001
+        # `timeout 12 ...` 发 SIGTERM 时，rclpy 会在 spin 中途关掉 context，
+        # 这里只吞掉这个已知的退出竞态，别把诊断日志刷成 Traceback。
+        if "context is not valid" in str(exc):
+            pass
+        else:
+            raise
     finally:
         try:
             # 刹车是速度闭环、非阻塞的；这里再转一会儿，等它真的停稳

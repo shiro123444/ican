@@ -1,3 +1,7 @@
+# 参数预设档（由 racecar_web / preset_apply.py 应用）
+# 结构与车端 src/racecar/config/nav_ThetaStar.yaml 相同。
+# 除 map_anno/当前进度_2026-10-26.md 第 8.2 节列出的“预设开关”外，各档内容完全一致。
+# 修改请走 web「设置·状态 → 参数预设」或 preset_apply.py，不要手改后忘记同步。
 amcl:
   ros__parameters:
     use_sim_time: False
@@ -31,16 +35,15 @@ amcl:
     save_pose_rate: 0.5             #将最后估计的姿势和协方差存储到参数服务器的最大速率（Hz）
     sigma_hit: 0.2                 #模型的 z_hit 部分中使用的高斯模型的标准差
     tf_broadcast: false              #将其设置为 false 以防止 amcl 发布全局框架和里程计框架之间的变换
-    transform_tolerance: 0.3        #发布转换的容差
-    update_min_a: 0.06              #执行过滤器更新之前需要进行旋转运动。
-    update_min_d: 0.025             #执行过滤器更新之前需要进行平移运动
+    transform_tolerance: 1.5        #发布转换的容差（>= scan_delay 0.15，留足 RF2O 的 TF 延迟）
+    update_min_a: 0.0               #0=每帧都更新，保证车静止时 map->odom 也在刷新
+    update_min_d: 0.0               #0=每帧都更新，避免静止时 TF 时间戳越拖越旧
     z_hit: 0.7
     z_rand: 0.059
     z_short: 0.24
-    sigma_hit: 0.02
-    scan_topic: /scan                #要订阅的激光雷达
+    scan_topic: /scan_delayed        # scan_delay.py 的输出话题
 
-    set_initial_pose: False #AMCL 从 initial_pose* 参数设置初始姿势，而不是等待 initial_pose 消息
+    set_initial_pose: False #等 RViz 的 2D Pose Estimate，避免开机用 (0,0,0) 抢位姿
     initial_pose.x: 0.0
     initial_pose.y: 0.0
     initial_pose.z: 0.0
@@ -64,13 +67,14 @@ amcl_rclcpp_node:
 bt_navigator:
   ros__parameters:
     use_sim_time: False
-    transform_tolerance: 0.1 #变换容差
+    transform_tolerance: 0.5        #变换容差（乱序帧多，放宽）
+    default_nav_to_pose_bt_xml: /home/bianbu/racecar/src/racecar/config/nav_to_pose_no_recovery.xml
     goal_reached_tol: 0.6 #接受姿势作为目标的容忍度(m)
     global_frame: map
     robot_base_frame: base_footprint
     odom_topic: /odom_rf2o
-    bt_loop_duration: 10        #BT 执行每次迭代的持续时间（以毫秒为单位
-    default_server_timeout: 20  #BT 操作节点等待操作服务器确认时的默认超时值（以毫秒为单位）
+    bt_loop_duration: 50        #BT 执行每次迭代的持续时间（以毫秒为单位
+    default_server_timeout: 2000  #BT 操作节点等待操作服务器确认时的默认超时值（以毫秒为单位）
     
     error_code_names:
     - compute_path_error_code 
@@ -86,7 +90,8 @@ bt_navigator_rclcpp_node:
 controller_server:
   ros__parameters:
     use_sim_time: True
-    controller_frequency: 20.0                
+    controller_frequency: 20.0
+    failure_tolerance: 0.5
     # 这是里程计测量死区，不是底盘最低动力；RF2O 小速度不能被直接清零
     min_x_velocity_threshold: 0.01
     # min_x_velocity_threshold: 0.295           
@@ -109,21 +114,21 @@ controller_server:
       stateful: True
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
-      desired_linear_vel: 0.30
+      desired_linear_vel: 0.60      # PWM=1500+100*v -> 1560，必须 >=0.60 才出底盘死区
       lookahead_dist: 0.55
       min_lookahead_dist: 0.40                          
       max_lookahead_dist: 0.80                          
       lookahead_time: 1.0    
       # 最大角速度                          
       rotate_to_heading_angular_vel: 0.5              #如果使用旋转至航向，则这是要使用的角速度。
-      transform_tolerance: 0.1                         #TF 变换容差
+      transform_tolerance: 0.5                         #TF 变换容差（乱序帧多，放宽）
       use_velocity_scaled_lookahead_dist: false       #关闭基于 RF2O 瞬时速度的动态前视，避免前视距离跳变
-      min_approach_linear_velocity: 0.20               # 接近目标时应用的最小速度阈值
+      min_approach_linear_velocity: 0.60               # 接近目标时应用的最小速度阈值（不低于死区）
       approach_velocity_scaling_dist: 0.3   #越大，越早开始接近目标减速            # 距离变换路径末端的积分距离，在此距离处开始应用速度缩放。
       #注意：默认为代价地图的前向范围减去一个代价地图单元长度。
-      use_collision_detection: false                    #是否启用碰撞检测。
+      use_collision_detection: true                     #是否启用碰撞检测。
 
-      max_allowed_time_to_collision_up_to_carrot: 1.0  #use_collision_detection为真，投射速度命令以检查碰撞的时间true。它被限制为所选前瞻距离的最大距离。
+      max_allowed_time_to_collision_up_to_carrot: 2.0  #use_collision_detection为真，投射速度命令以检查碰撞的时间true。它被限制为所选前瞻距离的最大距离。
       
       use_regulated_linear_velocity_scaling: true      #是否使用受控的曲率特征
       # 拐弯要减速
@@ -131,7 +136,7 @@ controller_server:
 
       regulated_linear_scaling_min_radius: 0.4         #触发调节功能的转弯半径。请记住，转弯越急，半径就越小
 
-      regulated_linear_scaling_min_speed: 0.15         #低于此速度车辆动力不足，转弯也保持可行驶速度
+      regulated_linear_scaling_min_speed: 0.60         #低于此速度车辆动力不足，转弯也保持可行驶速度（不低于死区）
       # 车先转向，再出发
       use_rotate_to_heading: false                      # 使用完整规划器时是否启用旋转到粗略航向和目标方向。
       rotate_to_heading_min_angle: 0.785               #use_rotate_to_heading如果启用，则路径方向和起始机器人方向之间的差异将触发原地旋转。
@@ -160,6 +165,7 @@ local_costmap:
     ros__parameters:
       update_frequency: 5.0   #降低小车端负载，仍满足局部避障
       publish_frequency: 2.0  #RViz 显示无需按雷达频率发布
+      transform_tolerance: 0.8  #容忍 RF2O 的 TF 到达延迟
       global_frame: odom               # RF2O 局部里程计坐标系
       robot_base_frame: base_footprint #机器人底座框架
       use_sim_time: False  #仿真时间
@@ -175,9 +181,11 @@ local_costmap:
         plugin: "nav2_costmap_2d::InflationLayer"  #膨胀层插件。
         cost_scaling_factor: 10.0                   #成本缩放因子，决定障碍物成本随距离的递减速度。
         # inflation_radius: 0.45                     #膨胀半径
-        inflation_radius: 0.28                     #膨胀半径
+        inflation_radius: 0.35                     #膨胀半径（车体内切 0.19，留足余量）
       voxel_layer:
+        transform_tolerance: 0.8
         plugin: "nav2_costmap_2d::VoxelLayer"      #体素层插件。
+        tf_filter_tolerance: 0.8      #体素层插件。
         enabled: True
         publish_voxel_map: True
         origin_z: 0.0                              #体素地图的起始Z坐标
@@ -210,6 +218,7 @@ global_costmap:
     ros__parameters:
       update_frequency: 1.0              #静态全局地图无需高频重算
       publish_frequency: 1.0             #降低无编码器平台的 CPU 负载
+      transform_tolerance: 0.8           #容忍 RF2O 的 TF 到达延迟
       global_frame: map                 #全局框架
       robot_base_frame: base_footprint  #机器人底座框架
       use_sim_time: False               #仿真时间 
@@ -221,7 +230,9 @@ global_costmap:
       track_unknown_space: true
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"] #插件包括：{“静态层”，“障碍层”，“膨胀层”}
       obstacle_layer:  #障碍层参数
+        transform_tolerance: 0.8
         plugin: "nav2_costmap_2d::ObstacleLayer" #障碍层插件
+        tf_filter_tolerance: 0.8 #障碍层插件
         enabled: True
         observation_sources: scan                  #观测源
         scan:
@@ -241,7 +252,7 @@ global_costmap:
         plugin: "nav2_costmap_2d::InflationLayer"  #膨胀层插件
         cost_scaling_factor: 10.0                   #成本缩放因子，决定障碍物成本随距离的递减速度。
         # inflation_radius: 0.65                     #膨胀半径
-        inflation_radius: 0.18                     #膨胀半径
+        inflation_radius: 0.35                     #膨胀半径（同上，全局也放大）
       always_send_full_costmap: True               #是否每次更新时都发送完整的成本图，而不是更新
   global_costmap_client:
     ros__parameters:
@@ -333,11 +344,11 @@ velocity_smoother:
     scale_velocities: False
     feedback: "OPEN_LOOP"
 
-    max_velocity: [0.35, 0.0, 2.5]
-    min_velocity: [-0.35, 0.0, -2.5]
+    max_velocity: [0.60, 0.0, 1.10]   # z 上限：280*1.10=1808 < 舵机机械 1911
+    min_velocity: [-0.60, 0.0, -1.10]
 
-    max_accel: [2.5, 0.0, 3.2]
-    max_decel: [-2.5, 0.0, -3.2]
+    max_accel: [2.0, 0.0, 1.5]      # 限制舵机变化率，去掉左右猛甩
+    max_decel: [-2.0, 0.0, -1.5]
 
     odom_topic: /odom_rf2o
     odom_duration: 0.1

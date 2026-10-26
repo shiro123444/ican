@@ -36,8 +36,8 @@ amcl:
     sigma_hit: 0.2                 #模型的 z_hit 部分中使用的高斯模型的标准差
     tf_broadcast: true              #将其设置为 false 以防止 amcl 发布全局框架和里程计框架之间的变换
     transform_tolerance: 1.5        #发布转换的容差（>= scan_delay 0.15，留足 RF2O 的 TF 延迟）
-    update_min_a: 0.06              #执行过滤器更新之前需要进行旋转运动。
-    update_min_d: 0.025             #执行过滤器更新之前需要进行平移运动
+    update_min_a: 0.0               #0=每帧都更新，保证车静止时 map->odom 也在刷新
+    update_min_d: 0.0               #0=每帧都更新，避免静止时 TF 时间戳越拖越旧
     z_hit: 0.7
     z_rand: 0.059
     z_short: 0.24
@@ -67,13 +67,14 @@ amcl_rclcpp_node:
 bt_navigator:
   ros__parameters:
     use_sim_time: False
-    transform_tolerance: 0.1 #变换容差
+    transform_tolerance: 0.5        #变换容差（乱序帧多，放宽）
+    default_nav_to_pose_bt_xml: /home/bianbu/racecar/src/racecar/config/nav_to_pose_no_recovery.xml
     goal_reached_tol: 0.6 #接受姿势作为目标的容忍度(m)
     global_frame: map
     robot_base_frame: base_footprint
     odom_topic: /odom_rf2o
-    bt_loop_duration: 10        #BT 执行每次迭代的持续时间（以毫秒为单位
-    default_server_timeout: 20  #BT 操作节点等待操作服务器确认时的默认超时值（以毫秒为单位）
+    bt_loop_duration: 50        #BT 执行每次迭代的持续时间（以毫秒为单位
+    default_server_timeout: 2000  #BT 操作节点等待操作服务器确认时的默认超时值（以毫秒为单位）
     
     error_code_names:
     - compute_path_error_code 
@@ -89,7 +90,8 @@ bt_navigator_rclcpp_node:
 controller_server:
   ros__parameters:
     use_sim_time: True
-    controller_frequency: 20.0                
+    controller_frequency: 20.0
+    failure_tolerance: 0.5
     # 这是里程计测量死区，不是底盘最低动力；RF2O 小速度不能被直接清零
     min_x_velocity_threshold: 0.01
     # min_x_velocity_threshold: 0.295           
@@ -181,7 +183,9 @@ local_costmap:
         # inflation_radius: 0.45                     #膨胀半径
         inflation_radius: 0.28                     #膨胀半径
       voxel_layer:
+        transform_tolerance: 0.8
         plugin: "nav2_costmap_2d::VoxelLayer"      #体素层插件。
+        tf_filter_tolerance: 0.8      #体素层插件。
         enabled: True
         publish_voxel_map: True
         origin_z: 0.0                              #体素地图的起始Z坐标
@@ -226,7 +230,9 @@ global_costmap:
       track_unknown_space: true
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"] #插件包括：{“静态层”，“障碍层”，“膨胀层”}
       obstacle_layer:  #障碍层参数
+        transform_tolerance: 0.8
         plugin: "nav2_costmap_2d::ObstacleLayer" #障碍层插件
+        tf_filter_tolerance: 0.8 #障碍层插件
         enabled: True
         observation_sources: scan                  #观测源
         scan:

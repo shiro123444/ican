@@ -9,7 +9,7 @@
   * 车不能原地转：`v=0` 时打舵不会改变 yaw；所有转弯都靠前进弧线。
 
 约定：
-  * steer 单位 = `/car_cmd_vel.angular.z`，范围 ±steer_cmd_max（默认 0.77）
+  * steer 单位 = `/car_cmd_vel.angular.z`，范围 ±steer_cmd_max（默认 1.47，增益 280）
   * κ 单位 = 1/m，K 单位 = (1/m) / steer
   * x/y/yaw 用 map 坐标系，yaw 逆时针为正
 """
@@ -22,23 +22,23 @@ DEFAULT_PARAMS = os.path.join(HERE, "car_params.json")
 
 PARAM_DEFAULTS = {
     "wheelbase_m": 0.26,
-    "steer_cmd_max": 0.77,
+    "steer_cmd_max": 1.47,
     "steer_sign": 1,
     "steer_angle_max_deg": 22.0,
     "steer_angle_design_deg": 18.0,
-    "curvature_per_cmd": 1.6229755056588724,
-    "curvature_per_cmd_estimate": 2.0181130161596244,
-    "max_curvature": 1.2496911393573318,
-    "min_radius_m": 0.800197719665566,
+    "curvature_per_cmd": 0.8501300267736952,
+    "curvature_per_cmd_estimate": 1.0571068179883747,
+    "max_curvature": 1.249691139357332,
+    "min_radius_m": 0.8001977196655659,
     "max_lateral_accel": 0.40,
     "max_decel": 0.50,
-    "v_cruise": 0.15,
-    "v_max": 0.20,
-    "v_min": 0.12,
-    "lookahead_min_m": 0.25,
-    "lookahead_max_m": 0.60,
-    "lookahead_k_s": 1.5,
-    "alpha_deadband_deg": 0.0,
+    "v_cruise": 0.52,
+    "v_max": 0.55,
+    "v_min": 0.45,
+    "lookahead_min_m": 0.50,
+    "lookahead_max_m": 0.80,
+    "lookahead_k_s": 0.8,
+    "alpha_deadband_deg": 6.0,
     "steer_gain": 1.0,
     "steer_rate_max": 2.5,
     "brake_enable": True,
@@ -99,7 +99,7 @@ def rmin_from_delta(wheelbase_m, delta_deg):
     return float(wheelbase_m) / math.tan(math.radians(float(delta_deg)))
 
 
-def k_from_delta(wheelbase_m, delta_deg, steer_cmd_max=0.77):
+def k_from_delta(wheelbase_m, delta_deg, steer_cmd_max=1.47):
     """满舵角 δmax 对应的 K = tan(δmax) / (L · steer_cmd_max)。"""
     return math.tan(math.radians(float(delta_deg))) / (
         float(wheelbase_m) * float(steer_cmd_max))
