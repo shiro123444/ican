@@ -22,6 +22,7 @@
   --warn:#dd8629; --warn-bg:#fef5e7; --warn-ink:#8a5a13;
   --danger:#ef4444; --danger-bg:#fef2f2; --danger-ink:#a11f1f;
   --r-xs:8px; --r-sm:10px; --r-md:14px; --r-lg:16px; --r-pill:999px;
+  --sel-arrow:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2381858c' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   --sh1:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.05);
   --sh2:0 4px 16px rgba(16,24,40,.07),0 1px 3px rgba(16,24,40,.05);
   --shpop:0 0 1px rgba(0,0,0,.2),0 12px 32px rgba(0,0,0,.10);
@@ -39,6 +40,7 @@ html[data-theme="dark"]{
   --danger:#f25a5a; --danger-bg:#2a1a1a; --danger-ink:#f3a3a3;
   --sh1:0 1px 2px rgba(0,0,0,.4); --sh2:0 6px 20px rgba(0,0,0,.45);
   --shpop:0 0 1px rgba(0,0,0,.55),0 16px 40px rgba(0,0,0,.5);
+  --sel-arrow:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a7acb3' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 }
 *,*::before,*::after{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -53,7 +55,7 @@ code,pre{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace}
 .ptitle{font-size:12.5px;font-weight:600;color:var(--ink-2);margin-bottom:8px}
 .pfield{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--ink-3);margin:5px 0}
 .pfield span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pfield input{width:100px;padding:3px 7px;font-size:12.5px;border-radius:var(--r-xs);border:1px solid var(--line-2);background:var(--bg-elev);color:var(--ink)}
+.pgroup .pfield input{height:28px;width:100px;padding:0 7px;font-size:12.5px;border-radius:var(--r-xs);border:1px solid var(--line-2);background:var(--bg-elev);color:var(--ink)}
 .toast{position:fixed;left:50%;bottom:86px;transform:translateX(-50%);z-index:99;
   max-width:min(600px,92vw);padding:11px 16px;border-radius:var(--r-md);font-size:13px;
   background:var(--primary);color:var(--on-primary);box-shadow:var(--shpop);white-space:pre-wrap}
@@ -135,14 +137,43 @@ button{font:inherit}
 .tag.bad{background:var(--danger-bg);color:var(--danger-ink)}
 .tag.blue{background:var(--business-soft);color:var(--business-ink)}
 
-/* 输入 */
+/* 输入：文本框 / 数字框 / 下拉统一外观（.field / .qcin / .termInput 可各自覆盖尺寸） */
+input[type=text],input[type=number],input[type=password],input[type=search],
+input[type=email],input[type=url],input[type=tel],input:not([type]),textarea{
+  height:34px;padding:0 10px;border-radius:var(--r-sm);
+  border:1px solid var(--line-2);background:var(--bg-elev);color:var(--ink);
+  font:inherit;font-size:13px;min-width:0;vertical-align:middle;
+  transition:border-color .15s ease,box-shadow .15s ease,background-color .15s ease;
+}
+textarea{height:auto;padding:9px 10px;line-height:1.55;resize:vertical}
+input[type=text]:hover,input[type=number]:hover,input[type=password]:hover,input[type=search]:hover,
+input[type=email]:hover,input[type=url]:hover,input[type=tel]:hover,input:not([type]):hover,textarea:hover{
+  border-color:var(--ink-4)}
+input[type=text]:focus,input[type=number]:focus,input[type=password]:focus,input[type=search]:focus,
+input[type=email]:focus,input[type=url]:focus,input[type=tel]:focus,input:not([type]):focus,textarea:focus{
+  outline:none;border-color:var(--business);box-shadow:0 0 0 3px var(--business-soft);
+  background:var(--bg-elev)}
+input[type=text]:disabled,input[type=number]:disabled,input[type=password]:disabled,
+input[type=search]:disabled,input:not([type]):disabled,textarea:disabled{
+  opacity:.55;cursor:not-allowed;background:var(--bg-card-2)}
+input[type=number]{padding-left:9px;padding-right:8px}
+::placeholder{color:var(--ink-4);opacity:1}
 input[type=range]{-webkit-appearance:none;appearance:none;height:4px;border-radius:99px;
   background:var(--line-2);outline:none;width:200px}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;
   background:var(--primary);cursor:pointer;border:0}
 input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radius:50%;background:var(--primary);cursor:pointer}
-select{height:34px;padding:0 10px;border:0;border-radius:var(--r-sm);background:var(--bg-card-2);
-  color:var(--ink);font:inherit;font-size:13px}
+select{height:34px;padding:0 32px 0 10px;border:1px solid var(--line-2);border-radius:var(--r-sm);
+  background-color:var(--bg-elev);color:var(--ink);font:inherit;font-size:13px;cursor:pointer;
+  -webkit-appearance:none;appearance:none;background-image:var(--sel-arrow);
+  background-repeat:no-repeat;background-position:right 10px center;
+  transition:border-color .15s ease,box-shadow .15s ease,background-color .15s ease}
+select:hover{border-color:var(--ink-4)}
+select:focus{outline:none;border-color:var(--business);box-shadow:0 0 0 3px var(--business-soft)}
+select:disabled{opacity:.55;cursor:not-allowed}
+select.qcin{height:32px;padding:0 28px 0 8px;border-radius:6px;font-size:12.5px;
+  background-image:var(--sel-arrow);background-repeat:no-repeat;
+  background-position:right 8px center;background-color:var(--bg-elev)}
 pre.log{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-sm);padding:12px;
   max-height:340px;overflow:auto;font-size:12.5px;white-space:pre-wrap;word-break:break-all;margin:10px 0 0}
 
@@ -196,8 +227,7 @@ input[type=checkbox]:not(.sw):disabled{opacity:.45;cursor:default}
 #mapstack{width:100%;position:relative}
 #mapcv{position:absolute;inset:0;width:100%;height:100%;display:none;touch-action:none}
 .field{display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--ink-3)}
-.field input,.field select{height:32px;padding:0 8px;border-radius:var(--r-xs);
-  border:1px solid var(--line-2);background:var(--bg-elev);color:var(--ink);font-size:13px}
+.field input,.field select{width:100%}
 .tel{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px}
 .tel>div{background:var(--bg-card-2);border-radius:var(--r-sm);padding:8px 10px;
   display:flex;flex-direction:column;gap:3px}
@@ -468,7 +498,7 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
 .termTip .tdesc{color:var(--ink-3);margin-top:5px;white-space:pre-wrap}
 .termPreview{background:#0f1115;color:#e6e6e6;border-radius:8px;padding:10px 12px;margin:10px 0;
   font-size:12.5px;white-space:pre-wrap;word-break:break-all}
-.qcin{height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--line-2);
+input.qcin{height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--line-2);
   background:var(--bg-elev);color:var(--ink);font-size:12.5px;min-width:0}
 .qcin.mono{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace}
 .qcGroup{border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px}
@@ -1277,7 +1307,7 @@ details.fold.inner .foldbody{padding:12px 14px 14px}
               <label class="mut">距离 <input type="number" id="guardDist" step="0.1" min="0.25" max="3" value="0.8" style="width:72px"> m</label>
               <label class="mut">角度 ±<input type="number" id="guardAngle" step="5" min="5" max="90" value="35" style="width:64px"> °</label>
               <label class="mut">雷达朝向
-                <select id="guardYaw" style="padding:3px 6px">
+                <select id="guardYaw">
                   <option value="0">0°（0°=车头）</option>
                   <option value="180">180°（装反了：0°=车尾）</option>
                   <option value="90">90°</option>
