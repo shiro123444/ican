@@ -600,6 +600,222 @@ input.qcin{height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--li
   .recOps{flex-wrap:wrap}
   .recOps .btn{padding:6px 10px;font-size:14px}
 }
+
+/* ===== 动作库 / 时间线 ===== */
+:root{
+  --rec-fwd:#3964fe; --rec-fwd-soft:#e9efff; --rec-fwd-ink:#fff;
+  --rec-back:#dd8629; --rec-back-soft:#fdf1e2; --rec-back-ink:#3b2408;
+  --rec-steer:#8b5cf6; --rec-steer-soft:#f2ecff; --rec-steer-ink:#fff;
+  --rec-gap:rgba(127,127,127,.14);
+}
+html[data-theme="dark"]{
+  --rec-fwd:#679efe; --rec-fwd-soft:#1a2130; --rec-fwd-ink:#0d1526;
+  --rec-back:#f7ad31; --rec-back-soft:#2a2318; --rec-back-ink:#20160a;
+  --rec-steer:#a78bfa; --rec-steer-soft:#241d36; --rec-steer-ink:#160f28;
+  --rec-gap:rgba(255,255,255,.10);
+}
+.macroGrid{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:14px;margin-top:14px;align-items:start}
+.macroSide{position:sticky;top:calc(var(--top-h) + 12px);max-height:calc(100vh - var(--top-h) - 24px);overflow:auto}
+.macroSide .sep{display:none}
+.macroPreviewSeg button{font-size:12px}
+.macroStory{display:flex;gap:8px;overflow-x:auto;padding:12px 2px 6px;scrollbar-width:thin}
+.storyTile{flex:none;min-width:104px;border:1px solid var(--line);border-radius:10px;
+  background:var(--bg-card-2);padding:8px 9px;text-align:left;color:var(--ink);
+  font:inherit;font-size:12px;cursor:pointer;position:relative}
+.storyTile:hover{background:var(--hover)}
+.storyTile.sel{outline:2px solid var(--business);outline-offset:1px}
+.storyTile.out{opacity:.38}
+.storyTile b{display:flex;align-items:center;gap:5px;font-size:12.5px}
+.storyTile .sDir{font-size:15px;line-height:1}
+.storyTile .sMeta{display:block;color:var(--ink-3);font-size:11px;margin-top:2px;white-space:nowrap}
+.storyTile.dir-fwd{border-left:3px solid var(--rec-fwd)}
+.storyTile.dir-back{border-left:3px solid var(--rec-back)}
+.storyTile.dir-steer{border-left:3px solid var(--rec-steer)}
+.storyGap{flex:none;align-self:stretch;min-width:40px;display:flex;align-items:center;justify-content:center;
+  border-radius:8px;background:repeating-linear-gradient(135deg,var(--rec-gap) 0 4px,transparent 4px 8px);
+  color:var(--ink-3);font-size:11px;cursor:pointer}
+.storyGap:hover{color:var(--ink)}
+.storyGap.out{opacity:.3}
+.macroTimeline{border:1px solid var(--line);border-radius:12px;background:var(--bg-card-2);
+  padding:8px 10px 10px;margin-top:10px}
+.tlScroll{overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.tlInner{position:relative;min-width:100%}
+.tlRuler{position:relative;height:20px;margin:0 0 2px;border-bottom:1px solid var(--line)}
+.tlTick{position:absolute;top:0;bottom:0;border-left:1px solid var(--line-2);color:var(--ink-4);
+  font-size:10.5px;padding-left:3px;white-space:nowrap}
+.tlStrip{position:relative;height:38px;border-radius:8px;background:var(--bg-card);overflow:hidden}
+.tlBlock{position:absolute;top:0;bottom:0;overflow:hidden;border-radius:5px;border:0;
+  display:flex;align-items:center;gap:4px;padding:0 5px;color:var(--rec-fwd-ink);
+  font:inherit;font-size:10.5px;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:2;
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.06);transition:filter .12s ease,opacity .12s ease}
+.tlBlock.dir-fwd{background:var(--rec-fwd)}
+.tlBlock.dir-back{background:var(--rec-back);color:var(--rec-back-ink)}
+.tlBlock.dir-steer{background:var(--rec-steer);color:var(--rec-steer-ink)}
+.tlBlock:hover{filter:brightness(1.08)}
+.tlBlock.sel{outline:2px solid var(--ink);outline-offset:-2px;z-index:4}
+.tlBlock.out{opacity:.25}
+.tlBlock.run{box-shadow:inset 0 0 0 2px #fff,0 0 0 2px var(--danger);z-index:5}
+.tlBlock .tbNum{font-weight:700;font-size:10px;opacity:.9}
+.tlBlock .tbTxt{overflow:hidden;text-overflow:ellipsis}
+.tlGap{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,var(--rec-gap) 0 5px,transparent 5px 10px);
+  color:var(--ink-3);font-size:10px;display:flex;align-items:center;justify-content:center;overflow:hidden;
+  cursor:pointer;z-index:1}
+.tlGap:hover{background:repeating-linear-gradient(135deg,var(--line-2) 0 5px,transparent 5px 10px)}
+.tlHead{position:absolute;top:0;bottom:0;width:2px;background:var(--danger);z-index:6;pointer-events:none;
+  box-shadow:0 0 0 1px rgba(255,255,255,.5)}
+.tlHead::before{content:"";position:absolute;top:-1px;left:-4px;border:5px solid transparent;border-top-color:var(--danger)}
+.tlLanes{margin-top:6px}
+.tlLane{position:relative;height:44px;border-radius:8px;background:var(--bg-card);overflow:hidden;margin-top:4px}
+.tlLaneLabel{position:absolute;left:6px;top:3px;z-index:2;font-size:10px;color:var(--ink-4)}
+.tlLaneMax{position:absolute;right:6px;top:3px;z-index:2;font-size:10px;color:var(--ink-4)}
+.macroTimeline.compact{padding:6px 8px;margin-top:8px}
+.macroTimeline.compact .tlRuler,.macroTimeline.compact .tlLanes{display:none}
+.macroTimeline.compact .tlStrip{height:32px}
+.tlLaneSvg{position:absolute;inset:0;width:100%;height:100%}
+.tlLaneSvg text{font-size:9px;fill:var(--ink-4)}
+.tlLegend{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-3);margin-top:8px}
+.tlLegend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.tlLegend .lg-gap{background:repeating-linear-gradient(135deg,var(--rec-gap) 0 3px,transparent 3px 6px);
+  border:1px solid var(--line-2)}
+.macroTimeInfo{font-size:12px;color:var(--ink-3)}
+.macroSide .card{background:transparent;padding:0}
+.inspHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.inspHead b{font-size:14px}
+.inspCar{display:flex;align-items:center;gap:10px;background:var(--bg-card-2);border-radius:10px;
+  padding:8px 10px;margin-top:10px}
+.inspCar svg{width:118px;height:68px;flex:none}
+.inspCar .icTxt{font-size:11.5px;color:var(--ink-3);line-height:1.5}
+.inspCar .icTxt b{display:block;color:var(--ink);font-size:13px}
+.inspGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.inspGrid .wide{grid-column:1/-1}
+.inspField{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:var(--ink-3)}
+.inspField .row{gap:6px;margin:0}
+.inspField input[type=number]{width:72px}
+.inspField input[type=range]{width:100%}
+.inspQuick{display:flex;gap:4px;flex-wrap:wrap;margin-top:2px}
+.inspQuick .btn{padding:1px 6px;min-height:0;font-size:11.5px}
+.inspActs{display:flex;gap:5px;flex-wrap:wrap;margin-top:10px}
+.inspActs .btn{padding:5px 8px;font-size:12px}
+.inspEmpty{padding:20px 6px;text-align:center;color:var(--ink-3);font-size:12.5px}
+.recBulkBar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:8px 10px;
+  background:var(--business-soft);border-radius:10px;font-size:12px}
+.recBulkBar input[type=number]{width:64px}
+.recRowNum{display:flex;flex-direction:column;line-height:1.15}
+.recRowNum .mut{font-size:10px}
+.recDrag{cursor:grab;color:var(--ink-4);user-select:none;font-size:13px;letter-spacing:-2px}
+.recWarnDot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--warn);margin-left:4px;
+  vertical-align:2px}
+.recWarnDot.bad{background:var(--danger)}
+#recTable{min-width:720px}
+#recTable.multi .r-selCell{display:table-cell}
+#recTable .r-selCell{display:none;width:22px}
+#recTable th.r-selCell{display:none}
+#recTable.multi th.r-selCell{display:table-cell}
+#recTable th,#recTable td{padding:3px 4px}
+#recTable input[type=number]{width:58px;-moz-appearance:textfield}
+#recTable input[type=number]::-webkit-inner-spin-button,
+#recTable input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+#recTable input[type=range]{width:72px}
+#recTable .recOps{gap:1px}
+#recTable .recOps .btn{padding:1px 3px;font-size:10.5px}
+.recSpeedCell{display:flex;flex-direction:column;gap:2px;align-items:flex-start}
+.recSpeedCell .recSpeedHint{min-width:0;font-size:10.5px}
+.recSteerCell{display:flex;flex-direction:column;gap:1px;align-items:flex-start}
+.recSteerCell input[type=range]{width:76px}
+#recTable tr.dragOver td{border-top:2px solid var(--business)}
+#recTable tr.recRun td{background:var(--business-soft)}
+#recTable .recOps{flex-wrap:nowrap}
+#recTable .recOps .btn{padding:1px 5px;font-size:12px}
+.runPanel{font-size:12.5px}
+.runTop{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.runTop h3{font-size:14px;margin:0}
+.runChips{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+.runChips .tag{font-size:11px;padding:1px 7px}
+.runSummary{background:var(--bg-card-2);border-radius:10px;padding:8px 10px;margin-top:8px;
+  font-size:12px;color:var(--ink-2);line-height:1.6}
+.runSummary b{color:var(--ink)}
+.runWarnList{margin-top:8px;font-size:11.5px;color:var(--warn-ink);max-height:110px;overflow:auto}
+.runWarnList div{padding:2px 0}
+.runCtl{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.runCtl .btn{padding:5px 8px;font-size:12px}
+.runCtl select,.runCtl input[type=number]{height:28px;font-size:12px}
+.runPrimary{width:100%;margin-top:10px;justify-content:center;min-height:42px;font-size:13.5px}
+.runPrimary:disabled{opacity:.55;cursor:default}
+.runPrimary:not(:disabled){background:var(--danger);color:#fff;border:0}
+.recHoldBtn{background:var(--danger);color:#fff}
+#recStartHold:not(:disabled){background:var(--danger);color:#fff}
+#recStartHold:disabled{background:var(--danger-bg);color:var(--danger-ink);opacity:.75}
+#replayBanner .btn.danger,.recTransport .btn.danger,#recStopBtn{background:var(--danger);color:#fff}
+.recDialogSheet #recDialogOk.danger{background:var(--danger);color:#fff}
+.runHint{font-size:11.5px;color:var(--ink-3);margin-top:6px}
+.recTransport{margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:9px 10px;background:var(--bg-card-2)}
+.recTbar{height:5px;border-radius:3px;background:var(--line);overflow:hidden;margin:7px 0}
+.recTbar>i{display:block;height:100%;width:0;background:var(--business);border-radius:3px;transition:width .25s linear}
+.recTrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px}
+.recTrow .sp{flex:1}
+.recLastRun{font-size:11.5px;color:var(--ink-3);margin-top:6px}
+.recDrivePreview{margin-top:10px}
+.recDriveMeta{display:block;font-size:12px;color:var(--ink-3);line-height:1.7}
+.recDriveMeta b{color:var(--ink)}
+.recDriveQuick{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.recJitterTxt{font-size:11.5px;color:var(--ink-3)}
+.recJitterTxt b{color:var(--ink-2)}
+.recHoldBtn{position:relative;overflow:hidden;min-width:150px;touch-action:none}
+#recStartModal,#recConfirmModal{z-index:1010}
+.recHoldFill{position:absolute;left:0;top:0;bottom:0;width:0;background:rgba(255,255,255,.26);pointer-events:none}
+.recStartSheet{max-width:620px}
+.recStartSummary{background:var(--bg-card-2);border-radius:10px;padding:10px 12px;margin-top:10px;font-size:12.5px;line-height:1.65}
+.recStartSummary b{color:var(--ink)}
+.recStartWarn{color:var(--warn-ink);font-size:12px;margin-top:8px;max-height:100px;overflow:auto}
+.recStartWarn div{padding:1px 0}
+.recHoldWrap{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.recHoldWrap .sp{flex:1}
+.recHoldBar{height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin-top:8px;display:none}
+.recHoldBar>i{display:block;height:100%;width:0;background:var(--danger)}
+.recDialogSheet{max-width:520px}
+.recDialogBody{font-size:13px;line-height:1.7;margin-top:10px;color:var(--ink-2)}
+.recDialogBody b{color:var(--ink)}
+.recDialogNote{background:var(--warn-bg);color:var(--warn-ink);border-radius:10px;padding:9px 11px;margin-top:10px;font-size:12.5px}
+.recDialogActs{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+@media(max-width:1500px){
+  .macroGrid{grid-template-columns:minmax(0,1fr) 330px}
+}
+@media(max-width:1300px){
+  .macroGrid{grid-template-columns:1fr}
+  .macroSide{position:static;max-height:none;overflow:visible}
+  .macroSide .sep{display:block}
+}
+@media(max-width:760px){
+  .macroGrid{display:block}
+  .macroSide{position:fixed;left:0;right:0;bottom:0;top:auto;z-index:1001;background:var(--bg);
+    border-radius:18px 18px 0 0;box-shadow:var(--shpop);padding:14px 14px calc(16px + env(safe-area-inset-bottom));
+    max-height:86vh;overflow:auto;transform:translateY(106%);transition:transform .22s ease;display:block}
+  .macroSide.on{transform:none}
+  #macroScrim{position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.4);display:none}
+  #macroScrim.on{display:block}
+  .macroSide #macroSheetHead{display:flex!important}
+  .macroSide .sep{display:block}
+  .inspGrid{grid-template-columns:1fr}
+  .inspGrid .wide{grid-column:auto}
+  .tlLane{height:38px}
+  .tlStrip{height:34px}
+  .storyTile{min-width:96px}
+  #recTable{min-width:0}
+  #recTable thead{display:none}
+  #recTable,#recTable tbody,#recTable tr,#recTable td{display:block;width:auto}
+  #recTable tr{border:1px solid var(--line);border-radius:10px;margin:0 0 10px;padding:8px 10px;background:var(--bg-card-2)}
+  #recTable .r-selCell{display:none!important}
+  #recTable.multi .r-selCell{display:flex!important}
+  #recTable td{border:0;padding:4px 0;white-space:normal;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  #recTable td::before{content:attr(data-label);color:var(--ink-3);font-size:12px;min-width:56px;flex:none}
+  #recTable td[data-label="操作"]{padding-top:8px;border-top:1px dashed var(--line)}
+  #recTable td[data-label="操作"]::before{display:none}
+  #recTable td[data-label="拖"]{display:none!important}
+  #recTable .recOps{flex-wrap:wrap}
+  #recTable .recOps .btn{padding:5px 9px;font-size:13px}
+  .recDriveQuick .btn{flex:1 1 auto}
+  .macroTimeInfo{font-size:11.5px}
+}
 </style>
 </head>
 <body>
@@ -608,6 +824,7 @@ input.qcin{height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--li
   <symbol id="i-steer" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.2"/><path d="M12 14.2V21M4.2 12h5.6M14.2 12h5.6"/></g></symbol>
   <symbol id="i-car" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15.5h16"/><path d="M5.5 15.5l1.6-4.8A2 2 0 0 1 9 9.3h6a2 2 0 0 1 1.9 1.4l1.6 4.8"/><circle cx="7" cy="17.5" r="1.4"/><circle cx="17" cy="17.5" r="1.4"/></g></symbol>
   <symbol id="i-map" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></g></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18c3.5 0 4.5-12 8-12s4.5 12 8 12"/><circle cx="4" cy="18" r="1.6"/><circle cx="12" cy="6" r="1.6"/><circle cx="20" cy="18" r="1.6"/></g></symbol>
   <symbol id="i-camera" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></g></symbol>
   <symbol id="i-flag" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4M5 4h11l-1.8 4L16 12H5"/></g></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 10h8M8 14h5"/></g></symbol>
@@ -633,6 +850,7 @@ input.qcin{height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--li
     <nav class="nav" id="nav">
       <button data-t="dash" class="on"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 13a8 8 0 0 1 16 0"/><path d="M12 13l4-3"/><path d="M3 17h18"/><circle cx="12" cy="13" r="1.4" fill="currentColor" stroke="none"/></svg>仪表盘</button>
       <button data-t="drive"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.4"/><path d="M12 3v4M4.5 16.5l3.6-2M19.5 16.5l-3.6-2"/></svg>遥控</button>
+      <button data-t="macro"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 18c3.5 0 4.5-12 8-12s4.5 12 8 12"/><circle cx="4" cy="18" r="1.6"/><circle cx="12" cy="6" r="1.6"/><circle cx="20" cy="18" r="1.6"/></svg>动作库</button>
       <button data-t="cam"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/><circle cx="8" cy="10" r="1.2" fill="currentColor" stroke="none"/></svg>摄像头 · 感知</button>
       <button data-t="map"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg>地图 · 建图</button>
       <button data-t="viz"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.6"/></svg>可视化</button>
@@ -666,9 +884,12 @@ input.qcin{height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--li
       <button class="btn ghost sm" onclick="openCars()">切换车辆</button>
     </div>
     <div class="warnbox" id="replayBanner" style="display:none">
-      <span><span class="recDot"></span><b>回放中</b> · <span id="replayBannerTxt">—</span></span>
+      <span><span class="recDot"></span><b id="replayBannerTitle">回放中</b> · <span id="replayBannerTxt">—</span></span>
+      <div class="sp"></div>
+      <button class="btn ghost sm" id="replayBannerPause" onclick="recPause()">暂停</button>
+      <button class="btn ghost sm" id="replayBannerResume" onclick="recResume()" style="display:none">继续</button>
       <button class="btn danger sm" onclick="recStopRun()">停车</button>
-      <button class="btn ghost sm" onclick="go('drive')">去遥控页</button>
+      <button class="btn ghost sm" onclick="go('macro')">动作库</button>
     </div>
 
     <div class="content">
@@ -1198,10 +1419,11 @@ input.qcin{height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--li
 
         <div class="card" id="recCard" style="margin-top:14px">
           <div class="row wrap" style="align-items:center">
-            <h3 style="font-size:14px;margin:0">录制与回放</h3>
+            <h3 style="font-size:14px;margin:0">录制 · 动作</h3>
             <span class="tag" id="recVerTag">—</span>
             <div class="sp"></div>
             <span class="tag ok" id="recStateTag">空闲</span>
+            <button class="btn ghost sm" onclick="go('macro')">打开动作库</button>
           </div>
           <div class="warnbox" id="recOld" style="display:none;margin-top:10px">
             车端程序没有录制/回放接口。先在 PC 上跑 <code>pc\deploy.ps1 -Go</code> 并重启控制台。
@@ -1209,10 +1431,6 @@ input.qcin{height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--li
           <div class="warnbox" id="recSafetyHint" style="display:none;margin-top:10px">
             <span id="recSafetyText">安全锁开着：连续动作超过 1.5s 会被自动切断，长动作建议先关安全锁。</span>
             <button class="btn sm" onclick="setSafety(false)">去关安全锁</button>
-          </div>
-          <div class="mut" style="font-size:12.5px;margin-top:8px">
-            录的是<b>你下的命令</b>（PWM + 舵角 + 时长），回放按动作宏重演；避障、急停、看门狗仍然生效。
-            <b>不保证走回同一条轨迹</b>（打滑/电量/起步补偿都会改变实际距离）。
           </div>
           <div class="row wrap" style="margin-top:10px">
             <button class="btn" id="recStartBtn" onclick="recStart()">● 开始录制</button>
@@ -1222,77 +1440,28 @@ input.qcin{height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--li
             <label class="mut">名称 <input id="recName" placeholder="留空=时间戳" style="width:150px"></label>
           </div>
 
-          <details class="fold" id="foldRecList" style="margin-top:12px">
-            <summary>录制列表与动作编辑 <span class="mut" id="recListTip">—</span></summary>
-            <div class="foldbody">
-              <div class="row wrap">
-                <label class="mut">录制 <select id="recSel" onchange="recLoad()"></select></label>
-                <button class="btn ghost sm" onclick="recRefreshList()">刷新</button>
-                <button class="btn ghost sm" onclick="recDownload()">下载 JSON</button>
-                <button class="btn ghost sm" onclick="recDelete()">删除</button>
-                <div class="sp"></div>
-                <span class="mut" id="recInfo">—</span>
-              </div>
-              <div class="warnbox" id="recWarn" style="display:none;margin-top:10px"></div>
-              <div class="tablewrap" style="margin-top:10px">
-                <table class="proctable" id="recTable">
-                  <thead><tr>
-                    <th>#</th><th>前停顿</th><th>方向</th><th>速度 PWM</th>
-                    <th>参考</th><th>转向</th><th>时长</th><th>操作</th>
-                  </tr></thead>
-                  <tbody></tbody>
-                </table>
-              </div>
-              <div class="mut" style="font-size:11.5px;margin-top:4px">
-                ▶ 从此段开始跑 · ↑↓ 排序 · ⧉ 复制 · ✂ 拆分 · ✕ 删除
-              </div>
-              <div class="row wrap" style="margin-top:10px">
-                <button class="btn ghost sm" onclick="recAdd()">新增动作</button>
-                <button class="btn ghost sm" onclick="recBulkGap()">停顿压到 ≤3s</button>
-                <button class="btn ghost sm" onclick="recBulkSpeed()">偏低速度提到 60</button>
-                <button class="btn ghost sm" onclick="recResegment()">恢复原始分段</button>
-                <div class="sp"></div>
-                <span class="mut" id="recDirty">—</span>
-                <button class="btn sm" onclick="recSave()">保存编辑</button>
-                <button class="btn ghost sm" onclick="recDiscard()">放弃修改</button>
-              </div>
-              <div class="row wrap" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
-                <label class="mut">从 <input type="number" id="recFrom" min="1" value="1" style="width:64px"> 到 <input type="number" id="recTo" min="1" value="1" style="width:64px"></label>
-                <label class="mut">时长倍率 <input type="number" id="recScale" min="0.25" max="2" step="0.25" value="1" style="width:64px"></label>
-                <label class="row" style="gap:6px;cursor:pointer"><input type="checkbox" id="recIncludeGap"> 含起始停顿</label>
-                <div class="sp"></div>
-                <button class="btn ghost sm" onclick="recPreview()">试算</button>
-                <button class="btn sm" onclick="recRun(false)">整体运行</button>
-                <button class="btn sm" onclick="recRun(true)">运行选中段</button>
-              </div>
-              <div class="row wrap" style="margin-top:10px">
-                <label class="mut">遇障
-                  <select id="recOnBlock">
-                    <option value="pause">暂停，等人继续</option>
-                    <option value="abort">立即中止</option>
-                    <option value="auto">自动继续（清空 1s 后）</option>
-                  </select>
-                </label>
-                <label class="mut">断线
-                  <select id="recBeat">
-                    <option value="3">3s 自动停</option>
-                    <option value="5">5s 自动停</option>
-                    <option value="10">10s 自动停</option>
-                    <option value="0">继续跑完（不建议）</option>
-                  </select>
-                </label>
-                <span class="mut" style="font-size:12px">断线保护靠网页心跳；回放时保持页面在前台。</span>
-              </div>
-              <div class="warnbox" id="recRunWarn" style="display:none;margin-top:10px"></div>
-              <div class="row wrap" style="margin-top:10px">
-                <button class="btn danger" id="recRunStop" onclick="recStopRun()" style="display:none">■ 停止回放</button>
-                <button class="btn ghost sm" id="recRunPause" onclick="recPause()" style="display:none">暂停</button>
-                <button class="btn ghost sm" id="recRunResume" onclick="recResume()" style="display:none">继续</button>
-                <span class="mut num" id="recRunInfo">—</span>
-              </div>
-              <div class="sysbar" id="recRunBarWrap" style="display:none;margin-top:8px"><i id="recRunBar"></i></div>
-            </div>
-          </details>
+          <div class="row wrap" style="margin-top:10px">
+            <label class="mut">最近录制
+              <select id="recSelDrive" onchange="recLoadFrom(this)"></select>
+            </label>
+            <button class="btn ghost sm" onclick="recRefreshList()">刷新</button>
+            <span class="mut" id="recDriveInfo">—</span>
+            <div class="sp"></div>
+            <label class="switch" id="recJitterDriveWrap" title="短动作 <0.12s、短停顿 <0.20s 是否剔除">
+              <input type="checkbox" id="recJitterDrive" class="sw" onchange="recJitterToggle(this.checked,this)">
+              <span class="track"></span>
+              <span><b>剔除抖动</b> <span class="recJitterTxt" id="recJitterDriveTxt">—</span></span>
+            </label>
+          </div>
+
+          <div class="recDrivePreview" id="recDrivePreview">
+            <div class="recDriveMeta" id="recDriveMeta">—</div>
+            <div id="recDriveTimeline"></div>
+            <div class="runChips" id="recDriveChips"></div>
+          </div>
+
+          <div id="recDriveRunPanel"></div>
+          <div id="recDriveTransport"></div>
         </div>
 
         <details class="fold" id="foldGuard">
@@ -1452,6 +1621,141 @@ input.qcin{height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--li
             </p>
           </div>
         </details>
+      </section>
+
+      <!-- 动作库 -->
+      <section class="panel" id="p-macro">
+        <div class="card" id="macroHeader">
+          <div class="row wrap">
+            <h3 style="margin:0">动作库</h3>
+            <span class="tag" id="macroVerTag">—</span>
+            <span class="tag" id="macroStateTag">空闲</span>
+            <div class="sp"></div>
+            <button class="btn ghost sm" onclick="recRefreshList()">刷新列表</button>
+            <button class="btn sm" onclick="recOpenSheet(true)">运行 / 编辑</button>
+            <button class="btn ghost sm" onclick="go('drive')">去遥控页</button>
+          </div>
+          <div class="warnbox" id="macroOld" style="display:none;margin-top:10px">
+            车端程序没有录制/回放接口。先在 PC 上跑 <code>pc\deploy.ps1 -Go</code> 并重启控制台。
+          </div>
+          <div class="row wrap" style="margin-top:10px">
+            <label class="mut">录制 <select id="macroSel" onchange="recLoadFrom(this)"></select></label>
+            <span class="mut" id="macroInfo">—</span>
+            <div class="sp"></div>
+            <button class="btn ghost sm" id="macroDownloadBtn" onclick="recDownload()">下载 JSON</button>
+            <button class="btn ghost sm danger" id="macroDeleteBtn" onclick="recDelete()">删除</button>
+          </div>
+          <div class="row wrap" style="margin-top:10px">
+            <label class="switch" id="macroJitterWrap" title="短动作 <0.12s、短停顿 <0.20s 是否剔除">
+              <input type="checkbox" id="macroJitter" class="sw" onchange="recJitterToggle(this.checked,this)">
+              <span class="track"></span>
+              <span><b>剔除抖动</b> <span class="recJitterTxt" id="macroJitterTxt">—</span></span>
+            </label>
+            <div class="sp"></div>
+            <button class="btn ghost sm" id="macroUndo" onclick="recUndo()" disabled>撤销</button>
+            <button class="btn ghost sm" id="macroRedo" onclick="recRedo()" disabled>重做</button>
+            <span class="mut" id="macroDirty">—</span>
+            <button class="btn sm" id="macroSave" onclick="recSave()">保存编辑</button>
+            <button class="btn ghost sm" onclick="recDiscard()">放弃修改</button>
+            <button class="btn ghost sm" onclick="recResegment()">恢复原始分段</button>
+          </div>
+          <div class="row wrap" style="margin-top:8px">
+            <label class="field" style="flex:1;min-width:220px">备注
+              <input id="macroNotes" placeholder="可选：这组动作用途" onfocus="recBeginEdit()" oninput="recNotesChanged()" onchange="recCommitEdit()">
+            </label>
+            <span class="mut" id="macroSegNote"></span>
+          </div>
+          <div class="warnbox" id="macroWarn" style="display:none;margin-top:10px"></div>
+        </div>
+
+        <div class="card" id="macroPreviewCard" style="margin-top:14px">
+          <div class="row wrap">
+            <h3 style="font-size:14px;margin:0">预览</h3>
+            <span class="tag" id="macroPreviewTag">—</span>
+            <div class="sp"></div>
+            <div class="seg macroPreviewSeg" id="macroPreviewSeg">
+              <button data-view="both" class="on" onclick="recSetPreviewView('both')">同屏</button>
+              <button data-view="story" onclick="recSetPreviewView('story')">故事板</button>
+              <button data-view="timeline" onclick="recSetPreviewView('timeline')">时间轴</button>
+            </div>
+            <label class="mut">缩放 <input type="range" id="macroZoom" min="1" max="8" step="0.5" value="1" oninput="recSetZoom(this.value)"></label>
+            <button class="btn ghost sm" id="macroAnimBtn" onclick="recAnimToggle()">▶ 动画预览</button>
+            <select id="macroAnimRate" class="mut" onchange="recSetAnimRate(this.value)" title="动画速度">
+              <option value="1">1×</option><option value="2">2×</option><option value="4">4×</option>
+            </select>
+          </div>
+          <div class="mut" style="font-size:11.5px;margin-top:4px">
+            动画只走播放头，<b>不发任何遥控指令</b>；时间轴按当前范围/倍率显示。
+            点块选中，Shift 点块设为运行区间；手机上点行/点块会打开编辑面板。
+          </div>
+          <div id="macroStory" class="macroStory"></div>
+          <div id="macroTimeline" class="macroTimeline"></div>
+          <div class="row wrap" style="margin-top:8px">
+            <span class="macroTimeInfo" id="macroTimeInfo">—</span>
+            <div class="sp"></div>
+            <span class="macroTimeInfo" id="macroPlayInfo">—</span>
+          </div>
+          <div class="tlLegend">
+            <span><i style="background:var(--rec-fwd)"></i>前进</span>
+            <span><i style="background:var(--rec-back)"></i>后退</span>
+            <span><i style="background:var(--rec-steer)"></i>只转向</span>
+            <span><i class="lg-gap"></i>停顿</span>
+          </div>
+        </div>
+
+        <div class="macroGrid">
+          <div class="card" id="macroListCard">
+            <div class="row wrap">
+              <h3 style="font-size:14px;margin:0">动作表</h3>
+              <span class="tag" id="macroCount">0 段</span>
+              <div class="sp"></div>
+              <button class="btn ghost sm" id="macroMultiBtn" onclick="recToggleMulti()">多选</button>
+              <button class="btn ghost sm" onclick="recAdd()">新增动作</button>
+              <button class="btn ghost sm" onclick="recBulkGap()">停顿≤3s</button>
+              <button class="btn ghost sm" onclick="recBulkSpeed()">低速→60</button>
+            </div>
+            <div class="recBulkBar" id="macroBulkBar" style="display:none">
+              <b id="macroBulkCount">已选 0 段</b>
+              <button class="btn ghost sm" onclick="recBulkDelete()">删除选中</button>
+              <button class="btn ghost sm" onclick="recBulkDup()">复制选中</button>
+              <label class="mut">速度 <input type="number" id="macroBulkSpeed" min="0" max="180" step="5" value="60">
+                <button class="btn ghost sm" onclick="recBulkSetSpeed()">应用</button></label>
+              <label class="mut">时长× <input type="number" id="macroBulkScale" min="0.25" max="3" step="0.05" value="1">
+                <button class="btn ghost sm" onclick="recBulkScaleDur()">应用</button></label>
+              <label class="mut">转向± <input type="number" id="macroBulkSteer" min="-36" max="36" step="1" value="0">
+                <button class="btn ghost sm" onclick="recBulkSetSteer()">应用</button></label>
+              <button class="btn ghost sm" onclick="recSelClear()">清空选择</button>
+            </div>
+            <div class="tablewrap" style="margin-top:10px">
+              <table class="proctable" id="recTable">
+                <thead><tr>
+                  <th class="r-selCell"><input type="checkbox" id="macroSelAll" onchange="recSelAll(this.checked)"></th>
+                  <th style="width:24px"></th>
+                  <th>#</th><th>前停顿</th><th>方向</th><th>速度 PWM</th>
+                  <th>转向</th><th>时长</th><th>操作</th>
+                </tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <div class="mut" style="font-size:11.5px;margin-top:6px">
+              点行选中；Ctrl/⌘ 点多选；Shift 点范围；拖 ⠿ 排序。空格仍是急停。
+            </div>
+            <div id="macroEmpty" class="inspEmpty" style="display:none">还没有录制。先去遥控页录一段。</div>
+          </div>
+
+          <aside class="card macroSide" id="macroSide">
+            <div class="row" id="macroSheetHead" style="display:none">
+              <b>编辑动作</b>
+              <div class="sp"></div>
+              <button class="btn ghost sm" onclick="recCloseSheet()">收起来</button>
+            </div>
+            <div id="macroInspector"></div>
+            <div class="sep"></div>
+            <div id="macroRunPanel"></div>
+            <div id="macroTransport"></div>
+          </aside>
+        </div>
+        <div class="scrim" id="macroScrim" onclick="recCloseSheet()"></div>
       </section>
 
       <!-- 设置 · 状态 -->
@@ -1808,6 +2112,7 @@ input.qcin{height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--li
 <div class="moreSheet" id="moreSheet">
   <div class="mhead">更多<div class="sp" style="flex:1"></div><button class="iconbtn" style="width:30px;height:30px" onclick="closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
   <button onclick="go('viz');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-map"/></svg>可视化</button>
+  <button onclick="go('macro');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-route"/></svg>动作库</button>
   <button onclick="go('term');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-term"/></svg>终端</button>
   <button onclick="go('race');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg>比赛</button>
   <button onclick="go('ctl');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg>程序与日志</button>
@@ -1821,8 +2126,8 @@ input.qcin{height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--li
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 /* 安全绑定：元素万一不在（版本不匹配/渲染出错），只警告，不让整页脚本挂掉 */
 function on(sel,ev,fn){ const el=$(sel); if(el) el.addEventListener(ev,fn); else console.warn('[ui] 缺少元素',sel); }
-const TITLES={dash:'仪表盘',drive:'遥控',cam:'摄像头 · 感知',map:'地图 · 建图',viz:'可视化',term:'终端',race:'比赛',ctl:'程序与日志',sys:'负载 · 进程',set:'设置 · 状态'};
-let ACTIONS=[], STATUS={}, MAP_TIMER=null, LOG_TIMER=null;
+const TITLES={dash:'仪表盘',drive:'遥控',macro:'动作库',cam:'摄像头 · 感知',map:'地图 · 建图',viz:'可视化',term:'终端',race:'比赛',ctl:'程序与日志',sys:'负载 · 进程',set:'设置 · 状态'};
+let ACTIONS=[], STATUS={}, MAP_TIMER=null, LOG_TIMER=null, CUR_PAGE='dash';
 /* 负载页：概览 3s 轮询；进程列表只手动刷新（见 loadTop） */
 const SYS={timer:null,data:null,err:false,top:null,topAt:0,topSort:'cpu',topN:20,
            loading:false,hist:{cpu:[],mem:[]}};
@@ -1883,9 +2188,10 @@ function go(t){
   if(t==='perc'){ CAM_SUB='perc'; t='cam'; }
   if(t==='stat') t='set';
   if(!TITLES[t]) t='dash';
+  CUR_PAGE=t;
   $$('#nav button,#bnav button').forEach(b=>{
     let on=(b.dataset.t===t);
-    if(b.dataset.more) on=(t==='race'||t==='ctl'||t==='sys'||t==='set');
+    if(b.dataset.more) on=(t==='race'||t==='ctl'||t==='sys'||t==='set'||t==='macro');
     b.classList.toggle('on',on);
   });
   $$('.panel').forEach(p=>p.classList.toggle('on',p.id==='p-'+t));
@@ -1894,6 +2200,8 @@ function go(t){
   if(t==='map') startMap(); else stopMap();
   if(t==='term') termEnter(); else termLeave();
   if(t==='sys') startSys(); else stopSys();
+  if(t==='macro'){ recRenderMacro(); if(!REC_UI.listLoaded) recRefreshList(); }
+  else recAnimStop();
   if(t==='dash') renderDash(STATUS);
   if(t==='set') renderSettings(STATUS);
   if(t==='viz') renderViz(STATUS);
@@ -1904,6 +2212,8 @@ function go(t){
   }
   window.scrollTo({top:0});
 }
+function drivingKeysActive(){ return CUR_PAGE==='drive' || (CUR_PAGE==='cam'&&CAM_SUB==='live'); }
+function anyModalOpen(){ return !!document.querySelector('.modal.on'); }
 $$('#nav button').forEach(b=>b.onclick=()=>go(b.dataset.t));
 (function(){
   const items=[['dash','仪表盘','M4 13a8 8 0 0 1 16 0M12 13l4-3M3 17h18'],
@@ -4791,8 +5101,16 @@ function isTyping(el){
   return false;
 }
 window.addEventListener('keydown',e=>{
-  if(isTyping(e.target))return;
+  if(isTyping(e.target)||anyModalOpen())return;
   if(e.ctrlKey||e.metaKey||e.altKey)return;   // 别抢 Ctrl+C 之类的浏览器快捷键
+  // 空格永远是急停：不管在哪个页面，都不能让回放/遥控继续
+  if(e.key===' '){
+    e.preventDefault();
+    if(REC_UI.run&&REC_UI.run.running){ recStopRun(); }
+    else { stopNow(); recAnimStop(); }
+    return;
+  }
+  if(!drivingKeysActive())return;
   const c=KEYMAP[e.key]; if(!c)return;
   e.preventDefault(); if(kDown[e.key])return; kDown[e.key]=true;
   if(c==='center'){ centerSteer(); return; }
@@ -5085,15 +5403,29 @@ try{
 }catch(e){}
 on('#remoteSec','change',()=>{ try{ localStorage.setItem('remoteSec',$('#remoteSec').value); }catch(e){} });
 
-/* ---- 录制与回放 ---- */
+/* ---- 录制 / 回放 / 动作库 ---- */
 const REC_UI={
-  items:[], doc:null, blocks:[], original:[], name:'', sel:0,
-  dirty:false, listLoaded:false, liveTimer:null, runTimer:null, beatTimer:null,
-  run:null, autoRefreshed:false, polling:false, starting:false, stopping:false
+  items:[], doc:null, blocks:[], original:[], name:'', notes:'', notesOriginal:'',
+  sel:0, selSet:new Set(), multi:false,
+  from:1, to:1, scale:1, includeGap:false, whole:true,
+  dirty:false, listLoaded:false, available:false,
+  liveTimer:null, runTimer:null, beatTimer:null, animRaf:0,
+  run:null, lastRun:null, autoRefreshed:false, polling:false,
+  starting:false, stopping:false, saving:false, jitterBusy:false,
+  runBusy:false, loadSeq:0,
+  history:[], future:[], tx:null, dragFrom:null,
+  plan:null, planKey:'', planBusy:false, planSeq:0, planTimer:null, planAbort:null,
+  preflight:null, preflightKey:'', preflightAt:0, preflightBusy:false,
+  preflightSeq:0, preflightTimer:null, preflightAbort:null,
+  draftTimer:null, holdMs:800, holdOff:false, holdTimer:null, holdFired:false, holdPointer:null,
+  view:'both', zoom:1, animRate:1,
+  anim:{playing:false,last:0,elapsed:0,total:0},
+  onBlock:'pause', beat:'3', focusGap:0, _remote:null, _recRunning:null
 };
 const REC_STATE={idle:'空闲',playing:'回放中',paused_user:'手动暂停',
   paused_obstacle:'障碍暂停',stopping:'停止中',aborting:'停止中',
   aborted:'已中止',done:'已完成'};
+
 function recDeep(x){ try{ return JSON.parse(JSON.stringify(x||[])); }catch(e){ return []; } }
 function recClamp(v,a,b){ v=+v; if(!isFinite(v))v=a; return Math.max(a,Math.min(b,v)); }
 function recSec(x){
@@ -5114,399 +5446,1615 @@ function recSteerLabel(v){
   if(Math.abs(v)<0.5) return '直行';
   return (v<0?'左 ':'右 ')+Math.abs(v).toFixed(0)+'°';
 }
+function recDirOf(b){ const s=+(b&&b.speed)||0; return s===0?'steer':(s>0?'fwd':'back'); }
+function recDirName(d){ return d==='fwd'?'前进':(d==='back'?'后退':'只转向'); }
+function recArrow(d,b){
+  if(d==='fwd') return '↑';
+  if(d==='back') return '↓';
+  return ((+(b&&b.steer)||0)<0)?'↺':'↻';
+}
 function recStateText(st){ return REC_STATE[st]||st||'空闲'; }
 function recSetTag(txt,cls){
-  const e=$('#recStateTag'); if(!e)return;
-  e.textContent=txt; e.className='tag '+(cls||'');
-}
-
-function recLoadPrefs(){
-  const g=(id,key,def)=>{ const e=$('#'+id); if(!e)return; const v=lsGet(key); e.value=(v===null?def:v); };
-  g('recOnBlock','rc-rec-onblock','pause');
-  g('recBeat','rc-rec-beat','3');
-  g('recScale','rc-rec-scale','1');
-  const ig=$('#recIncludeGap');
-  if(ig) ig.checked=(lsGet('rc-rec-gap')==='1');
-  ['recOnBlock','recBeat','recScale','recIncludeGap'].forEach(id=>{
-    on('#'+id,'change',recSavePrefs);
+  ['#recStateTag','#macroStateTag'].forEach(sel=>{
+    const e=$(sel); if(!e)return;
+    e.textContent=txt; e.className='tag '+(cls||'');
   });
 }
+function recStateTags(){
+  let txt='空闲', cls='ok';
+  if((STATUS.rec&&STATUS.rec.running)||REC_UI.liveTimer){ txt='录制中'; cls='bad'; }
+  else if(recRunActive()){
+    const s=REC_UI.run.state||'playing';
+    txt=recStateText(s); cls=(s==='playing')?'bad':'warn';
+  }else if(REC_UI.saving){ txt='保存中'; cls='warn'; }
+  else if(REC_UI.jitterBusy){ txt='保存中'; cls='warn'; }
+  else if(REC_UI.runBusy){ txt='预检中'; cls='warn'; }
+  else if(REC_UI.starting){ txt='启动中'; cls='warn'; }
+  recSetTag(txt,cls);
+  const sb=$('#recStartBtn');
+  if(sb) sb.disabled=recRunActive()||!!(STATUS.rec&&STATUS.rec.running)||!!REC_UI.liveTimer||REC_UI.saving||REC_UI.jitterBusy||REC_UI.runBusy;
+}
+function recLocked(){ return recRunActive() || !!(STATUS.rec&&STATUS.rec.running) || !!REC_UI.jitterBusy || !!REC_UI.saving || !!REC_UI.runBusy; }
+function recRunActive(){
+  const r=REC_UI.run;
+  return !!(r&&(r.running||r.state==='stopping'||r.state==='aborting'));
+}
+function recCanUse(){ return CONN.version>=4; }
+function recHoldLabel(){ return (REC_UI.holdMs/1000).toFixed(1)+'s'; }
+function recHoldBtnText(){ return REC_UI.holdOff?'单击启动':('按住 '+recHoldLabel()+' 启动'); }
+function recActiveName(){ return (STATUS.rec&&STATUS.rec.name)||REC_UI.name||''; }
+
+/* ---- 偏好 / 草稿 / 历史 ---- */
+function recLoadPrefs(){
+  const num=(k,d)=>{ const v=lsGet(k); const n=parseFloat(v); return isFinite(n)?n:d; };
+  REC_UI.onBlock=lsGet('rc-rec-onblock')||'pause';
+  if(!['pause','abort','auto'].includes(REC_UI.onBlock)) REC_UI.onBlock='pause';
+  REC_UI.beat=lsGet('rc-rec-beat')||'3';
+  if(!['0','3','5','10'].includes(REC_UI.beat)) REC_UI.beat='3';
+  REC_UI.scale=recClamp(num('rc-rec-scale',1),0.25,2);
+  REC_UI.includeGap=lsGet('rc-rec-gap')==='1';
+  REC_UI.holdMs=recClamp(num('rc-rec-hold',800),500,1500);
+  REC_UI.holdOff=lsGet('rc-rec-holdoff')==='1';
+  REC_UI.view=lsGet('rc-rec-view')||'both';
+  if(!['both','story','timeline'].includes(REC_UI.view)) REC_UI.view='both';
+  REC_UI.zoom=recClamp(num('rc-rec-zoom',1),1,8);
+  REC_UI.animRate=recClamp(num('rc-rec-animrate',1),1,4);
+  const z=$('#macroZoom'); if(z) z.value=REC_UI.zoom;
+  const ar=$('#macroAnimRate'); if(ar) ar.value=String(REC_UI.animRate);
+  const hs=$('#recHoldSel'); if(hs) hs.value=String(REC_UI.holdMs);
+  recSetPreviewButtons();
+}
 function recSavePrefs(){
-  lsSet('rc-rec-onblock',$('#recOnBlock').value);
-  lsSet('rc-rec-beat',$('#recBeat').value);
-  lsSet('rc-rec-scale',$('#recScale').value);
-  lsSet('rc-rec-gap',$('#recIncludeGap').checked?'1':'0');
+  lsSet('rc-rec-onblock',REC_UI.onBlock);
+  lsSet('rc-rec-beat',REC_UI.beat);
+  lsSet('rc-rec-scale',REC_UI.scale);
+  lsSet('rc-rec-gap',REC_UI.includeGap?'1':'0');
+  lsSet('rc-rec-hold',REC_UI.holdMs);
+  lsSet('rc-rec-holdoff',REC_UI.holdOff?'1':'0');
+  lsSet('rc-rec-view',REC_UI.view);
+  lsSet('rc-rec-zoom',REC_UI.zoom);
+  lsSet('rc-rec-animrate',REC_UI.animRate);
+}
+function recDraftKey(name){ return 'rc-rec-draft:'+name; }
+function recDraftRead(name){
+  try{
+    const raw=lsGet(recDraftKey(name)); if(!raw) return null;
+    const d=JSON.parse(raw); if(!d||!Array.isArray(d.blocks)) return null;
+    if(d.ts && Date.now()-d.ts>7*86400000){ lsDel(recDraftKey(name)); return null; }
+    return d;
+  }catch(e){ return null; }
+}
+function recDraftClear(name){ if(name) lsDel(recDraftKey(name)); }
+function recDraftWrite(name,blocks,notes){
+  if(!name) return;
+  try{ lsSet(recDraftKey(name),JSON.stringify({ts:Date.now(),blocks:blocks,notes:notes||''})); }catch(e){}
+}
+function recDraftSchedule(){
+  if(REC_UI.draftTimer){ clearTimeout(REC_UI.draftTimer); REC_UI.draftTimer=null; }
+  if(!REC_UI.name) return;
+  if(!REC_UI.dirty){ recDraftClear(REC_UI.name); return; }
+  const name=REC_UI.name, blocks=recDeep(REC_UI.blocks), notes=REC_UI.notes;
+  REC_UI.draftTimer=setTimeout(()=>{
+    if(REC_UI.name!==name||!REC_UI.dirty) return;
+    recDraftWrite(name,blocks,notes);
+  },700);
+}
+function recSnap(){
+  return {blocks:recDeep(REC_UI.blocks),notes:REC_UI.notes,sel:REC_UI.sel};
+}
+function recRestore(s){
+  REC_UI.blocks=recDeep(s.blocks||[]); REC_UI.notes=s.notes||''; REC_UI.sel=recClamp(s.sel||0,0,Math.max(0,REC_UI.blocks.length-1));
+  recNormalizeRange();
+}
+function recPushHistory(){
+  REC_UI.tx=null;
+  REC_UI.history.push(recSnap());
+  if(REC_UI.history.length>50) REC_UI.history.shift();
+  REC_UI.future=[];
+  recHistoryUI();
+}
+function recBeginEdit(){ if(!REC_UI.tx) REC_UI.tx=recSnap(); }
+function recCommitEdit(){
+  const t=REC_UI.tx; REC_UI.tx=null;
+  if(!t) return;
+  if(JSON.stringify(t.blocks)!==JSON.stringify(REC_UI.blocks)||t.notes!==REC_UI.notes){
+    REC_UI.history.push(t); if(REC_UI.history.length>50) REC_UI.history.shift();
+    REC_UI.future=[];
+  }
+  recHistoryUI();
+}
+function recHistoryUI(){
+  const u=$('#macroUndo'), r=$('#macroRedo');
+  const lock=recLocked();
+  if(u) u.disabled=lock||!REC_UI.history.length;
+  if(r) r.disabled=lock||!REC_UI.future.length;
+}
+function recUndo(){
+  if(recLocked()) return toast('回放中不能编辑',true);
+  if(!REC_UI.history.length) return toast('没有可撤销的操作');
+  const cur=recSnap();
+  const s=REC_UI.history.pop();
+  REC_UI.future.push(cur);
+  REC_UI.selSet.clear(); REC_UI.multi=false;
+  recRestore(s);
+  recAfterEdit();
+}
+function recRedo(){
+  if(recLocked()) return toast('回放中不能编辑',true);
+  if(!REC_UI.future.length) return toast('没有可重做的操作');
+  const cur=recSnap();
+  const s=REC_UI.future.pop();
+  REC_UI.history.push(cur);
+  REC_UI.selSet.clear(); REC_UI.multi=false;
+  recRestore(s);
+  recAfterEdit();
 }
 
-function recAfterConnect(){
-  const avail=(CONN.version>=4);
-  const old=$('#recOld'); if(old) old.style.display=avail?'none':'block';
-  const tag=$('#recVerTag'); if(tag) tag.textContent='v'+(CONN.version||'?');
-  if(avail){ REC_UI.listLoaded=false; recRefreshList(); }
+/* ---- 范围 / 时间线模型 ---- */
+function recActiveRange(){
+  const n=REC_UI.blocks.length;
+  if(!n) return {from:1,to:1};
+  if(REC_UI.whole) return {from:1,to:n};
+  let f=recClamp(REC_UI.from,1,n), t=recClamp(REC_UI.to,1,n);
+  if(f>t) t=f;
+  return {from:f,to:t};
 }
-function renderRec(s){
-  if(!$('#recCard')) return;
-  const avail=!!(s&&s.rec&&s.rec.available&&CONN.version>=4);
-  const old=$('#recOld'); if(old) old.style.display=avail?'none':'block';
-  const tag=$('#recVerTag'); if(tag) tag.textContent='v'+(CONN.version||'?');
-  const sh=$('#recSafetyHint'); if(sh) sh.style.display=(s&&s.safety)?'flex':'none';
-  const shTxt=$('#recSafetyText');
-  if(shTxt && s){
-    shTxt.textContent='安全锁开着：连续动作超过 '+(+s.max_move_seconds||1.5)+
-      's 会被自动切断，长动作建议先关安全锁。';
+function recNormalizeRange(){
+  const n=REC_UI.blocks.length;
+  REC_UI.scale=recClamp(REC_UI.scale,0.25,2);
+  if(!n){ REC_UI.from=1; REC_UI.to=1; REC_UI.whole=true; REC_UI.includeGap=false; return; }
+  if(REC_UI.whole){ REC_UI.from=1; REC_UI.to=n; }
+  else{
+    REC_UI.from=recClamp(REC_UI.from,1,n);
+    REC_UI.to=recClamp(REC_UI.to,1,n);
+    if(REC_UI.from>REC_UI.to) REC_UI.to=REC_UI.from;
   }
-  const rec=(s&&s.rec)||{};
-  const rp=(s&&s.replay)||{};
-  // 300ms 的实时轮询比 2s 的 /api/status 新；有实时状态时优先用它，
-  // 避免"刚开始录制/回放，下一次 2s 刷新又按旧状态把按钮翻回去"。
-  const rpLive=!!(REC_UI.run&&(REC_UI.run.running||REC_UI.run.state==='stopping'||
-    REC_UI.run.state==='aborting'));
-  const rpView=rpLive?REC_UI.run:rp;
-  const rpActive=!!(rpView.running||rpView.state==='stopping'||rpView.state==='aborting');
-  if(rec.running || REC_UI.liveTimer){
-    recSetTag('录制中','bad');
-    $('#recStartBtn').style.display='none';
-    $('#recStopBtn').style.display='';
-    if(rec.running){
-      $('#recLive').innerHTML='<span class="recDot"></span>录制中 '+recSec(rec.elapsed)+' / '+recSec(rec.max_sec);
+  if(!recGapAvailable()) REC_UI.includeGap=false;
+  REC_UI.sel=recClamp(REC_UI.sel,0,Math.max(0,n-1));
+}
+function recGapAvailable(){
+  const n=REC_UI.blocks.length; if(!n) return false;
+  const r=recActiveRange();
+  const b=REC_UI.blocks[r.from-1];
+  return !!(b&&+b.gap>0);
+}
+function recBuildSteps(blocks,from,to,scale,includeGap){
+  const n=blocks.length;
+  if(!n) return {steps:[],total:0,move_total:0,gap_total:0,from:1,to:1,scale:1,local:true};
+  let f=recClamp(from,1,n), t=recClamp(to,1,n); if(f>t) t=f;
+  const sc=recClamp(scale,0.25,2);
+  const steps=[]; let total=0,move=0,gapT=0;
+  for(let idx=f;idx<=t;idx++){
+    const b=blocks[idx-1]||{};
+    let g=Math.max(0,+b.gap||0);
+    if(idx===f && !includeGap) g=0;
+    if(g>0){
+      const d=Math.round(g*sc*1000)/1000;
+      if(d>0){ steps.push({kind:'gap',dur:d,block:idx}); total+=d; gapT+=d; }
     }
-    if(!REC_UI.liveTimer) recLiveStart();
-  }else{
-    $('#recStartBtn').style.display='';
-    $('#recStopBtn').style.display='none';
-    if(rpActive){
-      recSetTag(recStateText(rpView.state), rpView.state==='playing'?'bad':'warn');
-      if(!rpLive){
-        REC_UI.run=rpView;
-        renderRecRun(rpView);
-      }
-      if(!REC_UI.polling) recPollRun(true);
+    const dur=Math.max(0.05,+b.dur||0);
+    const d=Math.round(dur*sc*1000)/1000;
+    steps.push({kind:'move',dur:d,block:idx,speed:+(b.speed||0),steer:+(b.steer||0)});
+    total+=d; move+=d;
+  }
+  const rnd=x=>Math.round(x*1000)/1000;
+  return {steps,total:rnd(total),move_total:rnd(move),gap_total:rnd(gapT),
+    from:f,to:t,scale:sc,include_first_gap:!!includeGap,local:true};
+}
+function recPlanKey(){
+  const r=recActiveRange();
+  return [REC_UI.name,r.from,r.to,REC_UI.scale,REC_UI.includeGap?1:0,
+    JSON.stringify(REC_UI.blocks)].join('|');
+}
+function recPreviewModel(){
+  const key=recPlanKey();
+  if(REC_UI.plan&&REC_UI.plan.key===key&&Array.isArray(REC_UI.plan.steps)
+     &&(REC_UI.plan.steps.length||!REC_UI.blocks.length)){
+    return REC_UI.plan;
+  }
+  const r=recActiveRange();
+  const m=recBuildSteps(REC_UI.blocks,r.from,r.to,REC_UI.scale,REC_UI.includeGap);
+  m.key=key;
+  return m;
+}
+function recStepAtPct(pct,m){
+  m=m||recPreviewModel();
+  const total=+m.total||0; if(total<=0) return null;
+  let target=recClamp(pct,0,1)*total, acc=0;
+  for(const s of (m.steps||[])){
+    const d=+s.dur||0;
+    if(target<=acc+d+1e-9) return s;
+    acc+=d;
+  }
+  return (m.steps&&m.steps.length)?m.steps[m.steps.length-1]:null;
+}
+function recSelectedPct(){
+  const m=recPreviewModel(); const total=+m.total||0;
+  if(total<=0) return 0;
+  let acc=0;
+  for(const s of (m.steps||[])){
+    if(s.block===REC_UI.sel+1) return Math.max(0,Math.min(1,acc/total));
+    acc+=+s.dur||0;
+  }
+  return 0;
+}
+function recPlayPct(){
+  if(recRunActive()&&REC_UI.run&&REC_UI.run.progress!=null) return recClamp(REC_UI.run.progress,0,1);
+  const a=REC_UI.anim;
+  if(a.playing&&a.total>0) return recClamp(a.elapsed/a.total,0,1);
+  return recSelectedPct();
+}
+function recPlayBlock(){
+  if(recRunActive()&&REC_UI.run) return REC_UI.run.block||null;
+  const a=REC_UI.anim;
+  if(a.playing&&a.total>0){ const s=recStepAtPct(a.elapsed/a.total); return s?s.block:null; }
+  return null;
+}
+function recQuery(){
+  const r=recActiveRange();
+  return 'name='+encodeURIComponent(REC_UI.name||'')+
+    '&from='+r.from+'&to='+r.to+'&scale='+REC_UI.scale+
+    '&include_gap='+(REC_UI.includeGap?'1':'0');
+}
+
+/* ---- 服务端草稿时间线 / 预检 ---- */
+function recSchedulePlan(){
+  if(REC_UI.planTimer){ clearTimeout(REC_UI.planTimer); REC_UI.planTimer=null; }
+  if(!REC_UI.blocks.length||CONN.version<6){
+    REC_UI.plan=null; REC_UI.planKey=''; recRenderPreview(); return;
+  }
+  const key=recPlanKey();
+  if(REC_UI.plan&&REC_UI.plan.key===key) return;
+  REC_UI.planTimer=setTimeout(()=>{
+    REC_UI.planTimer=null;
+    const k=recPlanKey();
+    const seq=++REC_UI.planSeq;
+    try{ if(REC_UI.planAbort) REC_UI.planAbort.abort(); }catch(e){}
+    const ac=new AbortController(); REC_UI.planAbort=ac;
+    REC_UI.planBusy=true;
+    const r=recActiveRange();
+    const url='/api/replay/plan?from='+r.from+'&to='+r.to+'&scale='+REC_UI.scale+
+      '&include_gap='+(REC_UI.includeGap?'1':'0');
+    fetch(u(url),{method:'POST',cache:'no-store',signal:ac.signal,
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({blocks:REC_UI.blocks})})
+      .then(x=>x.json()).then(p=>{
+        if(seq!==REC_UI.planSeq) return;
+        REC_UI.planBusy=false;
+        if(p&&Array.isArray(p.steps)){ p.key=k; REC_UI.plan=p; REC_UI.planKey=k; }
+        else { REC_UI.plan=null; }
+        recRenderPreview();
+        if(REC_UI.dirty) recRenderRunPanels();
+      }).catch(e=>{
+        if(seq===REC_UI.planSeq){ REC_UI.planBusy=false; REC_UI.plan=null; recRenderPreview(); }
+      });
+  },420);
+}
+function recSetPlanFromPreflight(p){
+  if(!p||!Array.isArray(p.steps)||REC_UI.dirty) return;
+  const key=recPlanKey();
+  p.key=key; REC_UI.plan=p; REC_UI.planKey=key;
+  recRenderPreview();
+}
+function recSchedulePreflight(){
+  if(REC_UI.preflightTimer){ clearTimeout(REC_UI.preflightTimer); REC_UI.preflightTimer=null; }
+  if(REC_UI.dirty||!REC_UI.name||REC_UI.available===false){ recPreflightStale(); return; }
+  REC_UI.preflightTimer=setTimeout(()=>{
+    REC_UI.preflightTimer=null;
+    recFetchPreflight(false,true);
+  },350);
+}
+async function recFetchPreflight(force,quiet){
+  if(!recCanUse()||!REC_UI.name||REC_UI.dirty) return null;
+  const q=recQuery();
+  if(!force && REC_UI.preflight && REC_UI.preflightKey===q &&
+     Date.now()-REC_UI.preflightAt<6000) return REC_UI.preflight;
+  const seq=++REC_UI.preflightSeq;
+  try{ if(REC_UI.preflightAbort) REC_UI.preflightAbort.abort(); }catch(e){}
+  const ac=new AbortController(); REC_UI.preflightAbort=ac;
+  REC_UI.preflightBusy=true;
+  try{
+    const r=await fetch(u('/api/replay/preflight?'+q),{cache:'no-store',signal:ac.signal});
+    const p=await r.json();
+    if(seq!==REC_UI.preflightSeq) return null;
+    REC_UI.preflightBusy=false;
+    if(p&&p.ok!==undefined){
+      REC_UI.preflight=p; REC_UI.preflightKey=q; REC_UI.preflightAt=Date.now();
+      recSetPlanFromPreflight(p);
     }else{
-      recSetTag('空闲','ok');
+      REC_UI.preflight=null;
     }
-    if(rec.last_saved) $('#recLive').textContent='上次保存：'+rec.last_saved;
-    else $('#recLive').textContent='—';
-    if(rec.auto_stopped && rec.last_saved && !REC_UI.autoRefreshed){
-      REC_UI.autoRefreshed=true;
-      recRefreshList(rec.last_saved);
-    }
+    recRenderRunPanels(); recRenderDriveChips();
+    return REC_UI.preflight;
+  }catch(e){
+    if(seq===REC_UI.preflightSeq){ REC_UI.preflightBusy=false; REC_UI.preflight=null; }
+    if(force&&!quiet) toast('预检请求失败：'+(e&&e.message||e),true);
+    return null;
   }
-  renderReplayBanner(rpView);
-  if(avail && !REC_UI.listLoaded) recRefreshList();
 }
-function renderReplayBanner(st){
-  const b=$('#replayBanner'); if(!b) return;
-  const active=!!(st&&(st.running||st.state==='stopping'||st.state==='aborting'));
-  if(!active){ b.style.display='none'; return; }
-  b.style.display='flex';
-  const parts=[st.name||'回放'];
-  if(st.block_total) parts.push('第 '+(st.block||0)+'/'+st.block_total+' 段');
-  if(st.total!=null) parts.push(recSec(st.elapsed||0)+' / '+recSec(st.total));
-  parts.push(recStateText(st.state));
-  if(st.reason) parts.push(st.reason);
-  const t=$('#replayBannerTxt'); if(t) t.textContent=parts.join(' · ');
+function recPreflightStale(){
+  if(REC_UI.dirty&&REC_UI.preflight){ REC_UI.preflight=null; REC_UI.preflightKey=''; }
+}
+function recPreflightInvalidate(){
+  REC_UI.preflight=null; REC_UI.preflightKey='';
+}
+async function recPreview(force){
+  if(!REC_UI.name) return toast('先选一个录制',true);
+  if(REC_UI.dirty) return toast('有未保存修改：先保存再预检',true);
+  const p=await recFetchPreflight(true);
+  if(!p) return toast('预检失败',true);
+  recRenderRunPanels(); recRenderDriveChips();
+  if(p.doc_ok&&p.hw_ok&&!(p.conflicts||[]).length) toast('预检通过：'+recSec(p.total));
+  else toast(p.msg||'预检未通过',true);
 }
 
+/* ---- 选择 / 范围 ---- */
+function recSetRunMode(mode){
+  if(recLocked()) return;
+  REC_UI.whole=(mode!=='range');
+  if(REC_UI.whole){ const n=REC_UI.blocks.length; REC_UI.from=1; REC_UI.to=Math.max(1,n); }
+  recPreflightInvalidate();
+  recNormalizeRange(); recRenderPreview(); recRenderRunPanels();
+  recSchedulePlan(); recSchedulePreflight();
+}
+function recSetRange(field,v){
+  if(recLocked()) return;
+  const n=Math.max(1,REC_UI.blocks.length);
+  let x=parseInt(v,10); if(!isFinite(x)) x=1; x=Math.max(1,Math.min(n,x));
+  REC_UI.whole=false;
+  if(field==='from'){ REC_UI.from=x; if(REC_UI.to<REC_UI.from) REC_UI.to=REC_UI.from; }
+  else { REC_UI.to=x; if(REC_UI.from>REC_UI.to) REC_UI.from=REC_UI.to; }
+  recPreflightInvalidate();
+  recNormalizeRange(); recRenderPreview(); recRenderRunPanels();
+  recSchedulePlan(); recSchedulePreflight();
+}
+function recSetScale(v){
+  if(recLocked()) return;
+  REC_UI.scale=recClamp(v,0.25,2); recSavePrefs();
+  recPreflightInvalidate();
+  recNormalizeRange(); recRenderPreview(); recRenderRunPanels();
+  recSchedulePlan(); recSchedulePreflight();
+}
+function recSetIncludeGap(on){
+  if(recLocked()) return;
+  REC_UI.includeGap=!!on; recSavePrefs();
+  recPreflightInvalidate();
+  recNormalizeRange(); recRenderPreview(); recRenderRunPanels();
+  recSchedulePlan(); recSchedulePreflight();
+}
+function recSetStartHere(){
+  if(!REC_UI.blocks.length) return;
+  REC_UI.whole=false; REC_UI.from=REC_UI.sel+1;
+  if(REC_UI.to<REC_UI.from) REC_UI.to=REC_UI.from;
+  recPreflightInvalidate();
+  recNormalizeRange(); recRenderPreview(); recRenderRunPanels();
+  recSchedulePlan(); recSchedulePreflight();
+  toast('选区从第 '+(REC_UI.sel+1)+' 段开始');
+}
+function recSetEndHere(){
+  if(!REC_UI.blocks.length) return;
+  REC_UI.whole=false; REC_UI.to=REC_UI.sel+1;
+  if(REC_UI.from>REC_UI.to) REC_UI.from=REC_UI.to;
+  recPreflightInvalidate();
+  recNormalizeRange(); recRenderPreview(); recRenderRunPanels();
+  recSchedulePlan(); recSchedulePreflight();
+  toast('选区到第 '+(REC_UI.sel+1)+' 段结束');
+}
+function recPickBlock(i,ev){
+  i=Math.max(0,Math.min(REC_UI.blocks.length-1,i));
+  if(ev&&ev.shiftKey&&!recLocked()){
+    const a=Math.min(REC_UI.sel,i), b=Math.max(REC_UI.sel,i);
+    REC_UI.whole=false; REC_UI.from=a+1; REC_UI.to=b+1;
+    recPreflightInvalidate(); recNormalizeRange();
+  }else{
+    REC_UI.sel=i;
+  }
+  recRenderPreview(); recRenderTable(); recRenderInspector(); recRenderRunPanels();
+  recSchedulePlan(); recSchedulePreflight();
+  if(!ev||!ev.shiftKey) recMaybeSheet();
+}
+function recPickGap(blockIdx){
+  REC_UI.sel=Math.max(0,blockIdx-1);
+  REC_UI.focusGap=blockIdx;
+  recRenderTable(); recRenderInspector(); recRenderPreview();
+  recMaybeSheet();
+}
+function recMaybeSheet(){
+  if(window.matchMedia&&window.matchMedia('(max-width:760px)').matches) recOpenSheet();
+}
+function recRowClick(i,ev){
+  if(ev.target.closest('input,select,button,a,label')) return;
+  if(ev.ctrlKey||ev.metaKey){
+    REC_UI.multi=true;
+    if(REC_UI.selSet.has(i)) REC_UI.selSet.delete(i); else REC_UI.selSet.add(i);
+    REC_UI.sel=i;
+  }else if(ev.shiftKey){
+    REC_UI.multi=true;
+    const a=Math.min(REC_UI.sel,i), b=Math.max(REC_UI.sel,i);
+    for(let k=a;k<=b;k++) REC_UI.selSet.add(k);
+    REC_UI.sel=i;
+  }else{
+    REC_UI.sel=i;
+    if(REC_UI.multi) REC_UI.selSet=new Set([i]);
+  }
+  recRenderTable(); recRenderInspector(); recRenderPreview();
+  recMaybeSheet();
+}
+function recToggleMulti(){
+  REC_UI.multi=!REC_UI.multi;
+  if(!REC_UI.multi) REC_UI.selSet.clear();
+  else REC_UI.selSet=REC_UI.blocks.length?new Set([REC_UI.sel]):new Set();
+  recRenderHeader(); recRenderTable();
+}
+function recSelAll(on){
+  if(!REC_UI.blocks.length) return;
+  REC_UI.multi=true;
+  REC_UI.selSet=on?new Set(REC_UI.blocks.map((_,i)=>i)):new Set();
+  recRenderHeader(); recRenderTable();
+}
+function recSelClear(){
+  REC_UI.selSet.clear(); recRenderHeader(); recRenderTable();
+}
+
+/* ---- 编辑操作 ---- */
+function recNormalizeSpeed(i){
+  const b=REC_UI.blocks[i]; if(!b) return;
+  if(Math.abs(+b.speed||0)<0.5) b.speed=0;
+  if(+b.speed>0) b.speed=Math.round(recClamp(b.speed,0,180));
+  if(+b.speed<0) b.speed=-Math.round(recClamp(Math.abs(b.speed),0,170));
+}
+function recAfterInput(){
+  recAnimStop();
+  const changed=recDirty();
+  recDraftSchedule(); recSchedulePlan(); recPreflightStale();
+  recRenderPreview(); recRenderInspectorValues(); recRenderDriveMeta(); recRenderDriveChips();
+  if(changed) recRenderRunPanels();
+}
+function recAfterEdit(){
+  recNormalizeRange();
+  recDirty(); recDraftSchedule(); recAnimStop();
+  recSchedulePlan(); recPreflightStale();
+  recRenderAll();
+  recSchedulePreflight();
+}
+function recDirty(){
+  const now=JSON.stringify(REC_UI.blocks), orig=JSON.stringify(REC_UI.original);
+  const dirty=(now!==orig)||((REC_UI.notes||'')!==(REC_UI.notesOriginal||''));
+  const changed=dirty!==REC_UI.dirty;
+  REC_UI.dirty=dirty;
+  const e=$('#macroDirty');
+  if(e){ e.textContent=dirty?'● 未保存':(REC_UI.doc?'已保存':'—'); e.style.color=dirty?'var(--warn)':''; }
+  const sv=$('#macroSave'); if(sv) sv.disabled=!REC_UI.doc||!dirty||recLocked()||REC_UI.saving||REC_UI.jitterBusy;
+  return changed;
+}
+function recMove(i,d){
+  if(recLocked()) return;
+  const j=i+d, n=REC_UI.blocks.length; if(j<0||j>=n) return;
+  recPushHistory();
+  const b=REC_UI.blocks.splice(i,1)[0]; REC_UI.blocks.splice(j,0,b);
+  REC_UI.sel=j; REC_UI.selSet.clear(); recAfterEdit();
+}
+function recDup(i){
+  if(recLocked()) return;
+  const b=recDeep([REC_UI.blocks[i]])[0]; if(!b) return;
+  recPushHistory(); b.gap=0; REC_UI.blocks.splice(i+1,0,b);
+  REC_UI.sel=i+1; REC_UI.selSet.clear(); recAfterEdit();
+}
+function recSplit(i){
+  if(recLocked()) return;
+  const b=REC_UI.blocks[i]; if(!b) return;
+  const d=+b.dur||0;
+  if(d<0.12){ toast('这段太短，拆不开',true); return; }
+  recPushHistory();
+  const a=Math.max(0.05,Math.round(d/2*100)/100);
+  const c=Math.max(0.05,Math.round((d-a)*100)/100);
+  const cp=recDeep([b])[0]; b.dur=a; cp.dur=c; cp.gap=0;
+  REC_UI.blocks.splice(i+1,0,cp); REC_UI.sel=i; REC_UI.selSet.clear(); recAfterEdit();
+}
+function recDel(i){
+  if(recLocked()) return;
+  if(!REC_UI.blocks[i]) return;
+  recPushHistory(); REC_UI.blocks.splice(i,1);
+  REC_UI.sel=Math.max(0,Math.min(REC_UI.blocks.length-1,i-1));
+  REC_UI.selSet.clear(); recAfterEdit();
+}
+function recAdd(){
+  if(recLocked()) return;
+  recPushHistory();
+  REC_UI.blocks.push({speed:60,steer:0,dur:0.5,gap:0.3});
+  REC_UI.sel=REC_UI.blocks.length-1; REC_UI.selSet.clear(); recAfterEdit();
+}
+function recMerge(i){
+  if(recLocked()) return;
+  const a=REC_UI.blocks[i], b=REC_UI.blocks[i+1];
+  if(!a||!b) return toast('后面没有动作',true);
+  if((+a.speed||0)!==(+b.speed||0)||(+a.steer||0)!==(+b.steer||0))
+    return toast('速度/转向不同，不能直接合并',true);
+  recPushHistory();
+  a.dur=Math.round(((+a.dur||0)+(+b.gap||0)+(+b.dur||0))*100)/100;
+  REC_UI.blocks.splice(i+1,1); REC_UI.sel=i; REC_UI.selSet.clear(); recAfterEdit();
+}
+function recBulkGap(){
+  if(recLocked()) return;
+  const h=recSnap(); let n=0;
+  REC_UI.blocks.forEach(b=>{ if((+b.gap||0)>3){ b.gap=3; n++; } });
+  if(!n) return toast('没有超过 3s 的停顿');
+  REC_UI.history.push(h); if(REC_UI.history.length>50) REC_UI.history.shift(); REC_UI.future=[];
+  recAfterEdit(); toast('已把 '+n+' 个停顿压到 3s');
+}
+function recBulkSpeed(){
+  if(recLocked()) return;
+  const h=recSnap(); let n=0;
+  REC_UI.blocks.forEach(b=>{
+    const s=+b.speed||0;
+    if(s&&Math.abs(s)<55){ b.speed=s>0?60:-60; n++; }
+  });
+  if(!n) return toast('没有低于 55 的非零速度');
+  REC_UI.history.push(h); if(REC_UI.history.length>50) REC_UI.history.shift(); REC_UI.future=[];
+  recAfterEdit(); toast('已把 '+n+' 段偏低速度提到 60');
+}
+function recBulkDelete(){
+  if(recLocked()) return;
+  if(!REC_UI.selSet.size) return toast('先选中动作',true);
+  recPushHistory();
+  const set=REC_UI.selSet;
+  REC_UI.blocks=REC_UI.blocks.filter((_,i)=>!set.has(i));
+  REC_UI.selSet.clear(); REC_UI.multi=false;
+  REC_UI.sel=Math.max(0,Math.min(REC_UI.blocks.length-1,REC_UI.sel));
+  recAfterEdit();
+}
+function recBulkDup(){
+  if(recLocked()) return;
+  if(!REC_UI.selSet.size) return toast('先选中动作',true);
+  recPushHistory();
+  const ks=[...REC_UI.selSet].sort((a,b)=>b-a);
+  for(const i of ks){
+    const b=recDeep([REC_UI.blocks[i]])[0]; if(b){ b.gap=0; REC_UI.blocks.splice(i+1,0,b); }
+  }
+  REC_UI.selSet.clear(); REC_UI.multi=false; recAfterEdit();
+}
+function recBulkSetSpeed(){
+  if(recLocked()) return;
+  if(!REC_UI.selSet.size) return toast('先选中动作',true);
+  const el=$('#macroBulkSpeed'); const mag=recClamp(parseFloat(el&&el.value)||0,0,180);
+  recPushHistory();
+  for(const i of REC_UI.selSet){ const b=REC_UI.blocks[i]; if(!b) continue; const s=+b.speed||0; b.speed=s<0?-Math.min(170,mag):mag; }
+  recAfterEdit();
+}
+function recBulkScaleDur(){
+  if(recLocked()) return;
+  if(!REC_UI.selSet.size) return toast('先选中动作',true);
+  const el=$('#macroBulkScale'); const f=recClamp(parseFloat(el&&el.value)||1,0.25,3);
+  recPushHistory();
+  for(const i of REC_UI.selSet){ const b=REC_UI.blocks[i]; if(b) b.dur=Math.round(recClamp((+b.dur||0.05)*f,0.05,30)*100)/100; }
+  recAfterEdit();
+}
+function recBulkSetSteer(){
+  if(recLocked()) return;
+  if(!REC_UI.selSet.size) return toast('先选中动作',true);
+  const el=$('#macroBulkSteer'); const v=recClamp(parseFloat(el&&el.value)||0,-36,36);
+  recPushHistory();
+  for(const i of REC_UI.selSet){ const b=REC_UI.blocks[i]; if(b) b.steer=v; }
+  recAfterEdit();
+}
+
+/* ---- 加载 / 列表 ---- */
+function recFillSelects(){
+  let opts=REC_UI.items.length
+    ? REC_UI.items.map(it=>{
+        const bits=[it.name];
+        if(it.blocks!=null) bits.push(it.blocks+'段');
+        const dur=(it.edited_duration!=null?it.edited_duration:it.duration);
+        if(dur!=null) bits.push(recSec(dur));
+        if(it.edited) bits.push('已编辑');
+        if(it.seg&&it.seg.keep_short) bits.push('保留碎片');
+        return `<option value="${esc(it.name)}">${esc(bits.join(' · '))}</option>`;
+      }).join('')
+    : '<option value="">（还没有录制）</option>';
+  const live=!!(REC_UI.liveTimer||(STATUS.rec&&STATUS.rec.running));
+  const liveName=live?recActiveName():'';
+  const inList=!!(liveName&&REC_UI.items.some(it=>it.name===liveName));
+  if(live&&liveName&&!inList){
+    opts=`<option value="${esc(liveName)}">${esc(liveName)}（录制中）</option>`+opts;
+  }
+  ['#macroSel','#recSelDrive'].forEach(sel=>{
+    const e=$(sel); if(!e) return;
+    e.innerHTML=opts;
+    if(live&&liveName&&!REC_UI.doc) e.value=liveName;
+    else if(REC_UI.name&&(REC_UI.items.some(it=>it.name===REC_UI.name))) e.value=REC_UI.name;
+    else if(!REC_UI.items.length&&!liveName) e.value='';
+  });
+  const di=$('#recDriveInfo');
+  if(di) di.textContent=REC_UI.items.length?(REC_UI.items.length+' 个录制'):'—';
+}
 async function recRefreshList(keep){
-  if(CONN.version<4) return;
+  if(!recCanUse()) return;
   let r=null;
   try{ r=await api('/api/recordings'); }catch(e){}
   if(!r||!r.ok) return;
-  REC_UI.items=r.items||[];
-  REC_UI.listLoaded=true;
-  const sel=$('#recSel'); if(!sel) return;
-  const cur=keep||REC_UI.name||sel.value;
-  if(!REC_UI.items.length){
-    sel.innerHTML='<option value="">（还没有录制）</option>';
-    const tip=$('#recListTip'); if(tip) tip.textContent='没有';
-    return;
+  REC_UI.items=r.items||[]; REC_UI.listLoaded=true;
+  recFillSelects();
+  if(!REC_UI.doc && REC_UI.items.length && !REC_UI.liveTimer && !recRunActive()
+     && !(STATUS.rec&&STATUS.rec.running)){
+    await recLoad(true,REC_UI.items[0].name);
+  }else{
+    recRenderHeader(); recRenderDrive(); recRenderRunPanels();
   }
-  sel.innerHTML=REC_UI.items.map(it=>{
-    const bits=[it.name];
-    if(it.blocks!=null) bits.push(it.blocks+'段');
-    if(it.duration!=null) bits.push(recSec(it.duration));
-    return `<option value="${esc(it.name)}">${esc(bits.join(' · '))}</option>`;
-  }).join('');
-  if(cur && REC_UI.items.some(it=>it.name===cur)) sel.value=cur;
-  const tip=$('#recListTip'); if(tip) tip.textContent=REC_UI.items.length+' 个';
-  if(!REC_UI.doc) recLoad(true);
 }
-
-async function recLoad(force){
-  const sel=$('#recSel'); const name=sel&&sel.value;
-  if(!name){
-    REC_UI.doc=null; REC_UI.name=''; REC_UI.blocks=[]; REC_UI.original=[];
-    REC_UI.dirty=false; recRender(); return;
+function recLoadFrom(el){ recLoad(false,el&&el.value); }
+async function recLoad(force,name){
+  if(!recCanUse()) return false;
+  if(recRunActive()){ toast('回放中不能切换录制，先停车',true); recFillSelects(); return false; }
+  if(REC_UI.liveTimer){ toast('录制中不能切换录制，先停止并保存',true); recFillSelects(); return false; }
+  if(REC_UI.saving||REC_UI.jitterBusy||REC_UI.runBusy){ toast('正在保存/预检，稍等再切换',true); recFillSelects(); return false; }
+  if(REC_UI.stopping){ toast('正在停止录制，稍等',true); recFillSelects(); return false; }
+  name=name||REC_UI.name||'';
+  if(!name){ REC_UI.loadSeq++; REC_UI.doc=null; REC_UI.name=''; REC_UI.blocks=[]; REC_UI.original=[]; REC_UI.notes=''; REC_UI.notesOriginal=''; REC_UI.dirty=false; REC_UI.focusGap=0; if(!recRunActive()){ REC_UI.run=null; REC_UI.lastRun=null; } recRenderAll(); return false; }
+  if(!force && name===REC_UI.name && REC_UI.doc){ recFillSelects(); return true; }
+  if(REC_UI.dirty && REC_UI.name && REC_UI.name!==name){
+    if(REC_UI.draftTimer){ clearTimeout(REC_UI.draftTimer); REC_UI.draftTimer=null; }
+    recDraftWrite(REC_UI.name,REC_UI.blocks,REC_UI.notes);
   }
-  if(!force && REC_UI.dirty && !confirm('当前动作表有未保存修改，切换会丢掉。继续？')){
-    if(sel) sel.value=REC_UI.name||'';
-    return;
+  if(REC_UI.dirty && !force && !confirm('当前动作表有未保存修改。切换录制会保留草稿，之后可以恢复。继续？')){
+    recFillSelects(); return false;
   }
+  recAnimStop();
+  const seq=++REC_UI.loadSeq;
   let r=null;
   try{ r=await api('/api/recording?name='+encodeURIComponent(name)); }catch(e){}
-  if(!r||!r.ok){ toast((r&&r.msg)||'读取录制失败',true); return; }
+  if(seq!==REC_UI.loadSeq) return false;
+  if(!r||!r.ok){ toast((r&&r.msg)||'读取录制失败',true); recFillSelects(); return false; }
   const doc=r.recording||{};
   REC_UI.doc=doc; REC_UI.name=doc.name||name;
   REC_UI.blocks=recDeep(doc.blocks||[]).filter(b=>b&&typeof b==='object');
   REC_UI.original=recDeep(REC_UI.blocks);
-  REC_UI.sel=0; REC_UI.dirty=false;
-  const n=REC_UI.blocks.length;
-  const f=$('#recFrom'), t=$('#recTo');
-  if(f){ f.min=1; f.max=Math.max(1,n); f.value=1; }
-  if(t){ t.min=1; t.max=Math.max(1,n); t.value=Math.max(1,n); }
-  recInfo(doc);
-  recClearPreview();
-  recRender();
-}
-function recClearPreview(){
-  if(REC_UI.run&&REC_UI.run.running) return;
-  const w=$('#recRunWarn'); if(w){ w.style.display='none'; w.innerHTML=''; }
-}
-function recInfo(doc){
-  const info=$('#recInfo');
-  if(info){
-    const bits=[];
-    if(doc.duration!=null) bits.push('录制 '+recSec(doc.duration));
-    if(doc.edited_duration!=null) bits.push('回放 '+recSec(doc.edited_duration));
-    if(doc.blocks) bits.push((doc.blocks||[]).length+' 段');
-    if(doc.created_at) bits.push(doc.created_at);
-    if(doc.edited) bits.push('已编辑');
-    info.textContent=bits.join(' · ')||'—';
+  REC_UI.notes=String(doc.notes||''); REC_UI.notesOriginal=REC_UI.notes;
+  REC_UI.sel=0; REC_UI.selSet.clear(); REC_UI.multi=false; REC_UI.focusGap=0;
+  REC_UI.whole=true; REC_UI.from=1; REC_UI.to=Math.max(1,REC_UI.blocks.length);
+  REC_UI.includeGap=false;
+  REC_UI.history=[]; REC_UI.future=[]; REC_UI.tx=null;
+  REC_UI.dirty=false;
+  REC_UI.preflight=null; REC_UI.preflightKey='';
+  REC_UI.plan=null; REC_UI.planKey='';
+  if(!recRunActive()){ REC_UI.run=null; REC_UI.lastRun=null; }
+  const d=recDraftRead(REC_UI.name);
+  if(d && JSON.stringify(d.blocks)!==JSON.stringify(REC_UI.blocks)){
+    if(confirm('发现未保存草稿（'+new Date(d.ts||Date.now()).toLocaleString()+'）。恢复草稿？\n取消 = 丢弃草稿。')){
+      REC_UI.blocks=recDeep(d.blocks||[]); REC_UI.notes=String(d.notes||''); REC_UI.dirty=true;
+      REC_UI.to=Math.max(1,REC_UI.blocks.length);
+    }else recDraftClear(REC_UI.name);
   }
-  recWarnRender(doc);
+  recNormalizeRange(); recFillSelects(); recRenderAll();
+  recSchedulePlan(); recSchedulePreflight();
+  return true;
 }
 
-function recWarnRender(doc){
-  const w=$('#recWarn'); if(!w) return;
-  const ws=(doc&&doc.warnings)||[];
-  const seg=(doc&&doc.seg)||null;
-  const parts=ws.map(x=>`<div>${esc(x)}</div>`);
-  if(seg&&!seg.custom){
-    const glitch=+seg.glitch||0, pause=+seg.short_pause||0;
-    if(seg.keep_short){
-      parts.push(`<div class="recWarnOps">
-        <button class="btn ghost sm" onclick="recToggleKeepShort(false)">取消恢复（重新剔除）</button>
-        <span class="mut">当前保留低于 ${(+seg.min_action||0).toFixed(2)}s 的动作和低于 ${(+seg.min_pause||0).toFixed(2)}s 的停顿</span>
-      </div>`);
-    }else if(glitch+pause>0){
-      const bits=[];
-      if(glitch) bits.push(glitch+' 个抖动');
-      if(pause) bits.push(pause+' 个停顿');
-      parts.push(`<div class="recWarnOps">
-        <button class="btn ghost sm" onclick="recToggleKeepShort(true)">恢复 ${bits.join(' + ')}</button>
-        <span class="mut">按原始采样重建，可随时取消</span>
-      </div>`);
+/* ---- 预览渲染 ---- */
+function recSetPreviewButtons(){
+  $$('#macroPreviewSeg button').forEach(b=>b.classList.toggle('on',b.dataset.view===REC_UI.view));
+  const s=$('#macroStory'), t=$('#macroTimeline');
+  if(s) s.style.display=(REC_UI.view==='timeline')?'none':'';
+  if(t) t.style.display=(REC_UI.view==='story')?'none':'';
+  const z=$('#macroZoom'); if(z && +z.value!==REC_UI.zoom) z.value=REC_UI.zoom;
+}
+function recSetPreviewView(v){
+  if(!['both','story','timeline'].includes(v)) v='both';
+  REC_UI.view=v; recSavePrefs(); recSetPreviewButtons();
+}
+function recSetZoom(v){
+  REC_UI.zoom=recClamp(v,1,8); recSavePrefs(); recRenderPreview();
+}
+function recStoryHTML(m){
+  if(!REC_UI.blocks.length) return '<div class="mut" style="padding:8px 2px">没有动作</div>';
+  const r=recActiveRange();
+  const out=[];
+  for(let i=0;i<REC_UI.blocks.length;i++){
+    const b=REC_UI.blocks[i]; const dir=recDirOf(b); const gap=Math.max(0,+b.gap||0);
+    if(gap>0){
+      const firstSkipped=(i===0&&!REC_UI.includeGap);
+      out.push(`<div class="storyGap${firstSkipped?' out':''}" onclick="recPickGap(${i+1})" title="${firstSkipped?'起始停顿（当前未包含）':'第 '+(i+1)+' 段前的停顿'} ${gap.toFixed(2)}s">⏸ ${recSec(gap)}</div>`);
     }
+    const outside=(i+1<r.from||i+1>r.to);
+    const sp=Math.abs(+b.speed||0);
+    const title=`#${i+1} ${recDirName(dir)} ${sp?('PWM '+sp):''} ${recSteerLabel(b.steer)} · ${(+b.dur||0).toFixed(2)}s`+(gap?(' · 前停 '+gap.toFixed(2)+'s'):'');
+    out.push(`<button type="button" class="storyTile dir-${dir}${i===REC_UI.sel?' sel':''}${outside?' out':''}" onclick="recPickBlock(${i},event)" title="${esc(title)}">
+      <b><span class="sDir">${recArrow(dir,b)}</span>#${i+1}</b>
+      <span class="sMeta">${sp?('PWM '+sp):'只转向'} · ${esc(recSteerLabel(b.steer))}</span>
+      <span class="sMeta">${(+b.dur||0).toFixed(2)}s${gap?(' · 前停 '+gap.toFixed(2)+'s'):''}</span>
+    </button>`);
   }
-  if(parts.length){ w.style.display='flex'; w.innerHTML=parts.join(''); }
-  else { w.style.display='none'; w.innerHTML=''; }
+  return out.join('');
+}
+function recRulerTicks(total){
+  const choices=[0.5,1,2,5,10,20,30,60];
+  let step=choices[choices.length-1];
+  for(const c of choices){ if(total/c<=7){ step=c; break; } }
+  let out='';
+  for(let t=0;t<=total+1e-9;t+=step){
+    const x=Math.max(0,Math.min(100,t/total*100));
+    out+=`<span class="tlTick" style="left:${x}%">${t<60?t.toFixed(t%1?1:0)+'s':Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')}</span>`;
+  }
+  return out;
+}
+function recLaneSvg(steps,total,kind){
+  const val=kind==='speed'
+    ? (st=>st.kind==='move'?(+st.speed||0):0)
+    : (st=>st.kind==='move'?(+st.steer||0):0);
+  const max=kind==='speed'?180:36;
+  const f=(v)=>{ v=recClamp(v,-max,max); return 22-(v/max)*17; };
+  let acc=0, prev=null, d='';
+  for(const s of (steps||[])){
+    const x0=total>0?(acc/total*1000):0;
+    const x1=total>0?((acc+(+s.dur||0))/total*1000):0;
+    const y=f(val(s));
+    if(prev===null) d+=`M ${x0.toFixed(2)} ${y.toFixed(2)}`;
+    else d+=` L ${x0.toFixed(2)} ${prev.toFixed(2)}`;
+    d+=` L ${x1.toFixed(2)} ${y.toFixed(2)}`;
+    prev=y; acc+=+s.dur||0;
+  }
+  const color=kind==='speed'?'var(--rec-fwd)':'var(--rec-steer)';
+  let band='';
+  if(kind==='speed'){
+    const y1=f(44), y2=f(-44);
+    band=`<rect x="0" y="${Math.min(y1,y2).toFixed(2)}" width="1000" height="${Math.abs(y2-y1).toFixed(2)}" fill="var(--rec-gap)"/>`;
+  }
+  return `<div class="tlLane"><span class="tlLaneLabel">${kind==='speed'?'速度':'转向'}</span>
+    <span class="tlLaneMax">${kind==='speed'?'+180 / -170':'+36° / -36°'}</span>
+    ${band}
+    <svg class="tlLaneSvg" viewBox="0 0 1000 44" preserveAspectRatio="none" aria-hidden="true">
+      <line x1="0" y1="22" x2="1000" y2="22" stroke="var(--line-2)" stroke-width="1" vector-effect="non-scaling-stroke"/>
+      <path d="${d}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"
+        stroke-linejoin="round" stroke-linecap="round"/>
+    </svg></div>`;
+}
+function recTimelineHTML(m,compact){  if(!m||!m.steps||!m.steps.length) return '<div class="mut" style="padding:10px 2px">没有动作</div>';
+  const total=Math.max(0.001,+m.total||0);
+  const r=recActiveRange();
+  let acc=0; const parts=[];
+  for(const st of m.steps){
+    const left=acc/total*100, w=Math.max(0.08,(+st.dur||0)/total*100);
+    if(st.kind==='gap'){
+      parts.push(`<div class="tlGap" style="left:${left.toFixed(3)}%;width:${w.toFixed(3)}%" onclick="recPickGap(${st.block})" title="第 ${st.block} 段前停顿 ${(+st.dur||0).toFixed(2)}s">⏸</div>`);
+    }else{
+      const b=REC_UI.blocks[st.block-1]||{}; const dir=recDirOf(b);
+      const outside=(st.block<r.from||st.block>r.to);
+      const title=`#${st.block} ${recDirName(dir)} PWM ${Math.abs(+b.speed||0)} ${recSteerLabel(b.steer)} · ${(+st.dur||0).toFixed(2)}s`+(+b.gap?(' · 前停 '+(+b.gap).toFixed(2)+'s'):'');
+      parts.push(`<button type="button" class="tlBlock dir-${dir}${st.block-1===REC_UI.sel?' sel':''}${outside?' out':''}" data-block="${st.block}" style="left:${left.toFixed(3)}%;width:${w.toFixed(3)}%" onclick="recPickBlock(${st.block-1},event)" title="${esc(title)}">
+        <span class="tbNum">${st.block}</span><span class="tbTxt">${recArrow(dir,b)}${Math.abs(+b.speed||0)||''}</span></button>`);
+    }
+    acc+=+st.dur||0;
+  }
+  const head=(recPlayPct()*100).toFixed(3);
+  const ruler=compact?'':`<div class="tlRuler">${recRulerTicks(total)}</div>`;
+  const lanes=compact?'':`<div class="tlLanes">${recLaneSvg(m.steps,total,'speed')}${recLaneSvg(m.steps,total,'steer')}</div>`;
+  return `<div class="tlScroll"><div class="tlInner" style="width:${(compact?1:REC_UI.zoom)*100}%">
+    ${ruler}<div class="tlStrip">${parts.join('')}<i class="tlHead" style="left:${head}%"></i></div>${lanes}
+  </div></div>`;
+}
+function recRenderTimelineInto(sel,m,compact){
+  const el=$(sel); if(!el) return;
+  el.classList.add('macroTimeline');
+  el.classList.toggle('compact',!!compact);
+  el.innerHTML=recTimelineHTML(m,compact);
+}
+function recRenderDriveTimeline(m){
+  const el=$('#recDriveTimeline'); if(!el) return;
+  el.classList.add('macroTimeline'); el.classList.add('compact');
+  if(!REC_UI.blocks.length) el.innerHTML='<div class="mut" style="padding:8px 2px">'+
+    ((REC_UI.liveTimer||(STATUS.rec&&STATUS.rec.running))?'录制中：停止并保存后显示动作预览':'还没有选择录制')+'</div>';
+  else el.innerHTML=recTimelineHTML(m||recPreviewModel(),true);
+}
+function recRenderPreview(){
+  const m=recPreviewModel();
+  const story=$('#macroStory'), tl=$('#macroTimeline');
+  const emptyTxt=(REC_UI.liveTimer||(STATUS.rec&&STATUS.rec.running))?'录制中：停止并保存后显示预览':'没有动作';
+  if(story) story.innerHTML=REC_UI.blocks.length?recStoryHTML(m):'<div class="mut" style="padding:8px 2px">'+emptyTxt+'</div>';
+  if(tl) tl.innerHTML=REC_UI.blocks.length?recTimelineHTML(m,false):'<div class="mut" style="padding:10px 2px">'+emptyTxt+'</div>';
+  recRenderDriveTimeline(m);
+  recSetPreviewButtons();
+  const ti=$('#macroTimeInfo');
+  if(ti){
+    const p=m||{};
+    ti.textContent=REC_UI.blocks.length
+      ? `${REC_UI.dirty?'草稿 · ':''}共 ${p.total!=null?recSec(p.total):'—'}（移动 ${p.move_total!=null?recSec(p.move_total):'—'} + 停顿 ${p.gap_total!=null?recSec(p.gap_total):'—'}） · 倍率 ${REC_UI.scale}×`
+      : '—';
+  }
+  const tag=$('#macroPreviewTag');
+  if(tag) tag.textContent=REC_UI.blocks.length?((m&&m.local)?'本地时间线':'服务端时间线'):'—';
+  const ab=$('#macroAnimBtn');
+  if(ab){ ab.disabled=!REC_UI.blocks.length||recRunActive(); ab.textContent=REC_UI.anim.playing?'⏸ 暂停动画':'▶ 动画预览'; }
+  recUpdatePlayhead();
+  recMarkRunBlock(recPlayBlock());
 }
 
-function recRender(){
+/* ---- 动作表 ---- */
+function recBlockWarn(b){
+  const s=+(b&&b.speed)||0, d=+(b&&b.dur)||0;
+  if(!s) return null;
+  if(Math.abs(s)<44) return {cls:'bad',txt:'低于死区（<44），可能不动'};
+  if(Math.abs(s)<55) return {cls:'',txt:'速度偏低（<55）'};
+  if(d<0.1) return {cls:'bad',txt:'时长 <0.10s，舵机/起步补偿可能来不及'};
+  return null;
+}
+function recRowStart(i){
+  let t=0;
+  for(let k=0;k<i;k++){ const b=REC_UI.blocks[k]; t+=(+b.gap||0)+(+b.dur||0); }
+  return t;
+}
+function recRenderTable(){
   const tb=$('#recTable tbody'); if(!tb) return;
+  recNormalizeRange();
   const n=REC_UI.blocks.length;
-  if(REC_UI.sel>=n) REC_UI.sel=Math.max(0,n-1);
+  const lock=recLocked();
+  if(!n){
+    tb.innerHTML='<tr><td colspan="9" class="mut" style="padding:18px;text-align:center">还没有动作</td></tr>';
+    recRenderBulk(); return;
+  }
   const rows=REC_UI.blocks.map((b,i)=>{
-    const sp=+b.speed||0, mag=Math.abs(sp);
-    const dir=sp===0?'steer':(sp>0?'fwd':'back');
-    const steer=+b.steer||0;
-    return `<tr data-i="${i}" class="${i===REC_UI.sel?'recSel':''}">
-      <td data-label="段">${i+1}</td>
-      <td data-label="前停顿"><input type="number" class="r-gap" data-i="${i}" min="0" max="30" step="0.05" value="${(+b.gap||0).toFixed(2)}"></td>
-      <td data-label="方向"><select class="r-dir" data-i="${i}">
+    const sp=+b.speed||0, mag=Math.abs(sp), dir=recDirOf(b), steer=+b.steer||0;
+    const w=recBlockWarn(b);
+    const sel=REC_UI.selSet.has(i);
+    const r0=recRowStart(i);
+    return `<tr data-i="${i}" class="${i===REC_UI.sel?'recSel':''}${sel?' recSel':''}">
+      <td class="r-selCell" data-label="选"><input type="checkbox" class="r-sel" data-i="${i}"${sel?' checked':''}${lock?' disabled':''}></td>
+      <td data-label="拖" class="r-drag" title="拖动排序">⠿</td>
+      <td data-label="段"><span class="recRowNum"><b>${i+1}</b><span class="mut">${recSec(r0)}</span></span>${w?`<span class="recWarnDot ${w.cls}" title="${esc(w.txt)}"></span>`:''}</td>
+      <td data-label="前停顿"><input type="number" class="r-gap" data-i="${i}" min="0" max="30" step="0.05" value="${(+b.gap||0).toFixed(2)}"${lock?' disabled':''}></td>
+      <td data-label="方向"><select class="r-dir" data-i="${i}"${lock?' disabled':''}>
         <option value="fwd"${dir==='fwd'?' selected':''}>前进</option>
         <option value="back"${dir==='back'?' selected':''}>后退</option>
         <option value="steer"${dir==='steer'?' selected':''}>只转向</option>
       </select></td>
-      <td data-label="速度"><input type="number" class="r-spd" data-i="${i}" min="0" max="${dir==='back'?170:180}" step="5" value="${mag}"${dir==='steer'?' disabled':''}></td>
-      <td data-label="参考"><span class="recSpeedHint" data-hint="${i}">${esc(recHint(sp))}</span></td>
-      <td data-label="转向"><input type="range" class="r-str" data-i="${i}" min="-36" max="36" step="1" value="${steer}"><span class="mut" data-strlabel="${i}">${esc(recSteerLabel(steer))}</span></td>
-      <td data-label="时长"><input type="number" class="r-dur" data-i="${i}" min="0.05" max="30" step="0.05" value="${(+b.dur||0).toFixed(2)}"></td>
+      <td data-label="速度"><div class="recSpeedCell"><input type="number" class="r-spd" data-i="${i}" min="0" max="${dir==='back'?170:180}" step="5" value="${mag}"${dir==='steer'||lock?' disabled':''}><span class="recSpeedHint" data-hint="${i}">${esc(recHint(sp))}</span></div></td>
+      <td data-label="转向"><div class="recSteerCell"><input type="range" class="r-str" data-i="${i}" min="-36" max="36" step="1" value="${steer}"${lock?' disabled':''}><span class="mut" data-strlabel="${i}">${esc(recSteerLabel(steer))}</span></div></td>
+      <td data-label="时长"><input type="number" class="r-dur" data-i="${i}" min="0.05" max="30" step="0.05" value="${(+b.dur||0).toFixed(2)}"${lock?' disabled':''}></td>
       <td data-label="操作"><div class="recOps">
-        <button class="btn ghost" title="从这里开始跑" onclick="recRunFrom(${i})">▶</button>
-        <button class="btn ghost" title="上移" onclick="recMove(${i},-1)">↑</button>
-        <button class="btn ghost" title="下移" onclick="recMove(${i},1)">↓</button>
-        <button class="btn ghost" title="复制" onclick="recDup(${i})">⧉</button>
-        <button class="btn ghost" title="拆分" onclick="recSplit(${i})">✂</button>
-        <button class="btn ghost danger" title="删除" onclick="recDel(${i})">✕</button>
+        <button class="btn ghost" title="从这里开始跑" onclick="recRunFrom(${i})"${lock?' disabled':''}>▶</button>
+        <button class="btn ghost" title="上移" onclick="recMove(${i},-1)"${lock?' disabled':''}>↑</button>
+        <button class="btn ghost" title="下移" onclick="recMove(${i},1)"${lock?' disabled':''}>↓</button>
+        <button class="btn ghost" title="复制" onclick="recDup(${i})"${lock?' disabled':''}>⧉</button>
+        <button class="btn ghost" title="拆分" onclick="recSplit(${i})"${lock?' disabled':''}>✂</button>
+        <button class="btn ghost" title="与下一段合并" onclick="recMerge(${i})"${lock?' disabled':''}>⇄</button>
+        <button class="btn ghost danger" title="删除" onclick="recDel(${i})"${lock?' disabled':''}>✕</button>
       </div></td>
     </tr>`;
   }).join('');
-  tb.innerHTML=rows||'<tr><td colspan="8" class="mut">还没有编辑内容</td></tr>';
-
+  tb.innerHTML=rows;
+  tb.querySelectorAll('input,select').forEach(el=>el.addEventListener('focus',recBeginEdit));
   tb.querySelectorAll('.r-gap').forEach(el=>{
-    el.addEventListener('input',()=>{
-      const i=+el.dataset.i; REC_UI.blocks[i].gap=recClamp(parseFloat(el.value)||0,0,30);
-      recDirty();
-    });
-    el.addEventListener('change',()=>{ el.value=(+REC_UI.blocks[+el.dataset.i].gap||0).toFixed(2); });
+    el.addEventListener('input',()=>{ const i=+el.dataset.i,b=REC_UI.blocks[i]; if(!b)return; b.gap=recClamp(parseFloat(el.value)||0,0,30); recAfterInput(); });
+    el.addEventListener('change',()=>{ const b=REC_UI.blocks[+el.dataset.i]; if(b) el.value=(+b.gap||0).toFixed(2); recCommitEdit(); recAfterEdit(); });
   });
   tb.querySelectorAll('.r-spd').forEach(el=>{
     el.addEventListener('input',()=>{
-      const i=+el.dataset.i, b=REC_UI.blocks[i];
+      const i=+el.dataset.i,b=REC_UI.blocks[i]; if(!b)return;
       const mag=recClamp(parseFloat(el.value)||0,0,170);
-      const sgn=b.speed===0?0:(b.speed<0?-1:1);
-      b.speed=sgn<0?-mag:(sgn>0?mag:0);
+      const sgn=b.speed===0?1:(b.speed<0?-1:1);
+      b.speed=sgn<0?-mag:mag;
       const h=tb.querySelector(`[data-hint="${i}"]`); if(h) h.textContent=recHint(b.speed);
-      recDirty();
+      recAfterInput();
     });
-    el.addEventListener('change',()=>{ recNormalizeSpeed(+el.dataset.i); recRender(); });
+    el.addEventListener('change',()=>{ recNormalizeSpeed(+el.dataset.i); recCommitEdit(); recAfterEdit(); });
   });
   tb.querySelectorAll('.r-str').forEach(el=>{
     el.addEventListener('input',()=>{
-      const i=+el.dataset.i; REC_UI.blocks[i].steer=recClamp(parseFloat(el.value)||0,-36,36);
-      const l=tb.querySelector(`[data-strlabel="${i}"]`); if(l) l.textContent=recSteerLabel(REC_UI.blocks[i].steer);
-      recDirty();
+      const i=+el.dataset.i,b=REC_UI.blocks[i]; if(!b)return;
+      b.steer=recClamp(parseFloat(el.value)||0,-36,36);
+      const l=tb.querySelector(`[data-strlabel="${i}"]`); if(l) l.textContent=recSteerLabel(b.steer);
+      recAfterInput();
     });
+    el.addEventListener('change',()=>{ recCommitEdit(); recAfterEdit(); });
   });
   tb.querySelectorAll('.r-dur').forEach(el=>{
-    el.addEventListener('input',()=>{
-      const i=+el.dataset.i; REC_UI.blocks[i].dur=recClamp(parseFloat(el.value)||0.05,0.05,30);
-      recDirty();
-    });
-    el.addEventListener('change',()=>{ el.value=(+REC_UI.blocks[+el.dataset.i].dur||0.05).toFixed(2); });
+    el.addEventListener('input',()=>{ const i=+el.dataset.i,b=REC_UI.blocks[i]; if(!b)return; b.dur=recClamp(parseFloat(el.value)||0.05,0.05,30); recAfterInput(); });
+    el.addEventListener('change',()=>{ const b=REC_UI.blocks[+el.dataset.i]; if(b) el.value=(+b.dur||0.05).toFixed(2); recCommitEdit(); recAfterEdit(); });
   });
   tb.querySelectorAll('.r-dir').forEach(el=>{
     el.addEventListener('change',()=>{
-      const i=+el.dataset.i, b=REC_UI.blocks[i], dir=el.value;
+      const i=+el.dataset.i,b=REC_UI.blocks[i]; if(!b)return;
+      const dir=el.value;
       if(dir==='steer') b.speed=0;
-      else{
-        const mag=recClamp(Math.abs(+b.speed||0)||60,0,dir==='back'?170:180);
-        b.speed=(dir==='back'?-mag:mag);
-      }
-      recRender();
+      else{ const mag=recClamp(Math.abs(+b.speed||0)||60,0,dir==='back'?170:180); b.speed=(dir==='back'?-mag:mag); }
+      recCommitEdit(); recAfterEdit();
     });
   });
+  tb.querySelectorAll('.r-sel').forEach(el=>el.addEventListener('change',()=>{
+    const i=+el.dataset.i; REC_UI.multi=true;
+    if(el.checked) REC_UI.selSet.add(i); else REC_UI.selSet.delete(i);
+    REC_UI.sel=i; recRenderHeader(); recRenderTable();
+  }));
   tb.querySelectorAll('tr[data-i]').forEach(tr=>{
-    tr.addEventListener('click',e=>{
-      if(e.target.closest('input,select,button')) return;
-      REC_UI.sel=+tr.dataset.i; recMarkSel();
-    });
+    tr.addEventListener('click',e=>recRowClick(+tr.dataset.i,e));
+    const h=tr.querySelector('.r-drag');
+    if(h){
+      h.addEventListener('pointerdown',()=>{ tr.draggable=true; });
+      tr.addEventListener('dragstart',e=>{ if(!tr.draggable) return; REC_UI.dragFrom=+tr.dataset.i; e.dataTransfer.effectAllowed='move'; try{e.dataTransfer.setData('text/plain','x');}catch(_){} });
+      tr.addEventListener('dragover',e=>{ if(REC_UI.dragFrom==null) return; e.preventDefault(); tr.classList.add('dragOver'); });
+      tr.addEventListener('dragleave',()=>tr.classList.remove('dragOver'));
+      tr.addEventListener('drop',e=>{ e.preventDefault(); tr.classList.remove('dragOver'); const from=REC_UI.dragFrom,to=+tr.dataset.i; REC_UI.dragFrom=null; tr.draggable=false; if(from==null||from===to) return; recPushHistory(); const b=REC_UI.blocks.splice(from,1)[0]; REC_UI.blocks.splice(to,0,b); REC_UI.sel=to; REC_UI.selSet.clear(); recAfterEdit(); });
+      tr.addEventListener('dragend',()=>{ tr.draggable=false; tr.classList.remove('dragOver'); REC_UI.dragFrom=null; });
+    }
   });
-  const f=$('#recFrom'), t=$('#recTo');
-  if(f){ f.max=Math.max(1,n); if(+f.value>n||+f.value<1) f.value=1; }
-  if(t){ t.max=Math.max(1,n); if(+t.value>n||+t.value<1) t.value=Math.max(1,n); }
-  recMarkSel();
-  recDirty();
-}
-function recNormalizeSpeed(i){
-  const b=REC_UI.blocks[i]; if(!b) return;
-  if(Math.abs(+b.speed||0)<0.5) b.speed=0;
-  if(+b.speed>0) b.speed=recClamp(b.speed,0,180);
-  if(+b.speed<0) b.speed=-recClamp(Math.abs(b.speed),0,170);
+  recMarkSel(); recRenderBulk();
 }
 function recMarkSel(){
-  $$('#recTable tbody tr').forEach(tr=>tr.classList.toggle('recSel',+tr.dataset.i===REC_UI.sel));
+  $$('#recTable tbody tr').forEach(tr=>tr.classList.toggle('recSel',+tr.dataset.i===REC_UI.sel||REC_UI.selSet.has(+tr.dataset.i)));
 }
-function recMarkRunRow(block){
-  $$('#recTable tbody tr').forEach(tr=>tr.classList.toggle('recOn',block!=null&&+tr.dataset.i===(+block-1)));
+function recMarkRunBlock(block){
+  $$('.tlBlock').forEach(e=>e.classList.toggle('run',block!=null&&+e.dataset.block===+block));
+  $$('#recTable tbody tr').forEach(tr=>tr.classList.toggle('recRun',block!=null&&+tr.dataset.i===(+block-1)));
 }
-function recDirty(){
-  const now=JSON.stringify(REC_UI.blocks), orig=JSON.stringify(REC_UI.original);
-  REC_UI.dirty=(now!==orig);
-  const e=$('#recDirty');
-  if(e){
-    e.textContent=REC_UI.dirty?'● 未保存':'已保存';
-    e.style.color=REC_UI.dirty?'var(--warn)':'';
+function recRenderBulk(){
+  const bar=$('#macroBulkBar');
+  if(bar) bar.style.display=(REC_UI.multi&&REC_UI.selSet.size)?'flex':'none';
+  const c=$('#macroBulkCount'); if(c) c.textContent='已选 '+REC_UI.selSet.size+' 段';
+  const all=$('#macroSelAll');
+  if(all) all.checked=!!(REC_UI.blocks.length&&REC_UI.selSet.size===REC_UI.blocks.length);
+  if(bar) bar.querySelectorAll('button,input').forEach(el=>{ el.disabled=recLocked(); });
+}
+
+/* ---- 检查器 ---- */
+function recCarSVG(steer,speed){
+  const s=recClamp(steer,-36,36);
+  const sp=+speed||0;
+  const arrow=sp>0
+    ? '<polygon points="116,34 104,28 104,40" fill="var(--rec-fwd)"/>'
+    : (sp<0?'<polygon points="4,34 16,28 16,40" fill="var(--rec-back)"/>'
+      : '<path d="M52 27a18 18 0 0 1 22 0" fill="none" stroke="var(--rec-steer)" stroke-width="2"/>');
+  return `<svg viewBox="0 0 120 68" aria-hidden="true">
+    <rect x="20" y="15" width="80" height="38" rx="12" fill="var(--bg-elev)" stroke="var(--ink-2)" stroke-width="2"/>
+    <rect x="26" y="8" width="16" height="7" rx="3" fill="var(--ink-2)"/>
+    <rect x="26" y="53" width="16" height="7" rx="3" fill="var(--ink-2)"/>
+    <g transform="rotate(${s} 88 11.5)"><rect x="80" y="8" width="16" height="7" rx="3" fill="var(--ink)"/></g>
+    <g transform="rotate(${s} 88 56.5)"><rect x="80" y="53" width="16" height="7" rx="3" fill="var(--ink)"/></g>
+    ${arrow}
+  </svg>`;
+}
+function recInspValues(){
+  const b=REC_UI.blocks[REC_UI.sel]; if(!b) return;
+  const sp=+b.speed||0, st=+b.steer||0, dur=+b.dur||0, gap=+b.gap||0;
+  const set=(sel,v)=>{ const e=$(sel); if(e) e.textContent=v; };
+  set('#inspSpeedVal',String(Math.abs(sp)));
+  set('#inspSteerVal',recSteerLabel(st));
+  set('#inspDurVal',dur.toFixed(2)+'s');
+  set('#inspGapVal',gap.toFixed(2)+'s');
+  const c=$('#inspCarSvg'); if(c) c.innerHTML=recCarSVG(st,sp);
+  const ct=$('#inspCarTxt');
+  if(ct) ct.innerHTML=`<b>${sp?(sp>0?'前进':'后退')+' PWM '+Math.abs(sp):'只转向'}</b>${esc(recSteerLabel(st))} · ${dur.toFixed(2)}s`;
+  const sum=$('#inspSummary');
+  if(sum) sum.innerHTML=`前停 <b>${gap.toFixed(2)}s</b> + 动作 <b>${dur.toFixed(2)}s</b> = <b>${(gap+dur).toFixed(2)}s</b><br>PWM <b>${sp}</b> · ${esc(recSteerLabel(st))}`;
+  const dn=$('#inspDirName'); if(dn) dn.textContent=recDirName(recDirOf(b));
+}
+function recRenderInspectorValues(){ recInspValues(); }
+function recInspSet(field,v,src){
+  if(recLocked()) return;
+  const b=REC_UI.blocks[REC_UI.sel]; if(!b) return;
+  if(src===null||src===undefined) recPushHistory();
+  if(field==='speed'){
+    const mag=recClamp(parseFloat(v)||0,0,180);
+    const sgn=(+b.speed<0)?-1:1;
+    b.speed=sgn<0?-Math.min(170,mag):mag;
+  }else if(field==='steer') b.steer=recClamp(parseFloat(v)||0,-36,36);
+  else if(field==='dur') b.dur=recClamp(parseFloat(v)||0.05,0.05,30);
+  else if(field==='gap') b.gap=recClamp(parseFloat(v)||0,0,30);
+  const vals={speed:Math.abs(+b.speed||0),steer:+b.steer||0,dur:+b.dur||0,gap:+b.gap||0};
+  const box=$('#macroInspector');
+  if(box){
+    box.querySelectorAll(`[data-insp="${field}-num"],[data-insp="${field}-range"]`).forEach(el=>{
+      if(el!==src){ el.value=(field==='dur'||field==='gap')?(+vals[field]).toFixed(2):vals[field]; }
+    });
+  }
+  const h=box&&box.querySelector('[data-insp="speed-hint"]'); if(h) h.textContent=recHint(b.speed);
+  recInspValues(); recAfterInput();
+}
+function recInspDir(dir){
+  if(recLocked()) return;
+  const b=REC_UI.blocks[REC_UI.sel]; if(!b) return;
+  recPushHistory();
+  if(dir==='steer') b.speed=0;
+  else{ const mag=Math.abs(+b.speed||0)||60; b.speed=(dir==='back'?-mag:mag); }
+  recAfterEdit();
+}
+function recInspCommit(){ recCommitEdit(); recAfterEdit(); }
+function recRenderInspector(){
+  const box=$('#macroInspector'); if(!box) return;
+  const b=REC_UI.blocks[REC_UI.sel];
+  if(!b){
+    box.innerHTML='<div class="inspEmpty">点一条动作或时间轴上的块，在这里精确编辑。</div>';
+    return;
+  }
+  const dir=recDirOf(b), sp=+b.speed||0, mag=Math.abs(sp), steer=+b.steer||0;
+  const lock=recLocked(), dis=lock?' disabled':'';
+  box.innerHTML=`<div class="inspHead">
+      <b>第 ${REC_UI.sel+1} 段</b><span class="tag">${recDirName(dir)}</span>
+    </div>
+    <div class="inspCar"><span id="inspCarSvg">${recCarSVG(steer,sp)}</span>
+      <div class="icTxt" id="inspCarTxt"><b>${sp?(sp>0?'前进':'后退')+' PWM '+mag:'只转向'}</b>${esc(recSteerLabel(steer))} · ${(+b.dur||0).toFixed(2)}s</div>
+    </div>
+    <div class="row wrap" style="margin-top:10px;gap:5px">
+      <button class="btn ${dir==='fwd'?'':'ghost'} sm" onclick="recInspDir('fwd')"${dis}>前进</button>
+      <button class="btn ${dir==='back'?'':'ghost'} sm" onclick="recInspDir('back')"${dis}>后退</button>
+      <button class="btn ${dir==='steer'?'':'ghost'} sm" onclick="recInspDir('steer')"${dis}>只转向</button>
+    </div>
+    <div class="inspGrid">
+      <label class="inspField wide">速度 PWM
+        <div class="row"><input type="range" data-insp="speed-range" min="0" max="${dir==='back'?170:180}" step="5" value="${mag}" oninput="recInspSet('speed',this.value,this)" onchange="recInspCommit()"${dis}>
+          <input type="number" data-insp="speed-num" min="0" max="${dir==='back'?170:180}" step="5" value="${mag}" oninput="recInspSet('speed',this.value,this)" onchange="recInspCommit()"${dis}></div>
+        <span class="mut" data-insp="speed-hint">${esc(recHint(sp))}</span>
+        <div class="inspQuick">
+          ${[44,55,60,70,90].map(v=>`<button class="btn ghost" onclick="recInspSet('speed',${v},null);recInspCommit()"${dis}>${v}</button>`).join('')}
+        </div>
+      </label>
+      <label class="inspField wide">转向 <span class="mut" id="inspSteerVal">${esc(recSteerLabel(steer))}</span>
+        <div class="row"><input type="range" data-insp="steer-range" min="-36" max="36" step="1" value="${steer}" oninput="recInspSet('steer',this.value,this)" onchange="recInspCommit()"${dis}>
+          <input type="number" data-insp="steer-num" min="-36" max="36" step="1" value="${steer}" oninput="recInspSet('steer',this.value,this)" onchange="recInspCommit()"${dis}></div>
+        <div class="inspQuick">
+          <button class="btn ghost" onclick="recInspSet('steer',0,null);recInspCommit()"${dis}>直行</button>
+          <button class="btn ghost" onclick="recInspSet('steer',-10,null);recInspCommit()"${dis}>左10</button>
+          <button class="btn ghost" onclick="recInspSet('steer',-20,null);recInspCommit()"${dis}>左20</button>
+          <button class="btn ghost" onclick="recInspSet('steer',10,null);recInspCommit()"${dis}>右10</button>
+          <button class="btn ghost" onclick="recInspSet('steer',20,null);recInspCommit()"${dis}>右20</button>
+        </div>
+      </label>
+      <label class="inspField">时长 <span class="mut" id="inspDurVal">${(+b.dur||0).toFixed(2)}s</span>
+        <div class="row"><input type="number" data-insp="dur-num" min="0.05" max="30" step="0.05" value="${(+b.dur||0).toFixed(2)}" oninput="recInspSet('dur',this.value,this)" onchange="recInspCommit()"${dis}></div>
+        <div class="inspQuick">
+          ${[0.3,0.6,1,2].map(v=>`<button class="btn ghost" onclick="recInspSet('dur',${v},null);recInspCommit()"${dis}>${v}s</button>`).join('')}
+        </div>
+      </label>
+      <label class="inspField">前停顿 <span class="mut" id="inspGapVal">${(+b.gap||0).toFixed(2)}s</span>
+        <div class="row"><input type="number" data-insp="gap-num" min="0" max="30" step="0.05" value="${(+b.gap||0).toFixed(2)}" oninput="recInspSet('gap',this.value,this)" onchange="recInspCommit()"${dis}></div>
+        <div class="inspQuick">
+          <button class="btn ghost" onclick="recInspSet('gap',0,null);recInspCommit()"${dis}>删除</button>
+          <button class="btn ghost" onclick="recInspGapToPrev()"${dis}>并入前段</button>
+        </div>
+      </label>
+    </div>
+    <div class="runSummary" id="inspSummary"></div>
+    <div class="inspActs">
+      <button class="btn sm" onclick="recRunFrom(${REC_UI.sel})"${dis}>从此段开始跑</button>
+      <button class="btn ghost sm" onclick="recRunOne(${REC_UI.sel})"${dis}>只跑这段</button>
+    </div>
+    <div class="inspActs">
+      <button class="btn ghost sm" onclick="recSetStartHere()"${dis}>设为起点</button>
+      <button class="btn ghost sm" onclick="recSetEndHere()"${dis}>设为终点</button>
+      <button class="btn ghost sm" onclick="recDup(${REC_UI.sel})"${dis}>复制</button>
+      <button class="btn ghost sm" onclick="recSplit(${REC_UI.sel})"${dis}>拆分</button>
+      <button class="btn ghost sm" onclick="recMerge(${REC_UI.sel})"${dis}>合并下一段</button>
+      <button class="btn ghost sm danger" onclick="recDel(${REC_UI.sel})"${dis}>删除</button>
+    </div>`;
+  box.querySelectorAll('input,select').forEach(el=>el.addEventListener('focus',recBeginEdit));
+  recInspValues();
+  if(REC_UI.focusGap){
+    REC_UI.focusGap=0;
+    const g=box.querySelector('[data-insp="gap-num"]');
+    if(g){ try{ g.focus(); g.select(); }catch(e){} }
   }
 }
-
-function recMove(i,d){
-  const j=i+d, n=REC_UI.blocks.length;
-  if(j<0||j>=n) return;
-  const b=REC_UI.blocks.splice(i,1)[0];
-  REC_UI.blocks.splice(j,0,b);
-  REC_UI.sel=j; recRender();
-}
-function recDup(i){
-  const b=recDeep([REC_UI.blocks[i]])[0]; if(!b) return;
+function recInspGapToPrev(){
+  if(recLocked()) return;
+  const i=REC_UI.sel, b=REC_UI.blocks[i]; if(!b) return;
+  if(i<=0){ recInspSet('gap',0,null); recInspCommit(); return; }
+  recPushHistory();
+  const prev=REC_UI.blocks[i-1];
+  prev.dur=Math.round(((+prev.dur||0)+(+b.gap||0))*100)/100;
   b.gap=0;
-  REC_UI.blocks.splice(i+1,0,b);
-  REC_UI.sel=i+1; recRender();
-}
-function recSplit(i){
-  const b=REC_UI.blocks[i]; if(!b) return;
-  const d=+b.dur||0;
-  if(d<0.12){ toast('这段太短，拆不开',true); return; }
-  const a=Math.max(0.05,Math.round(d/2*100)/100);
-  const c=Math.max(0.05,Math.round((d-a)*100)/100);
-  const cp=recDeep([b])[0];
-  b.dur=a; cp.dur=c; cp.gap=0;
-  REC_UI.blocks.splice(i+1,0,cp);
-  REC_UI.sel=i; recRender();
-}
-function recDel(i){
-  REC_UI.blocks.splice(i,1);
-  REC_UI.sel=Math.max(0,Math.min(REC_UI.blocks.length-1,i-1));
-  recRender();
-}
-function recAdd(){
-  // 默认追加到末尾；想插在中间可以加完再上移，或复制选中段
-  const at=REC_UI.blocks.length;
-  REC_UI.blocks.splice(at,0,{speed:60,steer:0,dur:0.5,gap:0.3});
-  REC_UI.sel=at; recRender();
-}
-function recBulkGap(){
-  let n=0;
-  REC_UI.blocks.forEach(b=>{ if((+b.gap||0)>3){ b.gap=3; n++; } });
-  if(n){ recRender(); toast('已把 '+n+' 个停顿压到 3s'); }
-  else toast('没有超过 3s 的停顿');
-}
-function recBulkSpeed(){
-  let n=0;
-  REC_UI.blocks.forEach(b=>{
-    const s=+b.speed||0;
-    if(s && Math.abs(s)<55){ b.speed=s>0?60:-60; n++; }
-  });
-  if(n){ recRender(); toast('已把 '+n+' 段偏低速度提到 60'); }
-  else toast('没有低于 55 的非零速度');
+  recAfterEdit(); toast('已把停顿并入前一段');
 }
 
-async function recSave(){
-  if(!REC_UI.name) return toast('先选一个录制',true);
+/* ---- 运行面板 / 传输 ---- */
+function recRunState(){
+  const n=REC_UI.blocks.length;
+  const p=REC_UI.dirty?REC_UI.plan:REC_UI.preflight;
+  const m=recPreviewModel();
+  const st={p,text:'',reason:'',tag:'未预检',cls:'',disabled:false};
+  if(!recCanUse()||REC_UI.available===false){ st.text='车端版本不支持'; st.disabled=true; st.tag='不可用'; st.cls='bad'; return st; }
+  if((STATUS.rec&&STATUS.rec.running)||REC_UI.liveTimer){ st.text='录制中…'; st.disabled=true; st.tag='录制中'; st.cls='warn'; return st; }
+  if(recRunActive()){
+    const rs=REC_UI.run&&REC_UI.run.state;
+    st.text=(rs==='paused_user'||rs==='paused_obstacle')?'已暂停…':'回放中…';
+    st.disabled=true; st.tag=recStateText(rs); st.cls='warn'; return st;
+  }
+  if(!REC_UI.doc){ st.text='先选录制'; st.disabled=true; st.tag='未选'; st.cls=''; return st; }
+  if(REC_UI.saving){ st.text='保存中…'; st.disabled=true; st.tag='保存中'; st.cls='warn'; return st; }
+  if(REC_UI.jitterBusy){ st.text='重新分段中…'; st.disabled=true; st.tag='处理中'; st.cls='warn'; return st; }
+  if(REC_UI.runBusy){ st.text='预检中…'; st.disabled=true; st.tag='预检中'; st.cls='warn'; return st; }
+  if(!n){ st.text='没有动作'; st.disabled=true; st.tag='空表'; st.cls='warn'; return st; }
+  const rem=STATUS.remote;
+  if(rem&&rem.allow===false){
+    st.disabled=true; st.tag='远程未授权'; st.cls='warn';
+    st.text='远程未授权';
+    st.reason=(CONN.mode==='car'&&isLoopbackHost())
+      ? '当前用 127.0.0.1 打开，服务端会拒绝远程动作；请用车的局域网 IP 打开'
+      : '先在「设置 · 状态 → 安全」打开「允许远程动作」';
+    return st;
+  }
+  if(REC_UI.dirty){
+    st.tag='未保存'; st.cls='warn';
+    if(p&&p.doc_ok===false){ st.text='草稿有误'; st.disabled=true; st.reason=p.msg||'动作表校验未通过'; }
+    else if(p&&p.over_limit){ st.text='草稿超时长'; st.disabled=true; st.reason=p.msg||'总时长超过上限'; }
+    else{ st.text='保存并运行'; st.reason='运行前会先保存当前编辑'; }
+    return st;
+  }
+  if(!p){
+    st.text='运行（先预检）'; st.tag='未预检'; st.reason=REC_UI.preflightBusy?'正在预检…':'点一下会先做硬件预检';
+    return st;
+  }
+  const total=+p.total||0;
+  st.tag=p.doc_ok?'预检通过':'预检未通过'; st.cls=p.doc_ok?'ok':'bad';
+  if(!p.doc_ok||p.over_limit){ st.text='预检未通过'; st.disabled=true; st.reason=p.msg||'总时长/动作表不合规'; return st; }
+  if(!p.hw_ok){ st.text='硬件未就绪'; st.disabled=true; st.reason=p.hw_msg||'底盘/激光未就绪'; return st; }
+  if((p.conflicts||[]).length){ st.text='有冲突进程'; st.disabled=true; st.reason='先停掉：'+p.conflicts.join('、'); return st; }
+  const r=recActiveRange();
+  st.text='运行'+(REC_UI.whole?'全部':('第 '+r.from+'–'+r.to+' 段'))+' · '+recSec(total);
+  st.tag='就绪';
+  return st;
+}
+function recChipsHTML(p){
+  const chips=[];
+  const add=(txt,cls,title)=>{ chips.push(`<span class="tag ${cls||''}" title="${esc(title||'')}">${esc(txt)}</span>`); };
+  if(REC_UI.dirty) add('未保存','warn','运行前会先保存');
+  if(!p){ add(REC_UI.preflightBusy?'预检中…':'未预检','',''); }
+  else{
+    add('时长 '+recSec(p.total),p.doc_ok?'ok':'bad',p.msg||'');
+    const hw=p.hw||{};
+    const hasHw=(p.hw_checked!==undefined)?!!p.hw_checked:('hw_ok' in p);
+    if(!hasHw){
+      add('硬件待预检','','保存后检查底盘/激光/前方');
+    }else{
+      const driverOk=(hw.driver_ok!=null)?!!hw.driver_ok:!!p.hw_ok;
+      const scanOk=(hw.scan_ok!=null)?!!hw.scan_ok:!!p.hw_ok;
+      add('驱动 '+(driverOk?'✓':'✗'),driverOk?'ok':'bad','底盘 /teleop_cmd_vel 订阅者');
+      add('激光 '+(scanOk?'✓':'✗'),scanOk?'ok':'bad','激光新鲜度');
+      if(hw.front!=null){
+        const f=+hw.front;
+        add((hw.check_dir||'前')+'方 '+f.toFixed(2)+'m',f<0.45?'bad':(f<0.8?'warn':'ok'),'预检方向最近净距');
+      }else add('前方 —','','');
+      add('冲突 '+((p.conflicts||[]).length?('× '+(p.conflicts||[]).join('、')):'✓'),(p.conflicts||[]).length?'bad':'ok','');
+    }
+    const rem=STATUS.remote;
+    if(rem&&rem.allow===false) add('远程未授权','warn',(CONN.mode==='car'&&isLoopbackHost())?'请用车的局域网 IP 打开':'设置→安全→允许远程动作');
+    else if(rem) add('远程 ✓','ok','');
+    if($('#guardOn')&&!$('#guardOn').checked) add('避障关','warn','回放不会因障碍自动停');
+    if(p.safety) add('安全锁开','','回放不受 1.5s 限时；避障/急停仍然有效');
+    const wcount=(p.warnings||[]).filter(w=>!/已忽略|已恢复|已取消恢复/.test(String(w))&&!String(w).startsWith('安全锁对回放')).length;
+    if(wcount) add(wcount+' 提醒','warn',(p.warnings||[]).join('\n'));
+  }
+  return chips.join('');
+}
+function recRunPanelHTML(compact){
+  const st=recRunState();
+  const n=REC_UI.blocks.length;
+  const lock=recLocked(), dis=lock?' disabled':'';
+  const p=st.p||recPreviewModel();
+  const r=recActiveRange();
+  const gapAvail=recGapAvailable();
+  const warnings=(st.p&&st.p.warnings||[]).filter(w=>!/已忽略|已恢复|已取消恢复/.test(String(w)));
+  const sec=x=>recSec(x);
+  const recording=!!(STATUS.rec&&STATUS.rec.running)||!!REC_UI.liveTimer;
+  const summary=recording
+    ? '录制中：'+esc(recActiveName()||'新录制')+'。停止并保存后自动载入，再进行预检/运行。'
+    : (st.p
+    ? `第 <b>${st.p.from}–${st.p.to}</b> 段 · ${st.p.blocks} 段 · 预计 <b>${sec(st.p.total)}</b>（移动 ${sec(st.p.move_total)} + 停顿 ${sec(st.p.gap_total)}）<br>最大 PWM <b>${st.p.max_speed}</b> · 最大转向 <b>${st.p.max_steer}°</b>`
+    : (REC_UI.dirty?'有未保存修改：保存后会按服务端时间线预检。':(REC_UI.name?'正在预检…':'选一个录制后自动预检。')));
+  const chips=compact?'':recChipsHTML(st.p);
+  return `<div class="runPanel">
+    <div class="runTop"><h3>运行</h3><span class="tag ${st.cls||''}">${esc(st.tag||'')}</span>
+      <div class="sp"></div>
+      <button class="btn ghost sm" onclick="recPreview(true)"${lock||!REC_UI.doc?' disabled':''}>预检</button>
+    </div>
+    <div class="runCtl">
+      <div class="seg">
+        <button class="${REC_UI.whole?'on':''}" onclick="recSetRunMode('all')"${dis}>全部</button>
+        <button class="${!REC_UI.whole?'on':''}" onclick="recSetRunMode('range')"${dis}>选区</button>
+      </div>
+      ${!REC_UI.whole?`<label class="mut">从 <input type="number" min="1" max="${Math.max(1,n)}" value="${r.from}" onchange="recSetRange('from',this.value)"${dis}> 到 <input type="number" min="1" max="${Math.max(1,n)}" value="${r.to}" onchange="recSetRange('to',this.value)"${dis}></label>`:''}
+      <label class="mut">倍率 <input type="number" min="0.25" max="2" step="0.05" value="${REC_UI.scale}" onchange="recSetScale(this.value)"${dis}>×</label>
+      <label class="mut"><input type="checkbox" ${REC_UI.includeGap?'checked':''} onchange="recSetIncludeGap(this.checked)"${(!gapAvail||lock)?' disabled':''}> 含起始停顿</label>
+    </div>
+    ${chips?`<div class="runChips">${chips}</div>`:''}
+    <div class="runSummary">${summary}</div>
+    ${(!compact&&warnings.length)?`<div class="runWarnList">${warnings.slice(0,6).map(w=>`<div>⚠ ${esc(w)}</div>`).join('')}</div>`:''}
+    <div class="runCtl">
+      <label class="mut">遇障
+        <select onchange="recSetPolicy('on_block',this.value)"${dis}>
+          <option value="pause"${REC_UI.onBlock==='pause'?' selected':''}>暂停等人继续</option>
+          <option value="abort"${REC_UI.onBlock==='abort'?' selected':''}>立即中止</option>
+          <option value="auto"${REC_UI.onBlock==='auto'?' selected':''}>清空后自动继续</option>
+        </select>
+      </label>
+      <label class="mut">断线
+        <select onchange="recSetPolicy('beat',this.value)"${dis}>
+          <option value="3"${REC_UI.beat==='3'?' selected':''}>3s 自动停</option>
+          <option value="5"${REC_UI.beat==='5'?' selected':''}>5s</option>
+          <option value="10"${REC_UI.beat==='10'?' selected':''}>10s</option>
+          <option value="0"${REC_UI.beat==='0'?' selected':''}>继续跑完</option>
+        </select>
+      </label>
+    </div>
+    <button class="btn danger runPrimary" onclick="recRun()"${(st.disabled||lock)?' disabled':''}>${esc(st.text)}</button>
+    ${st.reason?`<div class="runHint">${esc(st.reason)}</div>`:''}
+    <div class="runHint">${REC_UI.holdOff?'启动需勾选确认后单击':'启动需勾选确认后按住 '+recHoldLabel()+'；空格始终是急停'}</div>
+  </div>`;
+}
+function recRenderRunPanels(){
+  const d=$('#recDriveRunPanel'); if(d) d.innerHTML=recRunPanelHTML(true);
+  const m=$('#macroRunPanel'); if(m) m.innerHTML=recRunPanelHTML(false);
+  recRenderTransport(REC_UI.run);
+}
+function recRenderDriveChips(){
+  const e=$('#recDriveChips'); if(!e) return;
+  e.innerHTML=REC_UI.doc?recChipsHTML(REC_UI.preflight||null):'';
+}
+function recTransportHTML(st){
+  if(!st) return '';
+  const active=recRunActive()&&st===REC_UI.run;
+  const state=st.state||'idle';
+  if(!active && !(st.state==='done'||st.state==='aborted')) return '';
+  if(active){
+    const pct=Math.max(0,Math.min(100,(+st.progress||0)*100));
+    const age=(st.last_beat_age!=null)?Number(st.last_beat_age):null;
+    const beat=st.beat_timeout>0?(age!=null?('心跳 '+age.toFixed(1)+'s'):'心跳 —'):'断线保护关';
+    const warn=(st.beat_timeout>0&&age!=null&&age>Math.max(1.5,st.beat_timeout*0.7));
+    const reason=(st.reason&&st.reason!==recStateText(state))?st.reason:'';
+    return `<div class="recTransport">
+      <div class="recTrow"><b>${esc(recStateText(state))}</b><span class="mut">第 ${st.block||0}/${st.block_total||0} 段</span>
+        <span class="mut">${recSec(st.elapsed||0)} / ${recSec(st.total||0)}</span>
+        <span class="tag ${warn?'warn':''}">${esc(beat)}</span>
+        <div class="sp"></div>
+        ${state==='playing'?`<button class="btn ghost sm" onclick="recPause()">暂停</button>`:''}
+        ${(state==='paused_user'||state==='paused_obstacle')?`<button class="btn sm" onclick="recResume()">继续</button>`:''}
+        <button class="btn danger sm" onclick="recStopRun()">停止</button>
+      </div>
+      <div class="recTbar"><i style="width:${pct}%"></i></div>
+      ${reason?`<div class="recTrow"><span class="mut">${esc(reason)}</span></div>`:''}
+      ${state==='paused_obstacle'?'<div class="runHint">把障碍移开后点「继续」；自动继续模式下会自己恢复。</div>':''}
+    </div>`;
+  }
+  const bits=[recStateText(state)];
+  if(st.reason&&st.reason!==recStateText(state)&&!(state==='done'&&st.reason==='完成')) bits.push(st.reason);
+  if(st.total) bits.push(recSec(st.total));
+  if(st.travel!=null) bits.push('位移 '+Number(st.travel).toFixed(2)+'m / '+(st.dyaw>0?'+':'')+(+st.dyaw||0).toFixed(1)+'°');
+  return `<div class="recLastRun">上次：${esc(bits.join(' · '))} <button class="btn ghost sm" style="margin-left:6px" onclick="recRun()">再跑一次</button></div>`;
+}
+function recRenderTransport(st){
+  const h=recTransportHTML(st);
+  ['#recDriveTransport','#macroTransport'].forEach(sel=>{ const e=$(sel); if(e) e.innerHTML=h; });
+}
+function renderReplayBanner(st){
+  const b=$('#replayBanner'); if(!b) return;
+  st=st||REC_UI.run;
+  const active=!!(st&&(st.running||st.state==='stopping'||st.state==='aborting'));
+  if(!active){ b.style.display='none'; return; }
+  b.style.display='flex';
+  const title=$('#replayBannerTitle');
+  if(title){
+    const s=st.state;
+    title.textContent=s==='playing'?'回放中':(s==='paused_user'?'回放暂停':(s==='paused_obstacle'?'障碍暂停':'回放停止中'));
+  }
+  const txt=$('#replayBannerTxt');
+  if(txt){
+    const bits=[st.name||'回放'];
+    if(st.block_total) bits.push('第 '+(st.block||0)+'/'+st.block_total+' 段');
+    if(st.total!=null) bits.push(recSec(st.elapsed||0)+' / '+recSec(st.total));
+    if(st.reason) bits.push(st.reason);
+    txt.textContent=bits.join(' · ');
+  }
+  const p=$('#replayBannerPause'), r=$('#replayBannerResume');
+  if(p) p.style.display=st.state==='playing'?'':'none';
+  if(r) r.style.display=(st.state==='paused_user'||st.state==='paused_obstacle')?'':'none';
+}
+
+/* ---- 播放头 / 动画 ---- */
+function recSetPlayhead(pct){
+  const x=recClamp(pct,0,1)*100;
+  $$('.tlHead').forEach(e=>e.style.left=x.toFixed(3)+'%');
+  const info=$('#macroPlayInfo');
+  if(!info) return;
+  if(recRunActive()&&REC_UI.run){
+    const s=REC_UI.run;
+    info.textContent=`第 ${s.block||0}/${s.block_total||0} 段 · ${recSec(s.elapsed||0)} / ${recSec(s.total||0)} · ${recStateText(s.state)}`;
+  }else if(REC_UI.anim.playing){
+    const m=recPreviewModel(); const st=recStepAtPct(REC_UI.anim.elapsed/Math.max(0.001,REC_UI.anim.total));
+    info.textContent=`动画 ${recSec(REC_UI.anim.elapsed)} / ${recSec(REC_UI.anim.total)}${st?(' · 第 '+st.block+' 段'):''}`;
+  }else if(REC_UI.blocks.length){
+    const m=recPreviewModel(); const total=Math.max(0.001,+m.total||0);
+    info.textContent='第 '+(REC_UI.sel+1)+' 段起点 '+recSec(recSelectedPct()*total);
+  }else info.textContent='—';
+}
+function recUpdatePlayhead(){ recSetPlayhead(recPlayPct()); recMarkRunBlock(recPlayBlock()); }
+function recAnimPause(){
+  if(REC_UI.animRaf){ cancelAnimationFrame(REC_UI.animRaf); REC_UI.animRaf=0; }
+  REC_UI.anim.playing=false;
+  const b=$('#macroAnimBtn'); if(b) b.textContent='▶ 动画预览';
+}
+function recAnimStop(){
+  recAnimPause();
+  recMarkRunBlock(recRunActive()&&REC_UI.run?REC_UI.run.block:null);
+  recUpdatePlayhead();
+}
+function recAnimLoop(){
+  const a=REC_UI.anim; if(!a.playing) return;
+  const now=performance.now();
+  const dt=Math.max(0,(now-a.last)/1000); a.last=now;
+  a.elapsed+=dt*Math.max(1,REC_UI.animRate);
+  if(a.elapsed>=a.total){
+    a.elapsed=a.total;
+    recSetPlayhead(1);
+    a.playing=false;
+    recMarkRunBlock(null);
+    const b=$('#macroAnimBtn'); if(b) b.textContent='▶ 动画预览';
+    return;
+  }
+  const pct=a.elapsed/a.total;
+  recSetPlayhead(pct);
+  const st=recStepAtPct(pct); recMarkRunBlock(st?st.block:null);
+  REC_UI.animRaf=requestAnimationFrame(recAnimLoop);
+}
+function recAnimToggle(){
+  if(recRunActive()) return toast('回放中不能放动画预览',true);
+  if(REC_UI.saving||REC_UI.runBusy||REC_UI.jitterBusy) return toast('正在保存/预检，稍等',true);
+  if(!REC_UI.blocks.length) return toast('没有动作',true);
+  if(REC_UI.anim.playing){ recAnimPause(); return; }
+  const m=recPreviewModel(); const total=+m.total||0;
+  if(total<=0) return;
+  REC_UI.anim={playing:true,last:performance.now(),elapsed:0,total};
+  const b=$('#macroAnimBtn'); if(b) b.textContent='⏸ 暂停动画';
+  REC_UI.animRaf=requestAnimationFrame(recAnimLoop);
+}
+function recSetAnimRate(v){
+  REC_UI.animRate=recClamp(v,1,4); recSavePrefs();
+  const e=$('#macroAnimRate'); if(e&&+e.value!==REC_UI.animRate) e.value=String(REC_UI.animRate);
+}
+
+/* ---- 头部 / 驱动卡 ---- */
+function recWarnItems(doc){
+  return (doc&&doc.warnings||[]).filter(w=>!/已忽略|已恢复|已取消恢复/.test(String(w)));
+}
+function recJitterSync(){
+  const doc=REC_UI.doc;
+  const raw=!!(doc&&Array.isArray(doc.raw)&&doc.raw.length);
+  const seg=(doc&&doc.seg&&typeof doc.seg==='object')?doc.seg:{};
+  const keep=!!seg.keep_short;
+  const on=doc?!keep:false;
+  const g=+seg.glitch||0, p=+seg.short_pause||0;
+  const busy=REC_UI.jitterBusy;
+  const running=recRunActive();
+  const recording=!!(STATUS.rec&&STATUS.rec.running)||!!REC_UI.liveTimer;
+  const disabled=!doc||!raw||!recCanUse()||busy||running||recording||REC_UI.saving||REC_UI.runBusy;
+  let txt='—';
+  if(!doc) txt='—';
+  else if(!raw) txt='无原始采样';
+  else if(busy) txt='处理中…';
+  else if(REC_UI.saving) txt='保存中…';
+  else if(REC_UI.runBusy) txt='预检中…';
+  else if(running) txt='回放中';
+  else if(recording) txt='录制中';
+  else if(on) txt='开 · '+((g+p)?('剔除 '+g+'+'+p):'未发现碎片');
+  else txt='关 · 保留原始碎片';
+  ['#macroJitter','#recJitterDrive'].forEach(sel=>{
+    const e=$(sel); if(!e) return;
+    e.checked=on; e.disabled=disabled;
+  });
+  ['#macroJitterTxt','#recJitterDriveTxt'].forEach(sel=>{
+    const e=$(sel); if(e) e.textContent=txt;
+  });
+  const note=$('#macroSegNote');
+  if(note){
+    if(!doc) note.textContent='';
+    else if(!raw) note.textContent='这个录制没有原始采样，不能重新分段';
+    else{
+      const ma=+seg.min_action||0.12, mp=+seg.min_pause||0.20;
+      note.textContent=`短动作 <${ma.toFixed(2)}s / 短停顿 <${mp.toFixed(2)}s · 上次剔除 ${g}+${p}`+(seg.custom?' · 当前动作表已手动编辑，切换会重新分段':'');
+    }
+  }
+  const title=!doc?'':(!raw?'没有原始采样，不能改':(running?'回放中不能改':(recording?'录制中不能改':(on?'剔除 <0.12s 动作和 <0.20s 停顿':'保留全部原始碎片；段数可能变多'))));
+  ['#macroJitterWrap','#recJitterDriveWrap'].forEach(sel=>{ const e=$(sel); if(e) e.title=title; });
+}
+function recRenderHeader(){
+  const doc=REC_UI.doc;
+  const avail=recCanUse()&&(REC_UI.available!==false);
+  const old=$('#macroOld'); if(old) old.style.display=avail?'none':'block';
+  const v=$('#macroVerTag'); if(v) v.textContent='v'+(CONN.version||'?');
+  const oldD=$('#recOld'); if(oldD) oldD.style.display=avail?'none':'block';
+  const vd=$('#recVerTag'); if(vd) vd.textContent='v'+(CONN.version||'?');
+  const info=$('#macroInfo');
+  if(info){
+    if(!doc) info.textContent=((REC_UI.liveTimer||(STATUS.rec&&STATUS.rec.running))?'录制中：'+(recActiveName()||'新录制')+'（停止后出现）':'—');
+    else{
+      const bits=[];
+      if(doc.duration!=null) bits.push('录制 '+recSec(doc.duration));
+      if(doc.edited_duration!=null) bits.push('回放 '+recSec(doc.edited_duration));
+      bits.push((REC_UI.blocks||[]).length+' 段');
+      if(doc.created_at) bits.push(doc.created_at);
+      if(doc.edited) bits.push('已编辑');
+      info.textContent=bits.join(' · ');
+      if((REC_UI.liveTimer||(STATUS.rec&&STATUS.rec.running))&&recActiveName()&&recActiveName()!==doc.name){
+        info.textContent+=' · 录制中：'+recActiveName();
+      }
+    }
+  }
+  const warn=$('#macroWarn');
+  if(warn){
+    const ws=recWarnItems(doc);
+    warn.style.display=ws.length?'flex':'none';
+    warn.innerHTML=ws.map(w=>`<div>⚠ ${esc(w)}</div>`).join('');
+  }
+  const cnt=$('#macroCount'); if(cnt) cnt.textContent=(REC_UI.blocks||[]).length+' 段';
+  const emp=$('#macroEmpty');
+  if(emp){
+    emp.style.display=(!doc||!REC_UI.blocks.length)?'block':'none';
+    emp.textContent=!doc
+      ? ((REC_UI.liveTimer||(STATUS.rec&&STATUS.rec.running))?'录制中，停止并保存后出现在动作库。':'还没有录制。先去遥控页录一段。')
+      : '这个录制没有有效动作。';
+  }
+  const dirty=$('#macroDirty');
+  if(dirty){ dirty.textContent=!doc?'—':(REC_UI.dirty?'● 未保存':'已保存'); dirty.style.color=REC_UI.dirty?'var(--warn)':''; }
+  const sv=$('#macroSave');
+  if(sv){
+    sv.disabled=!doc||!REC_UI.dirty||recLocked()||REC_UI.saving||REC_UI.jitterBusy;
+    sv.textContent=REC_UI.saving?'保存中…':'保存编辑';
+  }
+  const dl=$('#macroDownloadBtn'); if(dl) dl.disabled=!doc;
+  const de=$('#macroDeleteBtn'); if(de) de.disabled=!doc||recLocked();
+  const notes=$('#macroNotes');
+  if(notes){
+    if(document.activeElement!==notes) notes.value=REC_UI.notes||'';
+    notes.disabled=!doc||recLocked();
+  }
+  const nb=$('#macroMultiBtn'); if(nb) nb.textContent=REC_UI.multi?'退出多选':'多选';
+  const all=$('#macroSelAll'); if(all) all.disabled=recLocked();
+  const lockSel=recLocked()||!!REC_UI.liveTimer||!!(STATUS.rec&&STATUS.rec.running);
+  ['#macroSel','#recSelDrive'].forEach(sel=>{ const e=$(sel); if(e) e.disabled=lockSel; });
+  const tb=$('#recTable'); if(tb) tb.classList.toggle('multi',REC_UI.multi);
+  recRenderBulk();
+  recJitterSync();
+  recHistoryUI();
+  recStateTags();
+}
+function recRenderDriveMeta(){
+  const meta=$('#recDriveMeta');
+  if(!meta) return;
+  if(!REC_UI.doc){
+    if(REC_UI.liveTimer||(STATUS.rec&&STATUS.rec.running)){
+      meta.innerHTML='<b>录制中：'+esc(recActiveName()||'新录制')+'</b> · 停止并保存后出现在动作库';
+    }else meta.textContent='还没有选择录制';
+    return;
+  }
+  const d=REC_UI.doc;
+  const bits=[];
+  bits.push('<b>'+esc(REC_UI.name)+'</b>');
+  bits.push((REC_UI.blocks||[]).length+' 段');
+  if(d.duration!=null) bits.push('录制 '+recSec(d.duration));
+  if(d.edited_duration!=null) bits.push('回放 '+recSec(d.edited_duration));
+  if(REC_UI.dirty) bits.push('<span class="tag warn">未保存</span>');
+  if((REC_UI.liveTimer||(STATUS.rec&&STATUS.rec.running))&&recActiveName()&&recActiveName()!==d.name){
+    bits.push('<span class="tag warn">录制中：'+esc(recActiveName())+'</span>');
+  }
+  meta.innerHTML=bits.join(' · ');
+}
+function recRenderDrive(){
+  recRenderDriveMeta();
+  recRenderDriveTimeline(recPreviewModel());
+  recRenderDriveChips();
+  recJitterSync();
+}
+function recRenderAll(){
+  recFillSelects();
+  recRenderHeader();
+  recRenderPreview();
+  if(CUR_PAGE==='macro'){ recRenderTable(); recRenderInspector(); }
+  recRenderDrive();
+  recRenderRunPanels();
+  recRenderTransport(REC_UI.run);
+  recSetPlayhead(recPlayPct());
+  recMarkRunBlock(recPlayBlock());
+  recStateTags();
+}
+function recRenderMacro(){
+  if(!$('#p-macro')) return;
+  recFillSelects();
+  recRenderHeader();
+  recRenderPreview();
+  recRenderTable();
+  recRenderInspector();
+  recRenderRunPanels();
+  recRenderTransport(REC_UI.run);
+  recSetPlayhead(recPlayPct());
+  recMarkRunBlock(recPlayBlock());
+  recStateTags();
+}
+function recOpenSheet(runFirst){
+  const side=$('#macroSide'), scrim=$('#macroScrim');
+  if(window.matchMedia&&window.matchMedia('(max-width:760px)').matches){
+    if(side) side.classList.add('on');
+    if(scrim) scrim.classList.add('on');
+    if(side){
+      setTimeout(()=>{
+        if(runFirst){
+          const rp=$('#macroRunPanel');
+          if(rp) rp.scrollIntoView({block:'start'});
+        }else side.scrollTop=0;
+      },60);
+    }
+  }else if(side) side.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+function recCloseSheet(){
+  const side=$('#macroSide'), scrim=$('#macroScrim');
+  if(side) side.classList.remove('on');
+  if(scrim) scrim.classList.remove('on');
+}
+
+/* ---- 保存 / 删除 / 抖动开关 ---- */
+async function recSave(opts){
+  opts=opts||{};
+  if(!REC_UI.name) return toast('先选一个录制',true),false;
+  if(!REC_UI.doc) return toast('先选一个录制',true),false;
+  if(recRunActive()) return toast('回放中不能保存编辑',true),false;
+  if((STATUS.rec&&STATUS.rec.running)||REC_UI.liveTimer) return toast('录制中不能保存编辑',true),false;
+  if(REC_UI.saving) return false;
+  if(REC_UI.jitterBusy) return toast('正在重新分段，稍等',true),false;
+  if(REC_UI.runBusy&&!opts.silent) return toast('正在预检，稍等',true),false;
+  recAnimStop();
+  REC_UI.saving=true;
+  recRenderAll();
+  const name0=REC_UI.name;
   let r=null;
   try{
     r=await api('/api/recording/save?name='+encodeURIComponent(REC_UI.name),{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({blocks:REC_UI.blocks})
+      body:JSON.stringify({blocks:REC_UI.blocks,notes:REC_UI.notes||''})
     });
-  }catch(e){ return toast('保存失败：'+(e&&e.message),true); }
-  if(!r||!r.ok) return toast((r&&r.msg)||'保存失败',true);
-  REC_UI.blocks=recDeep(r.blocks||[]);
-  REC_UI.original=recDeep(r.blocks||[]);
-  REC_UI.doc=REC_UI.doc||{};
-  REC_UI.doc.blocks=recDeep(r.blocks||[]);
+  }catch(e){ REC_UI.saving=false; recRenderAll(); if(!opts.silent) toast('保存失败：'+(e&&e.message),true); return false; }
+  REC_UI.saving=false;
+  if(!r||!r.ok){ recRenderAll(); if(!opts.silent) toast((r&&r.msg)||'保存失败',true); return false; }
+  if(REC_UI.name!==name0) return true;
+  REC_UI.blocks=recDeep(r.blocks||REC_UI.blocks);
+  REC_UI.original=recDeep(REC_UI.blocks);
+  REC_UI.doc=REC_UI.doc||{}; REC_UI.doc.blocks=recDeep(REC_UI.blocks);
+  REC_UI.doc.notes=REC_UI.notes||''; REC_UI.notesOriginal=REC_UI.notes||'';
   REC_UI.doc.edited=true;
   if(r.duration!=null) REC_UI.doc.edited_duration=r.duration;
   if(r.warnings) REC_UI.doc.warnings=r.warnings;
-  if(REC_UI.doc.seg) REC_UI.doc.seg.custom=true;
-  recInfo(REC_UI.doc);
-  recClearPreview();
-  recRender();
-  toast('已保存：'+recSec(r.duration||0));
+  if(REC_UI.doc.seg&&typeof REC_UI.doc.seg==='object') REC_UI.doc.seg.custom=true;
+  REC_UI.dirty=false; REC_UI.tx=null;
+  REC_UI.preflight=null; REC_UI.preflightKey='';
+  REC_UI.plan=null; REC_UI.planKey='';
+  recDraftClear(REC_UI.name);
+  recNormalizeRange(); recRenderAll(); recSchedulePreflight();
+  if(!opts.silent) toast('已保存：'+recSec(r.duration||0));
+  return true;
 }
 async function recDiscard(){
-  if(REC_UI.dirty && !confirm('放弃未保存的修改？')) return;
-  await recLoad(true);
+  if(!REC_UI.doc) return;
+  if(recLocked()) return toast('回放/录制中不能编辑',true);
+  if(REC_UI.saving||REC_UI.jitterBusy||REC_UI.runBusy) return toast('正在保存/预检，稍等',true);
+  if(!REC_UI.dirty) return toast('没有未保存修改');
+  const ok=await recDialog({title:'放弃修改',danger:true,okText:'放弃',
+    body:'放弃当前动作表的所有未保存修改，重新读取车上的版本？'});
+  if(!ok) return;
+  recDraftClear(REC_UI.name);
+  await recLoad(true,REC_UI.name);
 }
-async function recResegment(){
+async function recDelete(){
   if(!REC_UI.name) return toast('先选一个录制',true);
-  if(REC_UI.dirty && !confirm('会丢掉当前编辑，按原始采样重新分段。继续？')) return;
+  if(recRunActive()) return toast('回放中不能删除',true);
+  if(REC_UI.saving||REC_UI.jitterBusy||REC_UI.runBusy) return toast('正在保存/预检，稍等再删除',true);
+  const ok=await recDialog({title:'删除录制',danger:true,okText:'删除',
+    body:`确定删除「<b>${esc(REC_UI.name)}</b>」？<br>这个操作不可恢复。`});
+  if(!ok) return;
   let r=null;
-  try{ r=await api('/api/recording/resegment?name='+encodeURIComponent(REC_UI.name),{method:'POST'}); }catch(e){}
-  if(!r||!r.ok) return toast((r&&r.msg)||'重新分段失败',true);
-  await recLoad(true);
-  toast('已恢复原始分段');
-}
-async function recToggleKeepShort(keep){
-  if(!REC_UI.name) return toast('先选一个录制',true);
-  if(REC_UI.dirty && !confirm('会丢掉当前编辑，按原始采样重新分段。继续？')) return;
-  const q='name='+encodeURIComponent(REC_UI.name)+'&keep_short='+(keep?'1':'0');
-  let r=null;
-  try{ r=await api('/api/recording/resegment?'+q,{method:'POST'}); }catch(e){}
-  if(!r||!r.ok) return toast((r&&r.msg)||(keep?'恢复失败':'取消恢复失败'),true);
-  await recLoad(true);
-  toast(keep?'已恢复被剔除的抖动/停顿':'已取消恢复，重新剔除抖动/停顿');
+  try{ r=await api('/api/recording/delete?name='+encodeURIComponent(REC_UI.name),{method:'POST'}); }catch(e){}
+  if(!r||!r.ok) return toast((r&&r.msg)||'删除失败',true);
+  const name=REC_UI.name;
+  recAnimStop();
+  recDraftClear(name);
+  REC_UI.doc=null; REC_UI.name=''; REC_UI.blocks=[]; REC_UI.original=[]; REC_UI.notes=''; REC_UI.notesOriginal='';
+  REC_UI.dirty=false; REC_UI.history=[]; REC_UI.future=[]; REC_UI.tx=null;
+  if(!recRunActive()){ REC_UI.run=null; REC_UI.lastRun=null; }
+  await recRefreshList();
+  recRenderAll();
+  toast('已删除：'+name);
 }
 function recDownload(){
   if(!REC_UI.name) return toast('先选一个录制',true);
@@ -5515,18 +7063,358 @@ function recDownload(){
   a.download=REC_UI.name+'.json';
   document.body.appendChild(a); a.click(); a.remove();
 }
-async function recDelete(){
-  if(!REC_UI.name) return toast('先选一个录制',true);
-  if(REC_UI.run&&REC_UI.run.running) return toast('回放中不能删除',true);
-  if(!confirm('删除录制「'+REC_UI.name+'」？此操作不可恢复。')) return;
+async function recResegment(){
+  if(!REC_UI.name||!REC_UI.doc) return toast('先选一个录制',true);
+  if(recRunActive()) return toast('回放中不能改分段',true);
+  if(REC_UI.saving||REC_UI.jitterBusy||REC_UI.runBusy) return toast('正在保存/预检，稍等',true);
+  if((STATUS.rec&&STATUS.rec.running)||REC_UI.liveTimer) return toast('录制中不能改分段',true);
+  if(!REC_UI.doc.raw||!REC_UI.doc.raw.length) return toast('这个录制没有原始采样，不能重新分段',true);
+  const keep=!!(REC_UI.doc.seg&&REC_UI.doc.seg.keep_short);
+  const ok=await recDialog({title:'恢复原始分段',danger:true,okText:'重新分段',
+    body:`按原始采样重新分段（当前：<b>${keep?'保留原始碎片':'剔除抖动'}</b>）。<br>会覆盖当前动作表，包括手动编辑。`,
+    note:'需要保留当前编辑，请先下载 JSON 备份。'});
+  if(!ok) return;
+  REC_UI.jitterBusy=true; recJitterSync(); recRenderAll();
   let r=null;
-  try{ r=await api('/api/recording/delete?name='+encodeURIComponent(REC_UI.name),{method:'POST'}); }catch(e){}
-  if(!r||!r.ok) return toast((r&&r.msg)||'删除失败',true);
-  REC_UI.doc=null; REC_UI.name=''; REC_UI.blocks=[]; REC_UI.original=[];
-  REC_UI.dirty=false; recRender();
-  recRefreshList();
-  toast('已删除');
+  try{ r=await api('/api/recording/resegment?name='+encodeURIComponent(REC_UI.name)+'&keep_short='+(keep?'1':'0'),{method:'POST'}); }catch(e){}
+  REC_UI.jitterBusy=false;
+  if(!r||!r.ok){ recJitterSync(); recRenderAll(); return toast((r&&r.msg)||'重新分段失败',true); }
+  recJitterSync();
+  recDraftClear(REC_UI.name); REC_UI.history=[]; REC_UI.future=[]; REC_UI.tx=null;
+  await recLoad(true,REC_UI.name);
+  toast('已恢复原始分段');
 }
+async function recJitterToggle(on,el){
+  if(REC_UI.jitterBusy) return;
+  if(REC_UI.saving||REC_UI.runBusy) return toast('正在保存/预检，稍等',true);
+  const doc=REC_UI.doc;
+  if(!doc||!REC_UI.name){ recJitterSync(); return; }
+  if(!doc.raw||!doc.raw.length){ recJitterSync(); return toast('没有原始采样，不能改',true); }
+  if(recRunActive()){ recJitterSync(); return toast('回放中不能改分段',true); }
+  if((STATUS.rec&&STATUS.rec.running)||REC_UI.liveTimer){ recJitterSync(); return toast('录制中不能改',true); }
+  const seg=doc.seg&&typeof doc.seg==='object'?doc.seg:{};
+  const keep=!!seg.keep_short;
+  const targetKeep=!on;
+  if(targetKeep===keep){ recJitterSync(); return; }
+  const g=+seg.glitch||0, p=+seg.short_pause||0;
+  const ma=+seg.min_action||0.12, mp=+seg.min_pause||0.20;
+  const ok=await recDialog({
+    title:on?'开启剔除抖动':'关闭剔除抖动',danger:true,
+    okText:on?'应用并剔除':'应用并保留碎片',
+    body:on
+      ? `按原始采样重新分段：去掉 <b>&lt;${ma.toFixed(2)}s</b> 的短动作和 <b>&lt;${mp.toFixed(2)}s</b> 的短停顿。`+
+        (g+p?`<br>上次统计：<b>${g}</b> 个抖动 + <b>${p}</b> 个短停顿。`:'')
+      : `保留全部原始碎片（短动作/短停顿都不剔除），段数可能变多。`+
+        (g+p?`<br>上次剔除过：<b>${g}</b> 个抖动 + <b>${p}</b> 个短停顿。`:''),
+    note:'切换会按原始采样重新分段并保存，覆盖当前动作表（含手动编辑）；撤销栈、本地草稿和选区会清空。需要保留请先下载 JSON。'
+  });
+  if(!ok){ recJitterSync(); return; }
+  REC_UI.jitterBusy=true; recJitterSync(); recRenderAll();
+  let r=null;
+  try{
+    r=await api('/api/recording/resegment?name='+encodeURIComponent(REC_UI.name)+'&keep_short='+(targetKeep?'1':'0'),{method:'POST'});
+  }catch(e){}
+  REC_UI.jitterBusy=false;
+  if(!r||!r.ok){ recJitterSync(); recRenderAll(); return toast((r&&r.msg)||'切换失败',true); }
+  recDraftClear(REC_UI.name); REC_UI.history=[]; REC_UI.future=[]; REC_UI.tx=null;
+  await recLoad(true,REC_UI.name);
+  const seg2=(REC_UI.doc&&REC_UI.doc.seg)||{};
+  const g2=+seg2.glitch||0, p2=+seg2.short_pause||0;
+  toast(on?('已开启剔除：'+(g2+p2?('去掉 '+g2+' 个抖动 + '+p2+' 个停顿'):'未发现可剔除的碎片'))
+          :('已关闭剔除：保留全部原始碎片（'+(REC_UI.blocks||[]).length+' 段）'));
+}
+
+/* ---- 运行 / 启动确认 / 心跳 ---- */
+async function recRun(){
+  if(REC_UI.runBusy) return;
+  if(REC_UI.saving||REC_UI.jitterBusy) return toast('正在保存，稍等',true);
+  if(recRunActive()) return toast('已经在回放',true);
+  if((STATUS.rec&&STATUS.rec.running)||REC_UI.liveTimer) return toast('录制中不能回放',true);
+  const st0=recRunState();
+  if(st0.disabled){ return toast(st0.reason||st0.text,true); }
+  recAnimStop();
+  REC_UI.runBusy=true;
+  recRenderAll();
+  try{
+    if(REC_UI.dirty){
+      const ok=await recSave({silent:true});
+      if(!ok) return;
+    }
+    const p=await recFetchPreflight(true,true);
+    if(!p){ return toast('预检失败',true); }
+    if(!p.doc_ok){ return toast(p.msg||'录制不能运行',true); }
+    if(!p.hw_ok){ return toast(p.hw_msg||'硬件未就绪',true); }
+    if((p.conflicts||[]).length){ return toast('先停掉：'+p.conflicts.join('、'),true); }
+    const rem=STATUS.remote;
+    if(rem&&rem.allow===false){ return toast((CONN.mode==='car'&&isLoopbackHost())?'请用车的局域网 IP 打开，或在设置里允许远程动作':'先在设置→安全允许远程动作',true); }
+    recOpenStart(p);
+  }finally{
+    REC_UI.runBusy=false;
+    recRenderAll();
+  }
+}
+function recOpenStart(p){
+  recCloseSheet();
+  const r=recActiveRange();
+  REC_UI.startCtx={type:'start',q:recQuery(),p};
+  const title=$('#recStartTitle'); if(title) title.textContent='确认回放';
+  const sum=$('#recStartSummary');
+  if(sum){
+    sum.innerHTML=`<div><b>${esc(REC_UI.name)}</b> · 第 ${r.from}–${r.to} 段</div>
+      <div>预计 <b>${recSec(p.total)}</b>（移动 ${recSec(p.move_total)} + 停顿 ${recSec(p.gap_total)}）</div>
+      <div>最大 PWM <b>${p.max_speed}</b> · 最大转向 <b>${p.max_steer}°</b></div>
+      <div>遇障：${REC_UI.onBlock==='pause'?'暂停等人继续':(REC_UI.onBlock==='abort'?'立即中止':'自动继续')} · 断线：${REC_UI.beat==='0'?'继续跑完':REC_UI.beat+'s 自动停'}</div>
+      <div>安全锁：${p.safety?'开（对回放不生效，避障/急停仍有效）':'关'}</div>`;
+  }
+  const warn=$('#recStartWarn');
+  if(warn){
+    const ws=(p.warnings||[]).filter(w=>!/已忽略|已恢复|已取消恢复/.test(String(w)));
+    if($('#guardOn')&&!$('#guardOn').checked) ws.push('前方避障已关闭：回放遇到障碍不会自己停。');
+    if(REC_UI.onBlock==='auto') ws.push('遇障策略是「清空后自动继续」：只在确认前方没人时用。');
+    if(REC_UI.beat==='0') ws.push('断线保护已关闭：网页/手机断开后车还会继续跑完，只能靠物理急停。');
+    warn.style.display=ws.length?'block':'none';
+    warn.innerHTML=ws.map(w=>`<div>⚠ ${esc(w)}</div>`).join('');
+  }
+  $('#recStartClear').checked=false;
+  $('#recStartErr').style.display='none';
+  $('#recStartErr').textContent='';
+  $('#recStartModal').classList.add('on');
+  recUpdateHoldButton();
+}
+function recOpenResume(){
+  recCloseSheet();
+  const st=REC_UI.run;
+  if(!st||!recRunActive()) return toast('当前不在回放中',true);
+  REC_UI.startCtx={type:'resume'};
+  const title=$('#recStartTitle'); if(title) title.textContent='继续回放';
+  const sum=$('#recStartSummary');
+  if(sum){
+    sum.innerHTML=`<div><b>${esc(st.name||REC_UI.name||'回放')}</b></div>
+      <div>第 <b>${st.block||0}/${st.block_total||0}</b> 段 · 已用 ${recSec(st.elapsed||0)} / ${recSec(st.total||0)}</div>
+      <div>当前状态：<b>${esc(recStateText(st.state))}</b>${(st.reason&&st.reason!==recStateText(st.state))?(' · '+esc(st.reason)):''}</div>
+      <div>遇障：${REC_UI.onBlock==='pause'?'暂停等人继续':(REC_UI.onBlock==='abort'?'立即中止':'自动继续')} · 断线：${REC_UI.beat==='0'?'继续跑完':REC_UI.beat+'s 自动停'}</div>`;
+  }
+  const warn=$('#recStartWarn');
+  if(warn){
+    warn.style.display='block';
+    warn.innerHTML=`<div>${st.state==='paused_obstacle'?'确认前方障碍已经移开；服务端会再检查一次。':'确认前方已清空。'}</div>`;
+  }
+  $('#recStartClear').checked=false;
+  $('#recStartErr').style.display='none';
+  $('#recStartErr').textContent='';
+  $('#recStartModal').classList.add('on');
+  recUpdateHoldButton();
+}
+function recCloseStart(){
+  if(REC_UI.starting) return;
+  if(REC_UI.holdTimer){ clearInterval(REC_UI.holdTimer); REC_UI.holdTimer=null; }
+  REC_UI.holdFired=false;
+  REC_UI.holdPointer=null;
+  const bar=$('#recHoldBar'); if(bar) bar.style.display='none';
+  const fill=$('#recHoldFill'); if(fill) fill.style.width='0%';
+  $('#recStartModal').classList.remove('on');
+  REC_UI.startCtx=null;
+  REC_UI.starting=false;
+  const e=$('#recStartErr'); if(e){ e.style.display='none'; e.textContent=''; }
+}
+function recUpdateHoldButton(){
+  const sel=$('#recHoldSel'); if(sel){ sel.value=String(REC_UI.holdMs); sel.disabled=REC_UI.starting; }
+  const off=$('#recHoldOff'); if(off){ off.checked=REC_UI.holdOff; off.disabled=REC_UI.starting; }
+  const clear=$('#recStartClear'); if(clear) clear.disabled=REC_UI.starting;
+  const wrap=$('#recHoldLabelWrap'); if(wrap) wrap.style.display=REC_UI.holdOff?'none':'';
+  const btn=$('#recStartHold'); if(!btn) return;
+  btn.textContent=recHoldBtnText();
+  const checked=!!($('#recStartClear')&&$('#recStartClear').checked);
+  btn.disabled=!checked||REC_UI.starting;
+  const bar=$('#recHoldBar'); if(bar) bar.style.display=(REC_UI.holdOff||!REC_UI.holdTimer)?'none':'block';
+  if(REC_UI.starting) btn.textContent='启动中…';
+}
+function recStartClearChange(){
+  if(!$('#recStartClear').checked&&REC_UI.holdTimer){
+    clearInterval(REC_UI.holdTimer); REC_UI.holdTimer=null;
+    REC_UI.holdFired=false;
+    const f=$('#recHoldFill'); if(f) f.style.width='0%';
+  }
+  recUpdateHoldButton();
+}
+function recHoldChange(v){
+  REC_UI.holdMs=recClamp(parseInt(v,10)||800,500,1500); recSavePrefs();
+  if(REC_UI.holdTimer){ clearInterval(REC_UI.holdTimer); REC_UI.holdTimer=null; }
+  const f=$('#recHoldFill'); if(f) f.style.width='0%';
+  const bar=$('#recHoldBar'); if(bar) bar.style.display='none';
+  recUpdateHoldButton();
+}
+function recHoldOffChange(){
+  REC_UI.holdOff=!!$('#recHoldOff').checked; recSavePrefs();
+  if(REC_UI.holdTimer){ clearInterval(REC_UI.holdTimer); REC_UI.holdTimer=null; }
+  const f=$('#recHoldFill'); if(f) f.style.width='0%';
+  const bar=$('#recHoldBar'); if(bar) bar.style.display='none';
+  recUpdateHoldButton();
+}
+function recHoldDown(e){
+  if(REC_UI.starting) return;
+  if(!($('#recStartClear')&&$('#recStartClear').checked)) return;
+  if(REC_UI.holdOff){ return; }
+  e.preventDefault();
+  if(REC_UI.holdTimer) return;
+  REC_UI.holdFired=false;
+  REC_UI.holdPointer=e.pointerId;
+  const t0=performance.now();
+  const ms=REC_UI.holdMs;
+  const bar=$('#recHoldBar'), fill=$('#recHoldFill');
+  if(bar) bar.style.display='block';
+  if(fill) fill.style.width='0%';
+  try{ if(e.currentTarget&&e.currentTarget.setPointerCapture) e.currentTarget.setPointerCapture(e.pointerId); }catch(err){}
+  REC_UI.holdTimer=setInterval(()=>{
+    const p=Math.min(1,(performance.now()-t0)/ms);
+    if(fill) fill.style.width=(p*100).toFixed(1)+'%';
+    if(p>=1){
+      clearInterval(REC_UI.holdTimer); REC_UI.holdTimer=null; REC_UI.holdFired=true;
+      recStartConfirmed();
+    }
+  },30);
+}
+function recHoldUp(e){
+  if(REC_UI.holdPointer!=null&&e&&e.pointerId!=null&&e.pointerId!==REC_UI.holdPointer) return;
+  REC_UI.holdPointer=null;
+  if(REC_UI.holdFired) return;
+  if(REC_UI.holdTimer){ clearInterval(REC_UI.holdTimer); REC_UI.holdTimer=null; }
+  const f=$('#recHoldFill'); if(f) f.style.width='0%';
+  const b=$('#recHoldBar'); if(b) b.style.display='none';
+}
+async function recStartConfirmed(){
+  const ctx=REC_UI.startCtx;
+  if(!ctx||REC_UI.starting) return;
+  recAnimStop();
+  REC_UI.starting=true; recUpdateHoldButton();
+  const err=$('#recStartErr'); if(err) err.style.display='none';
+  let r=null;
+  try{
+    if(ctx.type==='resume'){
+      r=await api('/api/replay/resume',{method:'POST'});
+    }else{
+      r=await api('/api/replay/start?'+ctx.q+'&on_block='+encodeURIComponent(REC_UI.onBlock)+
+        '&beat='+encodeURIComponent(REC_UI.beat),{method:'POST'});
+    }
+  }catch(e){ r={ok:false,msg:e&&e.message||'请求失败'}; }
+  REC_UI.starting=false;
+  if(!r||!r.ok){
+    if(err){ err.textContent=(r&&r.msg)||'启动失败'; err.style.display='block'; }
+    recUpdateHoldButton();
+    return;
+  }
+  if(ctx.type==='resume'){
+    REC_UI.run=Object.assign({},REC_UI.run,r,{running:true,state:r.state||'playing'});
+    recCloseStart();
+    recRenderAll(); recPollRun(true); recBeatStart();
+    toast('已继续回放');
+  }else{
+    REC_UI.run=Object.assign({running:true,state:'playing',block:r.from,block_total:r.blocks,
+      elapsed:0,progress:0},r);
+    REC_UI.lastRun=null;
+    recCloseStart();
+    recRenderAll(); recPollRun(true); recBeatStart();
+    toast('回放开始：'+recSec(r.total||0));
+  }
+}
+function recRunFrom(i){
+  if(recLocked()) return;
+  if(!REC_UI.blocks.length) return;
+  REC_UI.whole=false; REC_UI.from=i+1; REC_UI.to=REC_UI.blocks.length; REC_UI.sel=i;
+  recPreflightInvalidate();
+  recNormalizeRange(); recRenderPreview(); recRenderRunPanels(); recSchedulePlan(); recSchedulePreflight();
+  recRun();
+}
+function recRunOne(i){
+  if(recLocked()) return;
+  if(!REC_UI.blocks.length) return;
+  REC_UI.whole=false; REC_UI.from=i+1; REC_UI.to=i+1; REC_UI.sel=i;
+  recPreflightInvalidate();
+  recNormalizeRange(); recRenderPreview(); recRenderRunPanels(); recSchedulePlan(); recSchedulePreflight();
+  recRun();
+}
+function recSetPolicy(field,v){
+  if(recLocked()) return;
+  if(field==='on_block') REC_UI.onBlock=(['pause','abort','auto'].includes(v)?v:'pause');
+  else if(field==='beat') REC_UI.beat=(['0','3','5','10'].includes(String(v))?String(v):'3');
+  recSavePrefs(); recRenderRunPanels(); recRenderDriveChips();
+}
+async function recPause(){
+  if(!recRunActive()) return toast('当前不在回放中',true);
+  let r=null;
+  try{ r=await api('/api/replay/pause',{method:'POST'}); }catch(e){}
+  if(!r||!r.ok) return toast((r&&r.msg)||'暂停失败',true);
+  REC_UI.run=Object.assign({},REC_UI.run,r);
+  recRenderRunPanels(); recRenderTransport(REC_UI.run); renderReplayBanner(REC_UI.run); recStateTags();
+}
+function recResume(){
+  if(!recRunActive()) return toast('当前不在回放中',true);
+  const rem=STATUS.remote;
+  if(rem&&rem.allow===false) return toast((CONN.mode==='car'&&isLoopbackHost())?'请用车的局域网 IP 打开，或在设置里允许远程动作':'先在设置→安全允许远程动作再继续',true);
+  recOpenResume();
+}
+async function recStopRun(){
+  if(REC_UI.beatTimer){ clearInterval(REC_UI.beatTimer); REC_UI.beatTimer=null; }
+  let r=null;
+  try{ r=await api('/api/replay/stop',{method:'POST'}); }catch(e){}
+  if(r&&r.ok){
+    REC_UI.run=r; REC_UI.lastRun=r;
+    recRenderAll(); recSchedulePreflight();
+    toast('回放已停止');
+  }else toast((r&&r.msg)||'停止请求失败',true);
+}
+function recBeatStart(){
+  if(REC_UI.beatTimer){ clearInterval(REC_UI.beatTimer); REC_UI.beatTimer=null; }
+  const st=REC_UI.run;
+  if(!st||!recRunActive()||!(+st.beat_timeout>0)) return;
+  const beat=async()=>{
+    const cur=REC_UI.run;
+    if(!cur||!recRunActive()||!(+cur.beat_timeout>0)){
+      if(REC_UI.beatTimer){ clearInterval(REC_UI.beatTimer); REC_UI.beatTimer=null; }
+      return;
+    }
+    try{ await fetch(u('/api/replay/beat'),{method:'POST'}); }catch(e){}
+  };
+  beat();
+  REC_UI.beatTimer=setInterval(beat,1000);
+}
+function recPollRun(now){
+  if(REC_UI.polling) return;
+  REC_UI.polling=true;
+  if(REC_UI.runTimer){ clearTimeout(REC_UI.runTimer); REC_UI.runTimer=null; }
+  const tick=async()=>{
+    REC_UI.runTimer=null;
+    let st=null;
+    try{ const r=await fetch(u('/api/replay/status'),{cache:'no-store'}); st=await r.json(); }catch(e){}
+    if(!st||!st.ok){
+      REC_UI.polling=false;
+      if(REC_UI.run&&recRunActive()){
+        REC_UI.runTimer=setTimeout(()=>recPollRun(true),1000);
+      }
+      return;
+    }
+    const wasActive=recRunActive();
+    REC_UI.run=st;
+    if(!wasActive&&recRunActive()) recRenderAll();
+    recRenderTransport(st); renderReplayBanner(st); recStateTags();
+    recSetPlayhead(st.progress); recMarkRunBlock(st.block);
+    if(st.running||st.state==='stopping'||st.state==='aborting'){
+      if(!REC_UI.beatTimer&&+st.beat_timeout>0) recBeatStart();
+      REC_UI.runTimer=setTimeout(tick,300);
+    }else{
+      REC_UI.polling=false;
+      if(wasActive){
+        REC_UI.lastRun=st;
+        if(REC_UI.beatTimer){ clearInterval(REC_UI.beatTimer); REC_UI.beatTimer=null; }
+        recRenderAll(); recSchedulePreflight();
+        if(st.state==='done') toast('回放完成：'+recSec(st.total||0));
+        else if(st.reason) toast('回放中止：'+st.reason,true);
+      }
+    }
+  };
+  if(now) tick(); else REC_UI.runTimer=setTimeout(tick,300);
+}
+function renderRecRun(st){ recRenderTransport(st); renderReplayBanner(st); }
 
 /* ---- 录制 ---- */
 function recLiveStart(){
@@ -5544,10 +7432,8 @@ async function recLivePoll(){
     recSetTag('录制中','bad');
     return;
   }
-  // 到上限自动停：后台线程正在落盘，先别停轮询
-  if(r.auto_stopped && !r.last_saved && !r.last_error){
-    $('#recStartBtn').style.display='';
-    $('#recStopBtn').style.display='none';
+  if(r.auto_stopped&&!r.last_saved&&!r.last_error){
+    $('#recStartBtn').style.display=''; $('#recStopBtn').style.display='none';
     recSetTag('保存中','warn');
     $('#recLive').textContent='已到上限，正在保存…';
     return;
@@ -5558,236 +7444,289 @@ async function recLivePoll(){
   if(r.last_error) $('#recLive').textContent='自动保存失败：'+r.last_error;
   else if(r.last_saved) $('#recLive').textContent='上次保存：'+r.last_saved;
   else $('#recLive').textContent='—';
-  if(r.last_saved && !REC_UI.autoRefreshed){
+  if(r.last_saved&&!REC_UI.autoRefreshed){
     REC_UI.autoRefreshed=true;
-    recRefreshList(r.last_saved);
+    await recRefreshList(r.last_saved);
+    await recLoad(true,r.last_saved);
+  }else{
+    recRenderAll();
   }
 }
 async function recStart(){
   const s=STATUS||{};
-  if(!s.rec||!s.rec.available||CONN.version<4) return toast('车端没有录制接口，先部署新版',true);
+  if(!recCanUse()||!s.rec||!s.rec.available) return toast('车端没有录制接口，先部署新版',true);
+  if(REC_UI.saving||REC_UI.jitterBusy||REC_UI.runBusy) return toast('正在保存/预检，稍等',true);
+  if(REC_UI.stopping) return toast('正在停止录制，稍等',true);
   if(s.rec.running) return toast('已经在录制',true);
-  if(s.replay&&s.replay.running) return toast('正在回放，先停回放',true);
+  if(REC_UI.liveTimer) return toast('已经在录制',true);
+  if(recRunActive()||(s.replay&&s.replay.running)) return toast('正在回放，先停回放',true);
   if(!s.driver_ready) return toast('底盘驱动没在跑，先启动底盘',true);
-  if(REC_UI.dirty && !confirm('当前动作表有未保存修改。开始新录制？')) return;
-  if(s.safety && !confirm('安全锁开着：连续动作超过 '+(+s.max_move_seconds||1.5)+
-      's 会被切成多段，长动作会断。\n建议先关安全锁再录。\n\n仍要开始录制？')) return;
+  if(REC_UI.dirty&&!confirm('当前动作表有未保存修改。开始新录制？')) return;
+  if(s.safety&&!confirm('安全锁开着：连续动作超过 '+(+s.max_move_seconds||1.5)+'s 会被切成多段，长动作会断。\n建议先关安全锁再录。\n\n仍要开始录制？')) return;
   if(REC_UI.starting) return;
-  REC_UI.starting=true;
-  $('#recStartBtn').disabled=true;
+  // 新录制会把编辑器切到新文件名；先把旧录制的未保存修改落成草稿，避免丢。
+  if(REC_UI.dirty&&REC_UI.name){
+    if(REC_UI.draftTimer){ clearTimeout(REC_UI.draftTimer); REC_UI.draftTimer=null; }
+    recDraftWrite(REC_UI.name,REC_UI.blocks,REC_UI.notes);
+  }
+  REC_UI.starting=true; $('#recStartBtn').disabled=true;
   const name=($('#recName').value||'').trim();
   let r=null;
   try{ r=await api('/api/record/start?name='+encodeURIComponent(name),{method:'POST'}); }
   catch(e){}
-  finally{ REC_UI.starting=false; $('#recStartBtn').disabled=false; }
+  finally{ REC_UI.starting=false; $('#recStartBtn').disabled=false; recStateTags(); }
   if(!r||!r.ok) return toast((r&&r.msg)||'开始录制失败',true);
+  recAnimStop();
   REC_UI.name=r.name||''; REC_UI.autoRefreshed=false;
+  // 编辑器先清空，停止保存后由 recStop 自动载入新录制；避免把旧动作表
+  // 误显示成新录制、或 Ctrl+S 把旧 blocks 写进新文件。
+  REC_UI.doc=null; REC_UI.blocks=[]; REC_UI.original=[];
+  REC_UI.notes=''; REC_UI.notesOriginal='';
+  REC_UI.sel=0; REC_UI.selSet.clear(); REC_UI.multi=false; REC_UI.focusGap=0;
+  REC_UI.history=[]; REC_UI.future=[]; REC_UI.tx=null;
+  REC_UI.preflight=null; REC_UI.plan=null;
+  REC_UI.whole=true; REC_UI.from=1; REC_UI.to=1; REC_UI.includeGap=false;
+  REC_UI.dirty=false; REC_UI.run=null; REC_UI.lastRun=null;
   $('#recStartBtn').style.display='none'; $('#recStopBtn').style.display='';
   $('#recName').value='';
   recSetTag('录制中','bad');
   recLiveStart();
   toast('开始录制：'+(r.name||'')+(r.warning?('\n'+r.warning):''));
+  recRenderAll();
 }
 async function recStop(){
   if(REC_UI.stopping) return;
-  REC_UI.stopping=true;
-  $('#recStopBtn').disabled=true;
+  REC_UI.stopping=true; $('#recStopBtn').disabled=true;
   let r=null;
   try{ r=await api('/api/record/stop',{method:'POST'}); }
   catch(e){}
   finally{ REC_UI.stopping=false; $('#recStopBtn').disabled=false; }
   if(REC_UI.liveTimer){ clearInterval(REC_UI.liveTimer); REC_UI.liveTimer=null; }
-  if(!r||!r.ok) return toast((r&&r.msg)||'停止录制失败',true);
+  if(!r||!r.ok){
+    toast((r&&r.msg)||'停止录制失败',true);
+    // 让 500ms 轮询去对账：如果其实还在录，会恢复“停止”按钮；
+    // 如果已经停了（例如没录到动作），会恢复“开始录制”并按需加载列表。
+    recLiveStart();
+    return;
+  }
   $('#recStartBtn').style.display=''; $('#recStopBtn').style.display='none';
   recSetTag('空闲','ok');
   if(r.name) $('#recLive').textContent='上次保存：'+r.name;
-  if(r.auto && !r.blocks){
-    toast(r.msg||('已自动保存：'+(r.name||'')));
-  }else{
-    toast('已保存：'+(r.name||'')+'（'+(r.blocks||0)+' 段 / '+recSec(r.duration||0)+'）');
-  }
-  REC_UI.doc=REC_UI.doc||{};
-  REC_UI.doc.warnings=r.warnings||[];
-  if(r.seg) REC_UI.doc.seg=r.seg;
-  recInfo(REC_UI.doc);
+  if(r.auto&&!r.blocks) toast(r.msg||('已自动保存：'+(r.name||'')));
+  else toast('已保存：'+(r.name||'')+'（'+(r.blocks||0)+' 段 / '+recSec(r.duration||0)+'）');
   if(r.name){
     REC_UI.name=r.name;
-    const fold=$('#foldRecList'); if(fold) fold.open=true;
     await recRefreshList(r.name);
-    await recLoad(true);
+    await recLoad(true,r.name);
+  }else await recRefreshList();
+  recRenderAll();
+}
+function recNotesChanged(){
+  if(recLocked()) return;
+  REC_UI.notes=$('#macroNotes')?$('#macroNotes').value:'';
+  const changed=recDirty(); recDraftSchedule(); recRenderDriveChips();
+  if(changed) recRenderRunPanels();
+}
+
+/* ---- 挂载 / 轮询 ---- */
+function recAfterConnect(){
+  if(!CONN.version) return;
+  const avail=recCanUse();
+  REC_UI.available=avail;
+  ['#recOld','#macroOld'].forEach(sel=>{ const e=$(sel); if(e) e.style.display=avail?'none':'block'; });
+  ['#recVerTag','#macroVerTag'].forEach(sel=>{ const e=$(sel); if(e) e.textContent='v'+(CONN.version||'?'); });
+  recJitterSync();
+  if(avail){ REC_UI.listLoaded=false; recRefreshList(); }
+  else{ REC_UI.doc=null; REC_UI.blocks=[]; recRenderAll(); }
+}
+function renderRec(s){
+  s=s||STATUS||{};
+  const rec=s.rec||{}, rp=s.replay||{};
+  REC_UI.available=!!(rec.available&&recCanUse());
+  const old=$('#recOld'); if(old) old.style.display=REC_UI.available?'none':'block';
+  const oldM=$('#macroOld'); if(oldM) oldM.style.display=REC_UI.available?'none':'block';
+  ['#recVerTag','#macroVerTag'].forEach(sel=>{ const e=$(sel); if(e) e.textContent='v'+(CONN.version||'?'); });
+  const sh=$('#recSafetyHint');
+  if(sh) sh.style.display=s.safety?'flex':'none';
+  const shTxt=$('#recSafetyText');
+  if(shTxt&&s) shTxt.textContent='安全锁开着：连续动作超过 '+(+s.max_move_seconds||1.5)+'s 会被自动切断，长动作建议先关安全锁。';
+  const running=!!(rec.running||REC_UI.liveTimer);
+  const sb=$('#recStartBtn'), eb=$('#recStopBtn');
+  if(sb){ sb.style.display=running?'none':''; sb.disabled=recRunActive(); }
+  if(eb) eb.style.display=running?'':'none';
+  const live=$('#recLive');
+  if(live){
+    if(rec.running) live.innerHTML='<span class="recDot"></span>录制中 '+recSec(rec.elapsed)+' / '+recSec(rec.max_sec);
+    else if(!REC_UI.liveTimer) live.textContent=rec.last_saved?('上次保存：'+rec.last_saved):'—';
+  }
+  if(rec.running&&!REC_UI.liveTimer) recLiveStart();
+  if(rec.auto_stopped&&rec.last_saved&&!REC_UI.autoRefreshed&&!REC_UI.liveTimer){
+    REC_UI.autoRefreshed=true; recRefreshList(rec.last_saved).then(()=>recLoad(true,rec.last_saved));
+  }
+  const rpActive=!!(rp.running||rp.state==='stopping'||rp.state==='aborting');
+  if(rpActive&&(!REC_UI.run||!recRunActive())){
+    REC_UI.run=rp; renderReplayBanner(rp); recRenderTransport(rp);
+    recPollRun(true); recBeatStart(); recRenderAll();
+  }else if(!rpActive&&(!REC_UI.run||!recRunActive())){
+    renderReplayBanner(REC_UI.run); recRenderTransport(REC_UI.run);
+  }else{
+    renderReplayBanner(REC_UI.run); recRenderTransport(REC_UI.run);
+  }
+  const recFlag=!!rec.running;
+  if(REC_UI._recRunning!==recFlag){
+    REC_UI._recRunning=recFlag;
+    if(recFlag) REC_UI.autoRefreshed=false;
+    recRenderRunPanels(); recRenderHeader();
+    if(CUR_PAGE==='macro'){ recRenderTable(); recRenderInspector(); }
+  }
+  const rem=STATUS.remote;
+  const allow=rem?!!rem.allow:null;
+  if(REC_UI._remote!==allow){ REC_UI._remote=allow; recRenderRunPanels(); }
+  recStateTags(); recJitterSync();
+  if(REC_UI.available&&!REC_UI.listLoaded) recRefreshList();
+  if(CUR_PAGE==='macro'){
+    const d=$('#macroDirty');
+    if(d){ d.textContent=!REC_UI.doc?'—':(REC_UI.dirty?'● 未保存':'已保存'); d.style.color=REC_UI.dirty?'var(--warn)':''; }
+    const sv=$('#macroSave'); if(sv) sv.disabled=!REC_UI.doc||!REC_UI.dirty||recLocked();
   }
 }
 
-/* ---- 回放 ---- */
-function recQuery(whole){
-  if(!REC_UI.name) { toast('先选一个录制',true); return null; }
-  const n=REC_UI.blocks.length;
-  if(!n) { toast('没有动作',true); return null; }
-  let from=whole?1:parseInt($('#recFrom').value||'1',10);
-  let to=whole?n:parseInt($('#recTo').value||String(n),10);
-  from=Math.max(1,Math.min(n,from||1));
-  to=Math.max(1,Math.min(n,to||n));
-  if(from>to){ toast('起点在终点之后',true); return null; }
-  const scale=recClamp(parseFloat($('#recScale').value||'1')||1,0.25,2);
-  const inc=$('#recIncludeGap').checked?'1':'0';
-  return 'name='+encodeURIComponent(REC_UI.name)+'&from='+from+'&to='+to+
-    '&scale='+scale+'&include_gap='+inc;
+/* ---- 通用确认弹层 ---- */
+let REC_DLG_RESOLVE=null;
+function recDialog(opts){
+  return new Promise(resolve=>{
+    if(REC_DLG_RESOLVE){ const r=REC_DLG_RESOLVE; REC_DLG_RESOLVE=null; r(false); }
+    REC_DLG_RESOLVE=resolve;
+    $('#recDialogTitle').textContent=opts.title||'确认';
+    $('#recDialogBody').innerHTML=opts.body||'';
+    const note=$('#recDialogNote');
+    if(opts.note){ note.style.display='block'; note.innerHTML=opts.note; }
+    else { note.style.display='none'; note.innerHTML=''; }
+    const ok=$('#recDialogOk');
+    ok.textContent=opts.okText||'确定';
+    ok.className='btn '+(opts.danger?'danger':'');
+    $('#recConfirmModal').classList.add('on');
+  });
 }
-function recShowRunPreview(p){
-  const w=$('#recRunWarn'); if(!w) return;
-  if(!p){ w.style.display='none'; return; }
-  const lines=[];
-  if(p.doc_ok){
-    lines.push(`第 ${p.from}–${p.to} 段 · 共 ${p.blocks} 段 · ${recSec(p.total)}（移动 ${recSec(p.move_total)} + 停顿 ${recSec(p.gap_total)}）`);
-    lines.push(`最大 PWM ${p.max_speed} · 最大转向 ${p.max_steer}°`);
-  }else{
-    lines.push('不能运行：'+(p.msg||''));
-  }
-  (p.warnings||[]).forEach(x=>lines.push('⚠ '+x));
-  if(!p.hw_ok) lines.push('硬件未就绪：'+(p.hw_msg||''));
-  w.innerHTML=lines.map(x=>`<div>${esc(x)}</div>`).join('');
-  w.style.display='flex';
-}
-async function recPreview(){
-  if(REC_UI.dirty) return toast('有未保存修改：先点「保存编辑」再试算',true);
-  const q=recQuery(false); if(!q) return;
-  let p=null;
-  try{ p=await api('/api/replay/preflight?'+q); }catch(e){}
-  if(!p) return toast('试算失败',true);
-  recShowRunPreview(p);
-  if(p.doc_ok) toast('试算：'+recSec(p.total)+'，'+(p.blocks||0)+' 段');
-}
-async function recRun(selected){
-  if(REC_UI.dirty) return toast('有未保存修改：先点「保存编辑」再运行',true);
-  const q=recQuery(!selected); if(!q) return;
-  let p=null;
-  try{ p=await api('/api/replay/preflight?'+q); }catch(e){}
-  if(!p) return toast('预检失败',true);
-  recShowRunPreview(p);
-  if(!p.doc_ok) return toast(p.msg||'录制不能运行',true);
-  if(!p.hw_ok) return toast('硬件未就绪：'+(p.hw_msg||''),true);
-  const on=$('#recOnBlock').value, beat=$('#recBeat').value;
-  const guardOn=$('#guardOn') ? $('#guardOn').checked : true;
-  if(!guardOn &&
-     !confirm('前方避障当前是关闭的：回放遇到障碍不会自己停（暂停/中止/自动继续都不会触发）。\n建议先打开避障。\n\n仍要继续？')) return;
-  if(on==='auto' && !confirm('「自动继续」会在障碍清空 1s 后自己起步。\n只在确认前方没人/没车时用。\n\n继续？')) return;
-  if(beat==='0' && !confirm('断线保护已关闭：网页/手机断开后车还会继续跑完，只能靠物理急停。\n\n继续？')) return;
-  const msg=`回放「${REC_UI.name}」\n第 ${p.from}–${p.to} 段，共 ${p.blocks} 段，预计 ${recSec(p.total)}（移动 ${recSec(p.move_total)} + 停顿 ${recSec(p.gap_total)}）\n最大 PWM ${p.max_speed}，最大转向 ${p.max_steer}°\n遇障：${on==='pause'?'暂停等人继续':(on==='abort'?'立即中止':'自动继续')}；断线：${beat==='0'?'继续跑完':beat+'s 自动停'}\n\n车会动！前方留空，手放急停。\n继续？`;
-  if(!confirm(msg)) return;
-  let r=null;
-  try{
-    r=await api('/api/replay/start?'+q+'&on_block='+encodeURIComponent(on)+
-      '&beat='+encodeURIComponent(beat),{method:'POST'});
-  }catch(e){}
-  if(!r||!r.ok) return toast((r&&r.msg)||'回放启动失败',true);
-  // 启动响应里没有 running/state；先给一个 playing，否则心跳计时器会以为已经结束
-  REC_UI.run=Object.assign({running:true,state:'playing',block:r.from,
-    block_total:r.blocks,elapsed:0,progress:0},r);
-  renderRecRun(REC_UI.run);
-  recPollRun(true);
-  recBeatStart();
-  toast('回放开始：'+recSec(r.total||0));
-}
-async function recRunFrom(i){
-  $('#recFrom').value=i+1;
-  $('#recTo').value=REC_UI.blocks.length;
-  await recRun(true);
-}
-function recPollRun(now){
-  if(REC_UI.polling) return;
-  REC_UI.polling=true;
-  if(REC_UI.runTimer){ clearTimeout(REC_UI.runTimer); REC_UI.runTimer=null; }
-  const tick=async()=>{
-    REC_UI.runTimer=null;
-    let st=null;
-    try{ st=await api('/api/replay/status'); }catch(e){}
-    if(!st||!st.ok){
-      REC_UI.polling=false;
-      renderRecRun(null);
-      return;
-    }
-    REC_UI.run=st;
-    renderRecRun(st);
-    if(st.running||st.state==='stopping'||st.state==='aborting'){
-      REC_UI.runTimer=setTimeout(tick,300);
-    }else{
-      REC_UI.polling=false;
-    }
-  };
-  if(now) tick(); else REC_UI.runTimer=setTimeout(tick,300);
-}
-function renderRecRun(st){
-  if(!$('#recRunInfo')) return;
-  const state=(st&&st.state)||'idle';
-  const run=!!(st&&st.running);
-  $('#recRunStop').style.display=run?'':'none';
-  $('#recRunPause').style.display=(state==='playing')?'':'none';
-  $('#recRunResume').style.display=(state==='paused_user'||state==='paused_obstacle')?'':'none';
-  $('#recRunBarWrap').style.display=run?'block':'none';
-  if(st&&st.total!=null){
-    $('#recRunBar').style.width=Math.max(0,Math.min(100,(+st.progress||0)*100))+'%';
-    let extra='';
-    if(st.travel!=null){
-      extra=' · 直线位移 '+(+st.travel).toFixed(2)+' m / '+
-        (st.dyaw>0?'+':'')+(+st.dyaw||0).toFixed(1)+'°';
-    }
-    $('#recRunInfo').textContent=`${recStateText(state)} · 第 ${st.block||0}/${st.block_total||0} 段 · ${recSec(st.elapsed||0)} / ${recSec(st.total)}`+extra+(st.reason?(' · '+st.reason):'');
-  }else{
-    $('#recRunInfo').textContent=st?recStateText(state):'—';
-  }
-  const w=$('#recRunWarn');
-  if(w){
-    if(st&&(state==='paused_user'||state==='paused_obstacle'||state==='aborted')){
-      let extra='';
-      if(state==='paused_obstacle') extra='<div class="mut">把障碍移开后点「继续」；自动继续模式下会自己恢复。</div>';
-      if(state==='aborted') extra='<div class="mut">车已停下。检查原因后再决定是否重跑。</div>';
-      w.style.display='flex';
-      w.innerHTML=`<div><b>${esc(recStateText(state))}</b>${st.reason?(' · '+esc(st.reason)):''}${extra}</div>`;
-    }else if(!st||state==='idle'||state==='done'){
-      w.style.display='none';
-    }
-  }
-  renderReplayBanner(st);
-  recMarkRunRow(st&&st.block);
-}
-function recBeatStart(){
-  if(REC_UI.beatTimer){ clearInterval(REC_UI.beatTimer); REC_UI.beatTimer=null; }
-  const beat=async()=>{ try{ await fetch(u('/api/replay/beat'),{method:'POST'}); }catch(e){} };
-  beat();
-  REC_UI.beatTimer=setInterval(()=>{
-    const st=REC_UI.run;
-    const active=!!(st&&(st.running||st.state==='playing'||st.state==='paused_user'||st.state==='paused_obstacle'));
-    if(active) beat();
-    else if(REC_UI.beatTimer){ clearInterval(REC_UI.beatTimer); REC_UI.beatTimer=null; }
-  },1000);
-}
-async function recStopRun(){
-  if(REC_UI.beatTimer){ clearInterval(REC_UI.beatTimer); REC_UI.beatTimer=null; }
-  let r=null;
-  try{ r=await api('/api/replay/stop',{method:'POST'}); }catch(e){}
-  if(r&&r.ok){ toast('回放已停止'); }else{ toast('停止请求失败',true); }
-  REC_UI.run=r;
-  renderRecRun(r);
-  recPollRun(true);
-}
-async function recPause(){
-  let r=null;
-  try{ r=await api('/api/replay/pause',{method:'POST'}); }catch(e){}
-  if(!r||!r.ok) return toast((r&&r.msg)||'暂停失败',true);
-  REC_UI.run=r; renderRecRun(r);
-}
-async function recResume(){
-  let r=null;
-  try{ r=await api('/api/replay/resume',{method:'POST'}); }catch(e){}
-  if(!r||!r.ok) return toast((r&&r.msg)||'不能继续',true);
-  REC_UI.run=r; renderRecRun(r);
+function recDialogClose(ok){
+  const r=REC_DLG_RESOLVE; REC_DLG_RESOLVE=null;
+  $('#recConfirmModal').classList.remove('on');
+  if(r) r(!!ok);
 }
 
+/* ---- 初始化 ---- */
 recLoadPrefs();
+function recBindModals(){
+  on('#recStartHold','pointerdown',recHoldDown);
+  on('#recStartHold','click',e=>{ if(REC_UI.holdOff){ e.preventDefault(); recStartConfirmed(); } });
+  on('#recConfirmModal','click',e=>{ if(e.target&&e.target.id==='recConfirmModal') recDialogClose(false); });
+  on('#recStartModal','click',e=>{ if(e.target&&e.target.id==='recStartModal') recCloseStart(); });
+}
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',recBindModals,{once:true});
+else recBindModals();
+window.addEventListener('pointerup',recHoldUp);
+window.addEventListener('pointercancel',recHoldUp);
+window.addEventListener('blur',()=>{ if(REC_UI.holdTimer) recHoldUp(); });
+document.addEventListener('visibilitychange',()=>{ if(document.hidden&&REC_UI.holdTimer) recHoldUp(); });
+window.addEventListener('beforeunload',e=>{
+  if(REC_UI.dirty){
+    if(REC_UI.name) recDraftWrite(REC_UI.name,REC_UI.blocks,REC_UI.notes);
+    e.preventDefault(); e.returnValue='';
+  }
+});
+window.addEventListener('resize',()=>{
+  if(window.matchMedia&&!window.matchMedia('(max-width:760px)').matches) recCloseSheet();
+});
+window.addEventListener('keydown',e=>{
+  if(CUR_PAGE!=='macro'||anyModalOpen()) return;
+  const mod=e.ctrlKey||e.metaKey;
+  const k=(e.key||'').toLowerCase();
+  const el=e.target;
+  const tag=(el&&el.tagName||'').toLowerCase();
+  const editing=(tag==='input'||tag==='textarea'||tag==='select'||!!(el&&el.isContentEditable));
+  if(mod&&k==='s'){ e.preventDefault(); recSave(); return; }
+  if(mod&&(k==='z'||k==='y')){
+    if(editing) return;           // 让输入框保留原生撤销
+    e.preventDefault(); if(k==='y'||e.shiftKey) recRedo(); else recUndo(); return;
+  }
+  if(mod) return;
+  if(editing) return;
+  if(e.altKey&&(e.key==='ArrowUp'||e.key==='ArrowDown')){
+    e.preventDefault(); recMove(REC_UI.sel,e.key==='ArrowUp'?-1:1); return;
+  }
+  if(e.key==='ArrowUp'||e.key==='ArrowDown'){
+    e.preventDefault(); if(!REC_UI.blocks.length) return;
+    REC_UI.sel=recClamp(REC_UI.sel+(e.key==='ArrowUp'?-1:1),0,REC_UI.blocks.length-1);
+    recRenderTable(); recRenderInspector(); recRenderPreview(); return;
+  }
+  if(e.key==='Delete'||e.key==='Backspace'){
+    if(!REC_UI.blocks.length) return;
+    e.preventDefault(); recDel(REC_UI.sel); return;
+  }
+  if(e.key==='Home'||e.key==='End'){
+    if(!REC_UI.blocks.length) return;
+    e.preventDefault(); REC_UI.sel=e.key==='Home'?0:REC_UI.blocks.length-1;
+    recRenderTable(); recRenderInspector(); recRenderPreview();
+  }
+});
+
 
 /* ---- 启动 ---- */
 boot();
 </script>
+<!-- 通用确认弹层（动作库） -->
+<div class="modal" id="recConfirmModal" role="dialog" aria-modal="true" aria-labelledby="recDialogTitle">
+  <div class="sheet recDialogSheet">
+    <div class="row">
+      <h3 id="recDialogTitle">确认</h3>
+      <div class="sp"></div>
+      <button class="iconbtn" onclick="recDialogClose(false)" title="关闭"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="recDialogBody" id="recDialogBody"></div>
+    <div class="recDialogNote" id="recDialogNote" style="display:none"></div>
+    <div class="recDialogActs">
+      <button class="btn ghost" id="recDialogCancel" onclick="recDialogClose(false)">取消</button>
+      <button class="btn danger" id="recDialogOk" onclick="recDialogClose(true)">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 回放启动（按住启动） -->
+<div class="modal" id="recStartModal" role="dialog" aria-modal="true" aria-labelledby="recStartTitle">
+  <div class="sheet recStartSheet">
+    <div class="row">
+      <h3 id="recStartTitle">确认回放</h3>
+      <div class="sp"></div>
+      <button class="iconbtn" onclick="recCloseStart()" title="关闭"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="recStartSummary" id="recStartSummary"></div>
+    <div class="recStartWarn" id="recStartWarn" style="display:none"></div>
+    <label class="row" style="gap:8px;margin-top:12px;align-items:flex-start;cursor:pointer">
+      <input type="checkbox" id="recStartClear" onchange="recStartClearChange()" style="margin-top:4px">
+      <span>前方已清空，手在急停旁<br><span class="mut" style="font-size:11.5px">勾选后才能启动</span></span>
+    </label>
+    <div class="recHoldWrap">
+      <label class="mut" id="recHoldLabelWrap">按住 <select id="recHoldSel" onchange="recHoldChange(this.value)">
+        <option value="500">0.5s</option>
+        <option value="800">0.8s</option>
+        <option value="1200">1.2s</option>
+        <option value="1500">1.5s</option>
+      </select> 启动</label>
+      <div class="sp"></div>
+      <button class="btn danger recHoldBtn" id="recStartHold" disabled>按住启动</button>
+      <button class="btn ghost" onclick="recCloseStart()">取消</button>
+    </div>
+    <div class="recHoldBar" id="recHoldBar"><i id="recHoldFill"></i></div>
+    <details style="margin-top:10px">
+      <summary class="mut" style="cursor:pointer">高级</summary>
+      <label class="row" style="gap:8px;margin-top:6px;cursor:pointer">
+        <input type="checkbox" id="recHoldOff" onchange="recHoldOffChange()"> 关闭按住启动（不推荐；仍需勾选确认）
+      </label>
+    </details>
+    <div class="warnbox" id="recStartErr" style="display:none;margin-top:10px"></div>
+  </div>
+</div>
+
 <!-- 提醒弹窗（助手用来叫人）-->
 <div id="noticeModal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.45);align-items:center;justify-content:center">
   <div style="background:#fff;color:#18140f;max-width:520px;margin:16px;border-radius:14px;padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.35)">

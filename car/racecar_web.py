@@ -75,7 +75,7 @@ except ImportError:      # pragma: no cover - Windows 上跑不到
 # ---------------------------------------------------------------------------
 # 全局配置（main 里填充）
 # ---------------------------------------------------------------------------
-UI_VERSION = 5          # 5=带地图页建图/存图接口；4=遥控动作录制/回放；3=带 /api/sys /api/top
+UI_VERSION = 6          # 6=动作库/草稿时间线；5=地图页建图/存图；4=遥控动作录制/回放；3=/api/sys /api/top
 
 CONFIG = {
     "workspace": os.path.expanduser("~/racecar"),
@@ -2686,6 +2686,8 @@ def list_recording_docs():
             item["created_at"] = doc.get("created_at")
             item["notes"] = doc.get("notes", "")
             item["edited"] = bool(doc.get("edited"))
+            item["edited_duration"] = doc.get("edited_duration")
+            item["seg"] = doc.get("seg") if isinstance(doc.get("seg"), dict) else None
             item["warnings"] = list(doc.get("warnings") or [])[:6]
         except (OSError, ValueError) as exc:
             item["error"] = str(exc)
@@ -2706,6 +2708,79 @@ def motion_conflicts(snap=None):
     return sorted(set(out))
 
 
+def _replay_timeline(q, raw_blocks):
+    """校验 blocks 并生成时间线（不含硬件/进程检查）。
+
+    返回 (plan, clean_blocks)。plan 里的 steps 就是服务端回放实际使用的时间线，
+    网页预览直接按它画，避免前端再维护一套时长算法。
+    """
+    out = {"ok": False, "doc_ok": False, "msg": "", "warnings": [],
+           "steps": [], "from": 1, "to": 1, "blocks": 0, "block_count": 0,
+           "total": 0.0, "move_total": 0.0, "gap_total": 0.0,
+           "scale": 1.0, "include_first_gap": False,
+           "max_speed": 0, "min_speed": 0, "max_steer": 0.0,
+           "min_abs_speed": 0, "deadzone_blocks": 0, "pure_steer_blocks": 0,
+           "over_limit": False, "hw_checked": False,
+           "max_sec": float(CONFIG.get("replay_max_sec", 120.0))}
+    if TR is None:
+        out["msg"] = "录制/回放模块不可用：%s" % (TR_ERROR or "缺 teleop_record.py")
+        return out, []
+    try:
+        blocks, vwarn, err = TR.validate_blocks(raw_blocks or [])
+    except Exception as exc:  # noqa: BLE001
+        out["msg"] = "录制内容坏了：%s" % exc
+        return out, []
+    if err:
+        out["msg"] = err
+        return out, []
+    try:
+        fi = int(q.get("from") or 1)
+        ti = int(q.get("to") or len(blocks))
+    except (TypeError, ValueError):
+        out["msg"] = "from/to 不是数字"
+        return out, blocks
+    try:
+        scale = float(q.get("scale") or 1.0)
+    except (TypeError, ValueError):
+        scale = 1.0
+    include_gap = str(q.get("include_gap", "0")).lower() in (
+        "1", "true", "yes", "on")
+    try:
+        summ = TR.timeline_summary(blocks, fi, ti, scale, include_gap)
+    except Exception as exc:  # noqa: BLE001
+        out["msg"] = str(exc)
+        return out, blocks
+    out.update({
+        "from": summ["from"], "to": summ["to"],
+        "blocks": summ["blocks"], "block_count": len(blocks),
+        "total": summ["total"], "move_total": summ["move_total"],
+        "gap_total": summ["gap_total"], "scale": summ["scale"],
+        "include_first_gap": summ["include_first_gap"],
+        "max_speed": summ["max_speed"], "min_speed": summ["min_speed"],
+        "max_steer": summ["max_steer"], "min_abs_speed": summ["min_abs_speed"],
+        "deadzone_blocks": summ["deadzone_blocks"],
+        "pure_steer_blocks": summ["pure_steer_blocks"],
+        "warnings": list(vwarn) + list(summ["warnings"]),
+        "steps": summ["steps"],
+    })
+    if out["total"] > out["max_sec"] + 1e-6:
+        out["doc_ok"] = False
+        out["over_limit"] = True
+        out["msg"] = ("总时长 %.1fs 超过上限 %.0fs —— 用「从第 A 段到第 B 段」局部运行"
+                      % (out["total"], out["max_sec"]))
+    else:
+        out["doc_ok"] = True
+        out["msg"] = "可以回放"
+    out["ok"] = bool(out["doc_ok"])
+    return out, blocks
+
+
+def replay_plan(q, raw_blocks):
+    """草稿时间线：只做校验/算时长，不碰文件、不发车、不要求硬件。"""
+    plan, _blocks = _replay_timeline(q, raw_blocks)
+    return plan
+
+
 def replay_preflight(q, br):
     """回放前检查：返回 dict（ok/doc_ok/hw_ok/msg/摘要/警告/硬件/冲突）。"""
     out = {"ok": False, "doc_ok": False, "hw_ok": True, "msg": "",
@@ -2719,105 +2794,71 @@ def replay_preflight(q, br):
     except Exception as exc:  # noqa: BLE001
         out["msg"] = "读不到录制：%s" % exc
         return out
-    try:
-        blocks, vwarn, err = TR.validate_blocks(doc.get("blocks") or [])
-    except Exception as exc:  # noqa: BLE001
-        out["msg"] = "录制内容坏了：%s" % exc
-        return out
-    if err:
-        out["msg"] = err
-        return out
-    try:
-        fi = int(q.get("from") or 1)
-        ti = int(q.get("to") or len(blocks))
-    except (TypeError, ValueError):
-        out["msg"] = "from/to 不是数字"
-        return out
-    try:
-        scale = float(q.get("scale") or 1.0)
-    except (TypeError, ValueError):
-        scale = 1.0
-    include_gap = str(q.get("include_gap", "0")).lower() in ("1", "true", "yes", "on")
-    try:
-        summ = TR.timeline_summary(blocks, fi, ti, scale, include_gap)
-    except Exception as exc:  # noqa: BLE001
-        out["msg"] = str(exc)
-        return out
-
-    out.update({
-        "name": doc.get("name") or name,
-        "from": summ["from"], "to": summ["to"],
-        "blocks": summ["blocks"],
-        "total": summ["total"],
-        "move_total": summ["move_total"],
-        "gap_total": summ["gap_total"],
-        "scale": summ["scale"],
-        "include_first_gap": summ["include_first_gap"],
-        "max_speed": summ["max_speed"],
-        "min_speed": summ["min_speed"],
-        "max_steer": summ["max_steer"],
-        "min_abs_speed": summ["min_abs_speed"],
-        "deadzone_blocks": summ["deadzone_blocks"],
-        "pure_steer_blocks": summ["pure_steer_blocks"],
-        "warnings": list(doc.get("warnings") or []) + list(vwarn) + list(summ["warnings"]),
-        "safety": bool(getattr(br, "safety", False)),
-    })
+    plan, blocks = _replay_timeline(q, doc.get("blocks") or [])
+    out.update(plan)
+    out["name"] = doc.get("name") or name
+    out["duration"] = doc.get("duration")
+    out["edited"] = bool(doc.get("edited"))
+    out["edited_duration"] = doc.get("edited_duration")
+    out["seg"] = doc.get("seg") if isinstance(doc.get("seg"), dict) else None
+    out["warnings"] = (list(doc.get("warnings") or [])
+                       + list(plan.get("warnings") or []))
+    out["safety"] = bool(getattr(br, "safety", False))
     if out["safety"]:
         out["warnings"].append(
             "安全锁对回放不生效（回放有自己的总时长上限）；避障/急停仍然有效")
-
-    doc_ok = True
-    msg = "可以回放"
-    if summ["total"] > float(CONFIG.get("replay_max_sec", 120.0)) + 1e-6:
-        doc_ok = False
-        msg = ("总时长 %.1fs 超过上限 %.0fs —— 用「从第 A 段到第 B 段」局部运行"
-               % (summ["total"], CONFIG.get("replay_max_sec", 120.0)))
-    out["doc_ok"] = doc_ok
-    if not doc_ok:
-        out["msg"] = msg
+    if not out["steps"] and not out["doc_ok"]:
+        # 校验失败/空表：不用再查硬件，直接给原因
+        return out
 
     # ---- 硬件检查（开环回放不需要定位，只要底盘/激光）----
-    hw = {}
+    hw = {"driver_ok": False, "scan_ok": False}
     hw_ok = True
     hw_msg = "硬件就绪"
     if br is None or not br.available:
         hw_ok = False
         hw_msg = "ROS 不可用（控制台没连上）"
-    elif br.subscribers() <= 0:
-        hw_ok = False
-        hw_msg = "底盘驱动没在跑（/teleop_cmd_vel 没有订阅者）—— 先起「底盘+传感器」"
     else:
-        scan_age = (time.time() - br._scan_time) if br._scan_time else None
-        hw["scan_age"] = round(scan_age, 2) if scan_age is not None else None
-        if scan_age is None or scan_age > 1.0:
+        try:
+            hw["driver_ok"] = bool(br.subscribers() > 0)
+        except Exception:  # noqa: BLE001
+            hw["driver_ok"] = False
+        if not hw["driver_ok"]:
             hw_ok = False
-            hw_msg = "激光数据不新鲜（%s）" % (
-                "还没收到" if scan_age is None else "%.1f s 没更新" % scan_age)
+            hw_msg = "底盘驱动没在跑（/teleop_cmd_vel 没有订阅者）—— 先起「底盘+传感器」"
         else:
-            # 第一段有速度的动作决定看车头还是车尾
-            fwd = True
-            for b in blocks[summ["from"] - 1:summ["to"]]:
-                if abs(int(b.get("speed", 0))) > 1:
-                    fwd = int(b["speed"]) > 0
-                    break
-            try:
-                half = float(getattr(br, "guard_angle", 25.0) or 25.0)
-                _, near = br._sector_net(br._car_ang(0.0 if fwd else 180.0),
-                                         half, 9.9)
-            except Exception:  # noqa: BLE001
-                near = None
-            hw["check_dir"] = "前" if fwd else "后"
-            hw["front"] = round(near, 2) if near is not None else None
-            if near is not None and near < 0.45:
+            scan_age = (time.time() - br._scan_time) if br._scan_time else None
+            hw["scan_age"] = round(scan_age, 2) if scan_age is not None else None
+            hw["scan_ok"] = bool(scan_age is not None and scan_age <= 1.0)
+            if not hw["scan_ok"]:
                 hw_ok = False
-                hw_msg = ("%s方 %.2f m 有东西（<0.45 m）—— 先把车挪开或换个方向"
-                          % (hw["check_dir"], near))
-            elif (near is not None
-                  and near < float(getattr(br, "guard_dist", 0.8) or 0.8)):
-                out["warnings"].append(
-                    "%s方 %.2f m 在避障阈值 %.2f m 内，回放会立刻暂停"
-                    % (hw["check_dir"], near,
-                       float(getattr(br, "guard_dist", 0.8) or 0.8)))
+                hw_msg = "激光数据不新鲜（%s）" % (
+                    "还没收到" if scan_age is None else "%.1f s 没更新" % scan_age)
+            else:
+                # 第一段有速度的动作决定看车头还是车尾
+                fwd = True
+                for b in blocks[out["from"] - 1:out["to"]]:
+                    if abs(int(b.get("speed", 0))) > 1:
+                        fwd = int(b["speed"]) > 0
+                        break
+                try:
+                    half = float(getattr(br, "guard_angle", 25.0) or 25.0)
+                    _, near = br._sector_net(br._car_ang(0.0 if fwd else 180.0),
+                                             half, 9.9)
+                except Exception:  # noqa: BLE001
+                    near = None
+                hw["check_dir"] = "前" if fwd else "后"
+                hw["front"] = round(near, 2) if near is not None else None
+                if near is not None and near < 0.45:
+                    hw_ok = False
+                    hw_msg = ("%s方 %.2f m 有东西（<0.45 m）—— 先把车挪开或换个方向"
+                              % (hw["check_dir"], near))
+                elif (near is not None
+                      and near < float(getattr(br, "guard_dist", 0.8) or 0.8)):
+                    out["warnings"].append(
+                        "%s方 %.2f m 在避障阈值 %.2f m 内，回放会立刻暂停"
+                        % (hw["check_dir"], near,
+                           float(getattr(br, "guard_dist", 0.8) or 0.8)))
 
     conflicts = motion_conflicts()
     if FOLLOW is not None:
@@ -2854,12 +2895,14 @@ def replay_preflight(q, br):
     out["hw"] = hw
     out["hw_ok"] = hw_ok
     out["hw_msg"] = hw_msg
-    out["ok"] = bool(doc_ok and hw_ok)
+    out["hw_checked"] = True
+    out["ok"] = bool(out["doc_ok"] and hw_ok)
     if out["ok"]:
         out["msg"] = "可以回放"
-    elif doc_ok:
+    elif out["doc_ok"]:
         out["msg"] = hw_msg
     return out
+
 
 
 def record_autosave_loop():
@@ -5869,10 +5912,17 @@ def make_handler(camera, bridge):
                     return self._json({"ok": False, "msg": str(exc)}, 409)
                 if not doc.get("raw"):
                     return self._json({"ok": False, "msg": "这个录制没有 raw 数据"}, 409)
-                keep = str(self._q().get("keep_short", "")).lower() in (
-                    "1", "true", "yes", "on")
+                keep_q = str(self._q().get("keep_short", "")).strip().lower()
+                if keep_q in ("1", "true", "yes", "on"):
+                    keep = True
+                elif keep_q in ("0", "false", "no", "off"):
+                    keep = False
+                else:
+                    # 没传参数 = 沿用当前开关状态（「恢复原始分段」不应该偷偷重置）
+                    seg0 = doc.get("seg") if isinstance(doc.get("seg"), dict) else {}
+                    keep = bool(seg0.get("keep_short"))
                 if keep:
-                    # 先按默认阈值跑一遍，拿到「会剔除多少」用于提示和按钮；
+                    # 先按默认阈值跑一遍，拿到「会剔除多少」用于提示和开关副标题；
                     # 再用 0 阈值完全保留抖动/短停顿。
                     _filtered, filt_warn = TR.segment(doc["raw"])
                     blocks, seg_warn = TR.segment(doc["raw"],
@@ -5884,6 +5934,12 @@ def make_handler(camera, bridge):
                     blocks, seg_warn = TR.segment(doc["raw"])
                 if not blocks:
                     return self._json({"ok": False, "msg": "重新分段后没有动作"}, 409)
+                if len(blocks) > TR.MAX_BLOCKS:
+                    return self._json(
+                        {"ok": False,
+                         "msg": ("保留碎片后动作太多（%d > %d）。"
+                                 "请缩短录制，或保持「剔除抖动」开启"
+                                 % (len(blocks), TR.MAX_BLOCKS))}, 409)
                 doc["blocks"] = blocks
                 doc["seg"] = TR.seg_meta(seg_warn, keep)
                 doc["edited"] = False
@@ -5922,6 +5978,13 @@ def make_handler(camera, bridge):
                     REC.last_saved = ""
                 print("[rec] 删除 %s" % name, flush=True)
                 return self._json({"ok": True, "name": name})
+            if path == "/api/replay/plan":
+                # 草稿时间线：编辑中的动作表还没保存也能精确预览
+                body = self._json_body(limit=2000000)
+                if not isinstance(body, dict):
+                    return self._json({"ok": False, "msg": "要 JSON body：{blocks: [...]}"}, 400)
+                p = replay_plan(self._q(), body.get("blocks"))
+                return self._json({**p, "dry": True})
             if path == "/api/replay/preflight":
                 p = replay_preflight(self._q(), bridge)
                 # 试算不要求硬件就绪：ok 只反映录制/时间线能不能跑

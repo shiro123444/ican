@@ -1018,7 +1018,8 @@ class ReplayPlayer:
         if light:
             keys = ("running", "state", "reason", "name", "from", "to",
                     "block", "block_total", "elapsed", "total", "progress",
-                    "on_block", "beat_timeout")
+                    "on_block", "beat_timeout", "last_beat_age", "phase",
+                    "speed", "steer")
             return {k: st.get(k) for k in keys}
         return st
 
@@ -1173,6 +1174,11 @@ class ReplayPlayer:
             now = time.monotonic()
             # 暂停期间也必须持续喂脚本看门狗，否则 0.4s 后会被当成线程卡死
             self._cmd(1500.0, 90.0, token)
+            # 暂停时车虽然停着，但「自动继续」会自己起步；网页断了就不能恢复。
+            if (self.beat_timeout > 0 and self.last_beat
+                    and now - self.last_beat > self.beat_timeout):
+                self._abort_in_thread("网页断线（暂停等待中）", brake=True)
+                return False
             if self.user_pause:
                 if self.resume_ev.wait(0.1):
                     self.resume_ev.clear()

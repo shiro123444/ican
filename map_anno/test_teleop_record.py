@@ -367,6 +367,22 @@ def test_player_obstacle_pause():
     ok(p.status()["state"] == "done", "障碍暂停后完成：%s" % p.status()["state"])
 
 
+def test_player_pause_heartbeat():
+    br = FakeBridge()
+    p = TR.ReplayPlayer(br, max_sec=10, pause_max_sec=5)
+    blocks = [{"id": 1, "speed": 60, "steer": 0, "dur": 3.0, "gap": 0}]
+    p.start(blocks, 1, 1, 1.0, "pause", 0.6, False, name="t")
+    time.sleep(0.15)
+    ok(p.pause()[0] is True, "应能暂停")
+    ok(wait_until(lambda: p.status()["state"] == "paused_user", 1.0),
+       "应进入手动暂停")
+    # 暂停期间不发心跳：必须自动中止，不能等 auto 模式自己恢复
+    ok(wait_until(lambda: p.status()["state"] == "aborted", 2.0),
+       "暂停中断线应中止：%s" % p.status())
+    ok("网页断线" in p.status().get("reason", ""),
+       "暂停断线原因：%s" % p.status().get("reason"))
+
+
 def main():
     tests = [
         test_clamp,
@@ -386,6 +402,7 @@ def main():
         test_player_done,
         test_player_takeover,
         test_player_obstacle_pause,
+        test_player_pause_heartbeat,
     ]
     for t in tests:
         t()

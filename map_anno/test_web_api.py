@@ -231,11 +231,23 @@ def main():
         st, r = call("/api/recording?name=" + urllib.parse.quote(rec_name))
         ok(st == 200 and r["recording"].get("seg", {}).get("custom") is True,
            "手动保存后应隐藏恢复按钮：%s" % r.get("recording", {}).get("seg"))
+        st, r = call("/api/recordings")
+        ok(st == 200 and isinstance(r["items"][0].get("seg"), dict),
+           "列表应返回 seg：%s" % r["items"][0])
+        st, r = call("/api/replay/plan?from=1&to=2&scale=1", "POST",
+                     {"blocks": blocks})
+        ok(st == 200 and r["ok"] and r["doc_ok"], "草稿时间线：%s %s" % (st, r))
+        ok(abs(r["total"] - 1.2) < 0.01, "草稿总时长 %.2f" % r["total"])
+        ok(len(r["steps"]) == 3 and r["steps"][1]["kind"] == "gap",
+           "草稿 steps 应含停顿：%s" % r["steps"])
+        ok(r.get("hw_checked") is False, "草稿不应假装硬件已检查")
         st, r = call("/api/replay/preflight?name=" + urllib.parse.quote(rec_name) +
                      "&from=1&to=2")
         ok(st == 200 and r["ok"] and r["doc_ok"] and r["hw_ok"],
            "回放预检：%s %s" % (st, r))
         ok(abs(r["total"] - 1.2) < 0.01, "预检总时长 %.2f" % r["total"])
+        ok(len(r.get("steps") or []) == 3, "预检应返回 steps：%s" % r.get("steps"))
+        ok(r.get("hw_checked") is True, "预检应标记硬件已检查")
 
         # 3. 整体回放（beat=0 关闭断线心跳，避免测试里没有 beat）
         st, r = call("/api/replay/start?name=" + urllib.parse.quote(rec_name) +
@@ -315,6 +327,11 @@ def main():
            "恢复提示：%s" % r["warnings"])
 
         st, r = call(jitter_q, "POST")
+        ok(st == 200 and r["ok"], "无参数重新分段：%s %s" % (st, r))
+        ok(len(r["blocks"]) == 3 and r["seg"]["keep_short"] is True,
+           "无参数应沿用当前「保留碎片」：%s %s" % (r["blocks"], r["seg"]))
+
+        st, r = call(jitter_q + "&keep_short=0", "POST")
         ok(st == 200 and r["ok"] and len(r["blocks"]) == 2,
            "取消恢复：%s %s" % (st, r))
         ok(r["seg"]["keep_short"] is False, "取消恢复后的状态：%s" % r["seg"])

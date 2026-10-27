@@ -17,6 +17,7 @@ echo "=== 新功能自检 ==="
 curl -s -m 20 "$W/api/status" | python3 -c "
 import sys,json
 d=json.load(sys.stdin)
+print('  UI版本=%s'%(d.get('version'),))
 g=(d.get('guard') or {}); l=(d.get('lock') or {}); n=(g.get('nearest') or {})
 print('  避障 on=%s dist=%s angle=%s yaw=%s hard=%s'%(g.get('on'),g.get('dist'),g.get('angle'),g.get('yaw'),g.get('hard')))
 print('  安全锁 safety=%s latched=%s cap=%s'%(l.get('safety'),l.get('latched'),d.get('max_move_seconds')))
