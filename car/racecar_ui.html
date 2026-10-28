@@ -741,6 +741,10 @@ html[data-theme="dark"]{
 .runCtl select,.runCtl input[type=number]{height:28px;font-size:12px}
 .runPrimary{width:100%;margin-top:10px;justify-content:center;min-height:42px;font-size:13.5px}
 .runPrimary:disabled{opacity:.55;cursor:default}
+.runForce{width:100%;margin-top:6px;justify-content:center;font-size:12.5px;border-color:var(--danger);
+  color:var(--danger-ink,var(--danger))}
+#recTable tr.recSkip td{color:var(--ink-3)}
+.storyTile.skip{opacity:.52;border-style:dashed}
 .runPrimary:not(:disabled){background:var(--danger);color:#fff;border:0}
 .recHoldBtn{background:var(--danger);color:#fff}
 #recStartHold:not(:disabled){background:var(--danger);color:#fff}
@@ -760,6 +764,10 @@ html[data-theme="dark"]{
 .recDriveQuick{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .recJitterTxt{font-size:11.5px;color:var(--ink-3)}
 .recJitterTxt b{color:var(--ink-2)}
+.recRunTopHint{font-size:11.5px;line-height:1.4;max-width:440px}
+.recRunTopHint.ok{color:var(--ok-ink,var(--ink-2))}
+.recRunTopHint.warn{color:var(--warn-ink)}
+.recRunTopHint.bad{color:var(--danger-ink,var(--danger))}
 .recHoldBtn{position:relative;overflow:hidden;min-width:150px;touch-action:none}
 #recStartModal,#recConfirmModal{z-index:1010}
 .recHoldFill{position:absolute;left:0;top:0;bottom:0;width:0;background:rgba(255,255,255,.26);pointer-events:none}
@@ -1351,7 +1359,17 @@ html[data-theme="dark"]{
               <b>安全锁</b>
               <span class="mut">单次连续运动 ≤ <span id="capS" class="num">1.5</span> 秒，到时自动停车</span>
             </label>
+            <label class="mut" title="解锁多久后自动重新上锁并回中">解锁有效期
+              <select id="safetyLease">
+                <option value="60">1 分钟</option>
+                <option value="300" selected>5 分钟</option>
+                <option value="900">15 分钟</option>
+                <option value="1800">30 分钟</option>
+                <option value="0">直到手动上锁</option>
+              </select>
+            </label>
             <div class="sp"></div>
+            <span class="mut num" id="safetyLeft"></span>
             <span class="tag ok" id="lockTag">已锁</span>
           </div>
           <div class="warnbox" id="safetyWarn" style="display:none;margin-top:10px">
@@ -1435,7 +1453,8 @@ html[data-theme="dark"]{
           <div class="row wrap" style="margin-top:10px">
             <button class="btn" id="recStartBtn" onclick="recStart()">● 开始录制</button>
             <button class="btn danger" id="recStopBtn" onclick="recStop()" style="display:none">■ 停止并保存</button>
-            <span class="mut num" id="recLive">—</span>
+            <button class="btn danger" id="recRunTopBtn" onclick="recRun()" disabled>▶ 运行录制</button>
+            <span class="recRunTopHint mut" id="recRunTopHint">选一条录制</span>
             <div class="sp"></div>
             <label class="mut">名称 <input id="recName" placeholder="留空=时间戳" style="width:150px"></label>
           </div>
@@ -1657,7 +1676,7 @@ html[data-theme="dark"]{
             <span class="mut" id="macroDirty">—</span>
             <button class="btn sm" id="macroSave" onclick="recSave()">保存编辑</button>
             <button class="btn ghost sm" onclick="recDiscard()">放弃修改</button>
-            <button class="btn ghost sm" onclick="recResegment()">恢复原始分段</button>
+            <button class="btn ghost sm" onclick="recResegment()">从原始采样重建</button>
           </div>
           <div class="row wrap" style="margin-top:8px">
             <label class="field" style="flex:1;min-width:220px">备注
@@ -5131,27 +5150,53 @@ setInterval(()=>{
 },100);
 
 /* ---- 安全锁 + 点动 ---- */
+function fmtLeft(sec){
+  sec=Math.max(0,Math.round(+sec||0));
+  return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+}
 function updateLock(s){
   const on=$('#safety').checked, t=$('#lockTag');
-  if(t){ t.textContent=on?'已锁':'已解锁'; t.className='tag '+(on?'ok':'warn'); }
+  const lk=(s&&s.lock)||{};
+  const left=(!on&&lk.lease_left!=null)?+lk.lease_left:null;
+  if(t){
+    t.textContent=on?'已锁':(left!=null?('已解锁 · '+fmtLeft(left)):'已解锁');
+    t.className='tag '+(on?'ok':'warn');
+  }
   const st=$('#setLockTag');
   if(st){ st.textContent=on?'已锁':'已解锁'; st.className='tag '+(on?'ok':'warn'); }
   const bar=$('#lockBar');
   if(bar) bar.style.background=on?'':'var(--warn-bg)';
+  const sl=$('#safetyLeft');
+  if(sl){
+    if(on) sl.textContent='';
+    else sl.textContent=(left!=null)?('到期自动上锁 '+fmtLeft(left)):('长时间空闲会自动上锁');
+  }
+  const sel=$('#safetyLease');
+  if(sel&&document.activeElement!==sel&&lk.lease_sec!=null){
+    const v=String(Math.round(+lk.lease_sec));
+    if(Array.from(sel.options).some(o=>o.value===v)) sel.value=v;
+  }
   ['#safetyWarn','#safetyWarnCam'].forEach(id=>{
     const w=$(id); if(w) w.style.display=on?'none':'block';
   });
   if(!on){
-    const lk=(s&&s.lock)||{};
     const sec=+lk.off_for||0;
     const when=sec>=60?`（${(sec/60).toFixed(0)} 分钟前`:`（${sec.toFixed(0)} 秒前`;
     const info=$('#safetyOffInfo');
     if(info) info.textContent=lk.off_src?`${when}由 ${lk.off_src} 关闭）`:'';
   }
 }
-function setSafety(on){  const cb=$('#safety'); if(cb) cb.checked=!!on;
+function setSafety(on){
+  const cb=$('#safety'); if(cb) cb.checked=!!on;
+  const lease=$('#safetyLease')?$('#safetyLease').value:'300';
   updateLock();
-  fetch(u('/api/safety?on='+(on?1:0)),{method:'POST'}).catch(e=>toast('安全锁设置失败：'+e.message,true));
+  fetch(u('/api/safety?on='+(on?1:0)+'&lease='+encodeURIComponent(lease)),{method:'POST'})
+    .then(r=>r.json()).then(r=>{
+      if(r&&r.ok&&!on){
+        toast(r.lease_sec>0?('已解锁：'+fmtLeft(r.lease_sec)+' 后自动上锁'):'已解锁：直到手动上锁');
+      }
+    })
+    .catch(e=>toast('安全锁设置失败：'+e.message,true));
 }
 /* ---- 直行微调（舵机中位偏差：前进跑偏时用）---- */
 function trimLabel(){
@@ -5418,6 +5463,7 @@ const REC_UI={
   preflight:null, preflightKey:'', preflightAt:0, preflightBusy:false,
   preflightSeq:0, preflightTimer:null, preflightAbort:null,
   draftTimer:null, holdMs:800, holdOff:false, holdTimer:null, holdFired:false, holdPointer:null,
+  dropJitter:true,
   view:'both', zoom:1, animRate:1,
   anim:{playing:false,last:0,elapsed:0,total:0},
   onBlock:'pause', beat:'3', focusGap:0, _remote:null, _recRunning:null
@@ -5623,11 +5669,15 @@ function recBuildSteps(blocks,from,to,scale,includeGap){
   if(!n) return {steps:[],total:0,move_total:0,gap_total:0,from:1,to:1,scale:1,local:true};
   let f=recClamp(from,1,n), t=recClamp(to,1,n); if(f>t) t=f;
   const sc=recClamp(scale,0.25,2);
-  const steps=[]; let total=0,move=0,gapT=0;
+  const steps=[]; let total=0,move=0,gapT=0,skipped=0,first=true;
+  const drop=!!REC_UI.dropJitter;
   for(let idx=f;idx<=t;idx++){
     const b=blocks[idx-1]||{};
+    if(drop&&(+b.dur||0)<0.12){ skipped++; continue; }
     let g=Math.max(0,+b.gap||0);
-    if(idx===f && !includeGap) g=0;
+    if(drop&&g>0&&g<0.20) g=0;
+    if(first && !includeGap) g=0;
+    first=false;
     if(g>0){
       const d=Math.round(g*sc*1000)/1000;
       if(d>0){ steps.push({kind:'gap',dur:d,block:idx}); total+=d; gapT+=d; }
@@ -5639,12 +5689,13 @@ function recBuildSteps(blocks,from,to,scale,includeGap){
   }
   const rnd=x=>Math.round(x*1000)/1000;
   return {steps,total:rnd(total),move_total:rnd(move),gap_total:rnd(gapT),
-    from:f,to:t,scale:sc,include_first_gap:!!includeGap,local:true};
+    from:f,to:t,scale:sc,include_first_gap:!!includeGap,local:true,
+    skipped,drop_jitter:drop};
 }
 function recPlanKey(){
   const r=recActiveRange();
   return [REC_UI.name,r.from,r.to,REC_UI.scale,REC_UI.includeGap?1:0,
-    JSON.stringify(REC_UI.blocks)].join('|');
+    REC_UI.dropJitter?1:0,JSON.stringify(REC_UI.blocks)].join('|');
 }
 function recPreviewModel(){
   const key=recPlanKey();
@@ -5694,7 +5745,8 @@ function recQuery(){
   const r=recActiveRange();
   return 'name='+encodeURIComponent(REC_UI.name||'')+
     '&from='+r.from+'&to='+r.to+'&scale='+REC_UI.scale+
-    '&include_gap='+(REC_UI.includeGap?'1':'0');
+    '&include_gap='+(REC_UI.includeGap?'1':'0')+
+    '&drop_jitter='+(REC_UI.dropJitter?'1':'0');
 }
 
 /* ---- 服务端草稿时间线 / 预检 ---- */
@@ -5714,7 +5766,8 @@ function recSchedulePlan(){
     REC_UI.planBusy=true;
     const r=recActiveRange();
     const url='/api/replay/plan?from='+r.from+'&to='+r.to+'&scale='+REC_UI.scale+
-      '&include_gap='+(REC_UI.includeGap?'1':'0');
+      '&include_gap='+(REC_UI.includeGap?'1':'0')+
+      '&drop_jitter='+(REC_UI.dropJitter?'1':'0');
     fetch(u(url),{method:'POST',cache:'no-store',signal:ac.signal,
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({blocks:REC_UI.blocks})})
@@ -6106,6 +6159,10 @@ async function recLoad(force,name){
   if(!r||!r.ok){ toast((r&&r.msg)||'读取录制失败',true); recFillSelects(); return false; }
   const doc=r.recording||{};
   REC_UI.doc=doc; REC_UI.name=doc.name||name;
+  const seg0=(doc.seg&&typeof doc.seg==='object')?doc.seg:{};
+  REC_UI.dropJitter=(doc.drop_jitter!==undefined)
+    ? !!doc.drop_jitter
+    : (seg0.drop_jitter!==undefined?!!seg0.drop_jitter:true);
   REC_UI.blocks=recDeep(doc.blocks||[]).filter(b=>b&&typeof b==='object');
   REC_UI.original=recDeep(REC_UI.blocks);
   REC_UI.notes=String(doc.notes||''); REC_UI.notesOriginal=REC_UI.notes;
@@ -6156,8 +6213,9 @@ function recStoryHTML(m){
     }
     const outside=(i+1<r.from||i+1>r.to);
     const sp=Math.abs(+b.speed||0);
-    const title=`#${i+1} ${recDirName(dir)} ${sp?('PWM '+sp):''} ${recSteerLabel(b.steer)} · ${(+b.dur||0).toFixed(2)}s`+(gap?(' · 前停 '+gap.toFixed(2)+'s'):'');
-    out.push(`<button type="button" class="storyTile dir-${dir}${i===REC_UI.sel?' sel':''}${outside?' out':''}" onclick="recPickBlock(${i},event)" title="${esc(title)}">
+    const skip=REC_UI.dropJitter&&(+b.dur||0)<0.12;
+    const title=`#${i+1} ${recDirName(dir)} ${sp?('PWM '+sp):''} ${recSteerLabel(b.steer)} · ${(+b.dur||0).toFixed(2)}s`+(gap?(' · 前停 '+gap.toFixed(2)+'s'):'')+(skip?' · 回放跳过':'');
+    out.push(`<button type="button" class="storyTile dir-${dir}${i===REC_UI.sel?' sel':''}${outside?' out':''}${skip?' skip':''}" onclick="recPickBlock(${i},event)" title="${esc(title)}">
       <b><span class="sDir">${recArrow(dir,b)}</span>#${i+1}</b>
       <span class="sMeta">${sp?('PWM '+sp):'只转向'} · ${esc(recSteerLabel(b.steer))}</span>
       <span class="sMeta">${(+b.dur||0).toFixed(2)}s${gap?(' · 前停 '+gap.toFixed(2)+'s'):''}</span>
@@ -6295,10 +6353,11 @@ function recRenderTable(){
     const w=recBlockWarn(b);
     const sel=REC_UI.selSet.has(i);
     const r0=recRowStart(i);
-    return `<tr data-i="${i}" class="${i===REC_UI.sel?'recSel':''}${sel?' recSel':''}">
+    const skip=REC_UI.dropJitter&&(+b.dur||0)<0.12;
+    return `<tr data-i="${i}" class="${i===REC_UI.sel?'recSel':''}${sel?' recSel':''}${skip?' recSkip':''}">
       <td class="r-selCell" data-label="选"><input type="checkbox" class="r-sel" data-i="${i}"${sel?' checked':''}${lock?' disabled':''}></td>
       <td data-label="拖" class="r-drag" title="拖动排序">⠿</td>
-      <td data-label="段"><span class="recRowNum"><b>${i+1}</b><span class="mut">${recSec(r0)}</span></span>${w?`<span class="recWarnDot ${w.cls}" title="${esc(w.txt)}"></span>`:''}</td>
+      <td data-label="段"><span class="recRowNum"><b>${i+1}</b><span class="mut">${recSec(r0)}</span></span>${skip?'<span class="tag" title="回放时跳过（<0.12s）">跳过</span>':''}${w?`<span class="recWarnDot ${w.cls}" title="${esc(w.txt)}"></span>`:''}</td>
       <td data-label="前停顿"><input type="number" class="r-gap" data-i="${i}" min="0" max="30" step="0.05" value="${(+b.gap||0).toFixed(2)}"${lock?' disabled':''}></td>
       <td data-label="方向"><select class="r-dir" data-i="${i}"${lock?' disabled':''}>
         <option value="fwd"${dir==='fwd'?' selected':''}>前进</option>
@@ -6547,7 +6606,7 @@ function recRunState(){
   const n=REC_UI.blocks.length;
   const p=REC_UI.dirty?REC_UI.plan:REC_UI.preflight;
   const m=recPreviewModel();
-  const st={p,text:'',reason:'',tag:'未预检',cls:'',disabled:false};
+  const st={p,text:'',reason:'',tag:'未预检',cls:'',disabled:false,forceable:false};
   if(!recCanUse()||REC_UI.available===false){ st.text='车端版本不支持'; st.disabled=true; st.tag='不可用'; st.cls='bad'; return st; }
   if((STATUS.rec&&STATUS.rec.running)||REC_UI.liveTimer){ st.text='录制中…'; st.disabled=true; st.tag='录制中'; st.cls='warn'; return st; }
   if(recRunActive()){
@@ -6583,7 +6642,12 @@ function recRunState(){
   const total=+p.total||0;
   st.tag=p.doc_ok?'预检通过':'预检未通过'; st.cls=p.doc_ok?'ok':'bad';
   if(!p.doc_ok||p.over_limit){ st.text='预检未通过'; st.disabled=true; st.reason=p.msg||'总时长/动作表不合规'; return st; }
-  if(!p.hw_ok){ st.text='硬件未就绪'; st.disabled=true; st.reason=p.hw_msg||'底盘/激光未就绪'; return st; }
+  if(!p.hw_ok){
+    st.text='硬件未就绪'; st.disabled=true;
+    st.reason=p.hw_msg||'底盘/激光未就绪';
+    st.forceable=!!p.can_force;
+    return st;
+  }
   if((p.conflicts||[]).length){ st.text='有冲突进程'; st.disabled=true; st.reason='先停掉：'+p.conflicts.join('、'); return st; }
   const r=recActiveRange();
   st.text='运行'+(REC_UI.whole?'全部':('第 '+r.from+'–'+r.to+' 段'))+' · '+recSec(total);
@@ -6597,8 +6661,15 @@ function recChipsHTML(p){
   if(!p){ add(REC_UI.preflightBusy?'预检中…':'未预检','',''); }
   else{
     add('时长 '+recSec(p.total),p.doc_ok?'ok':'bad',p.msg||'');
+    if(p.drop_jitter!==undefined){
+      add(p.drop_jitter?('剔除抖动'+(p.skipped?(' '+p.skipped):'')):'保留抖动',
+          p.drop_jitter?'':'warn',
+          p.drop_jitter?'回放时跳过 <0.12s 动作和 <0.20s 停顿（动作表不变）'
+                       :'回放会执行全部短动作/短停顿');
+    }
     const hw=p.hw||{};
     const hasHw=(p.hw_checked!==undefined)?!!p.hw_checked:('hw_ok' in p);
+    const guardOn=(hw.guard!=null)?!!hw.guard:!($('#guardOn')&&!$('#guardOn').checked);
     if(!hasHw){
       add('硬件待预检','','保存后检查底盘/激光/前方');
     }else{
@@ -6608,14 +6679,25 @@ function recChipsHTML(p){
       add('激光 '+(scanOk?'✓':'✗'),scanOk?'ok':'bad','激光新鲜度');
       if(hw.front!=null){
         const f=+hw.front;
-        add((hw.check_dir||'前')+'方 '+f.toFixed(2)+'m',f<0.45?'bad':(f<0.8?'warn':'ok'),'预检方向最近净距');
-      }else add('前方 —','','');
+        const bad=(f<0.45&&guardOn), warn=(f<0.8&&guardOn);
+        const deg=hw.check_deg!=null?('±'+hw.check_deg+'° '):'';
+        add((hw.check_dir||'前')+'方 '+f.toFixed(2)+'m',bad?'bad':(warn?'warn':'ok'),
+            '预检方向 '+deg+'最近净距（车壳到障碍）'+
+            (hw.front_raw!=null?('；原始回波 '+hw.front_raw+'m'):'')+
+            (hw.front_angle!=null?('，角度 '+hw.front_angle+'°'):''));
+      }else{
+        add((hw.check_dir||'前')+'方 无回波','','窄锥内没有有效回波，按无遮挡处理');
+      }
+      if(hw.front_wide!=null&&hw.front_wide<0.45&&(hw.front==null||hw.front>=0.45)){
+        add('侧前 '+hw.front_wide.toFixed(2)+'m','warn',
+            '±'+(hw.guard_deg||hw.check_deg||35)+'° 大扇区最近净距；在车侧/地面，可能不是正前方障碍');
+      }
       add('冲突 '+((p.conflicts||[]).length?('× '+(p.conflicts||[]).join('、')):'✓'),(p.conflicts||[]).length?'bad':'ok','');
     }
     const rem=STATUS.remote;
     if(rem&&rem.allow===false) add('远程未授权','warn',(CONN.mode==='car'&&isLoopbackHost())?'请用车的局域网 IP 打开':'设置→安全→允许远程动作');
     else if(rem) add('远程 ✓','ok','');
-    if($('#guardOn')&&!$('#guardOn').checked) add('避障关','warn','回放不会因障碍自动停');
+    if(!guardOn) add('避障关','warn','回放不会因障碍自动停；预检只提示、不拦运行');
     if(p.safety) add('安全锁开','','回放不受 1.5s 限时；避障/急停仍然有效');
     const wcount=(p.warnings||[]).filter(w=>!/已忽略|已恢复|已取消恢复/.test(String(w))&&!String(w).startsWith('安全锁对回放')).length;
     if(wcount) add(wcount+' 提醒','warn',(p.warnings||[]).join('\n'));
@@ -6673,6 +6755,7 @@ function recRunPanelHTML(compact){
       </label>
     </div>
     <button class="btn danger runPrimary" onclick="recRun()"${(st.disabled||lock)?' disabled':''}>${esc(st.text)}</button>
+    ${(st.forceable&&!lock)?`<button class="btn ghost sm runForce" onclick="recRun(true)">仍要运行（跳过预检）</button>`:''}
     ${st.reason?`<div class="runHint">${esc(st.reason)}</div>`:''}
     <div class="runHint">${REC_UI.holdOff?'启动需勾选确认后单击':'启动需勾选确认后按住 '+recHoldLabel()+'；空格始终是急停'}</div>
   </div>`;
@@ -6681,10 +6764,45 @@ function recRenderRunPanels(){
   const d=$('#recDriveRunPanel'); if(d) d.innerHTML=recRunPanelHTML(true);
   const m=$('#macroRunPanel'); if(m) m.innerHTML=recRunPanelHTML(false);
   recRenderTransport(REC_UI.run);
+  recRenderDriveQuick();
 }
 function recRenderDriveChips(){
   const e=$('#recDriveChips'); if(!e) return;
   e.innerHTML=REC_UI.doc?recChipsHTML(REC_UI.preflight||null):'';
+}
+function recRenderDriveQuick(){
+  const b=$('#recRunTopBtn');
+  if(!b) return;
+  const st=recRunState();
+  const recording=!!(STATUS.rec&&STATUS.rec.running)||!!REC_UI.liveTimer;
+  let txt='▶ 运行录制', dis=true, hint='', hcls='';
+  if(recording){ txt='● 录制中'; dis=true; hint='停止并保存后才能回放'; hcls='warn'; }
+  else if(recRunActive()){ txt='回放中…'; dis=true; hint=REC_UI.run&&REC_UI.run.reason||'用下面的暂停/停止'; }
+  else if(!REC_UI.doc){ txt='▶ 运行录制'; dis=true; hint='先在上面选一条录制'; }
+  else{
+    txt='▶ '+(st.text||'运行录制');
+    dis=!!st.disabled;
+    if(st.disabled) hint=st.reason||st.text||'';
+    else if(st.p&&st.p.hw_checked&&!st.p.hw_ok) hint=st.p.hw_msg||'';
+    else if(st.p) hint='预检通过 · '+recSec(st.p.total);
+    else hint='点一下会自动预检';
+    if(st.disabled&&st.forceable){
+      txt='▶ 仍要运行（跳过预检）'; dis=false; hcls='bad';
+      hint=(st.reason||'')+' · 会再让你勾选确认并按住启动';
+    }
+    if(st.disabled&&st.cls==='bad') hcls='bad';
+    else if(!st.disabled&&st.p&&st.p.hw_ok) hcls='ok';
+  }
+  const forceClick=!!(st.disabled&&st.forceable);
+  b.onclick=()=>recRun(forceClick);
+  b.textContent=txt; b.disabled=dis;
+  b.title=hint||txt;
+  const h=$('#recRunTopHint');
+  if(h){
+    h.textContent=hint||'—';
+    h.className='recRunTopHint mut'+(hcls?(' '+hcls):'');
+    h.title=hint||'';
+  }
 }
 function recTransportHTML(st){
   if(!st) return '';
@@ -6811,27 +6929,33 @@ function recSetAnimRate(v){
 function recWarnItems(doc){
   return (doc&&doc.warnings||[]).filter(w=>!/已忽略|已恢复|已取消恢复/.test(String(w)));
 }
+function recJitterStats(){
+  let act=0, gap=0;
+  (REC_UI.blocks||[]).forEach(b=>{
+    const d=+b.dur||0, g=+b.gap||0;
+    if(d<0.12) act++;
+    else if(g>0&&g<0.20) gap++;
+  });
+  return {act,gap};
+}
 function recJitterSync(){
   const doc=REC_UI.doc;
-  const raw=!!(doc&&Array.isArray(doc.raw)&&doc.raw.length);
   const seg=(doc&&doc.seg&&typeof doc.seg==='object')?doc.seg:{};
-  const keep=!!seg.keep_short;
-  const on=doc?!keep:false;
-  const g=+seg.glitch||0, p=+seg.short_pause||0;
+  const on=doc?!!REC_UI.dropJitter:false;
+  const st=recJitterStats();
   const busy=REC_UI.jitterBusy;
   const running=recRunActive();
   const recording=!!(STATUS.rec&&STATUS.rec.running)||!!REC_UI.liveTimer;
-  const disabled=!doc||!raw||!recCanUse()||busy||running||recording||REC_UI.saving||REC_UI.runBusy;
+  const disabled=!doc||!recCanUse()||CONN.version<6||busy||running||recording||REC_UI.saving||REC_UI.runBusy;
   let txt='—';
   if(!doc) txt='—';
-  else if(!raw) txt='无原始采样';
   else if(busy) txt='处理中…';
   else if(REC_UI.saving) txt='保存中…';
   else if(REC_UI.runBusy) txt='预检中…';
   else if(running) txt='回放中';
   else if(recording) txt='录制中';
-  else if(on) txt='开 · '+((g+p)?('剔除 '+g+'+'+p):'未发现碎片');
-  else txt='关 · 保留原始碎片';
+  else if(on) txt='开 · 回放跳过 '+st.act+' 短动作'+(st.gap?(' + '+st.gap+' 短停顿'):'');
+  else txt='关 · 全部照跑（'+st.act+' 个短动作也执行）';
   ['#macroJitter','#recJitterDrive'].forEach(sel=>{
     const e=$(sel); if(!e) return;
     e.checked=on; e.disabled=disabled;
@@ -6839,16 +6963,19 @@ function recJitterSync(){
   ['#macroJitterTxt','#recJitterDriveTxt'].forEach(sel=>{
     const e=$(sel); if(e) e.textContent=txt;
   });
+  const legacy=!!doc&&!seg.custom&&seg.blocks_mode!=='full';
   const note=$('#macroSegNote');
   if(note){
     if(!doc) note.textContent='';
-    else if(!raw) note.textContent='这个录制没有原始采样，不能重新分段';
     else{
-      const ma=+seg.min_action||0.12, mp=+seg.min_pause||0.20;
-      note.textContent=`短动作 <${ma.toFixed(2)}s / 短停顿 <${mp.toFixed(2)}s · 上次剔除 ${g}+${p}`+(seg.custom?' · 当前动作表已手动编辑，切换会重新分段':'');
+      note.textContent='只影响回放：'+(on
+        ? '跳过 <0.12s 动作 / <0.20s 停顿，动作表不动'
+        : '短抖动也照跑，动作表不动')
+        +(legacy?' · 这份录制的动作表是过滤过的，关掉会从原始采样补全':'');
     }
   }
-  const title=!doc?'':(!raw?'没有原始采样，不能改':(running?'回放中不能改':(recording?'录制中不能改':(on?'剔除 <0.12s 动作和 <0.20s 停顿':'保留全部原始碎片；段数可能变多'))));
+  const title=!doc?'':(running?'回放中不能改':(recording?'录制中不能改'
+    :'录制时保留全部原始数据；这里只决定回放时跳不跳，不会改写动作表'));
   ['#macroJitterWrap','#recJitterDriveWrap'].forEach(sel=>{ const e=$(sel); if(e) e.title=title; });
 }
 function recRenderHeader(){
@@ -6937,6 +7064,7 @@ function recRenderDrive(){
   recRenderDriveMeta();
   recRenderDriveTimeline(recPreviewModel());
   recRenderDriveChips();
+  recRenderDriveQuick();
   recJitterSync();
 }
 function recRenderAll(){
@@ -7068,70 +7196,81 @@ async function recResegment(){
   if(recRunActive()) return toast('回放中不能改分段',true);
   if(REC_UI.saving||REC_UI.jitterBusy||REC_UI.runBusy) return toast('正在保存/预检，稍等',true);
   if((STATUS.rec&&STATUS.rec.running)||REC_UI.liveTimer) return toast('录制中不能改分段',true);
-  if(!REC_UI.doc.raw||!REC_UI.doc.raw.length) return toast('这个录制没有原始采样，不能重新分段',true);
-  const keep=!!(REC_UI.doc.seg&&REC_UI.doc.seg.keep_short);
-  const ok=await recDialog({title:'恢复原始分段',danger:true,okText:'重新分段',
-    body:`按原始采样重新分段（当前：<b>${keep?'保留原始碎片':'剔除抖动'}</b>）。<br>会覆盖当前动作表，包括手动编辑。`,
+  if(!REC_UI.doc.raw||!REC_UI.doc.raw.length) return toast('这个录制没有原始采样，不能重建',true);
+  const ok=await recDialog({title:'从原始采样重建',danger:true,okText:'重建',
+    body:'按原始采样重建<b>完整动作表</b>（保留全部短抖动）；回放时由「剔除抖动」开关决定跳不跳。'+
+         '<br>会覆盖当前动作表，包括手动编辑。',
     note:'需要保留当前编辑，请先下载 JSON 备份。'});
   if(!ok) return;
   REC_UI.jitterBusy=true; recJitterSync(); recRenderAll();
   let r=null;
-  try{ r=await api('/api/recording/resegment?name='+encodeURIComponent(REC_UI.name)+'&keep_short='+(keep?'1':'0'),{method:'POST'}); }catch(e){}
+  try{ r=await api('/api/recording/resegment?name='+encodeURIComponent(REC_UI.name)+'&keep_short=1',{method:'POST'}); }catch(e){}
   REC_UI.jitterBusy=false;
-  if(!r||!r.ok){ recJitterSync(); recRenderAll(); return toast((r&&r.msg)||'重新分段失败',true); }
+  if(!r||!r.ok){ recJitterSync(); recRenderAll(); return toast((r&&r.msg)||'重建失败',true); }
   recJitterSync();
   recDraftClear(REC_UI.name); REC_UI.history=[]; REC_UI.future=[]; REC_UI.tx=null;
   await recLoad(true,REC_UI.name);
-  toast('已恢复原始分段');
+  toast('已按原始采样重建：'+(REC_UI.blocks||[]).length+' 段');
 }
 async function recJitterToggle(on,el){
   if(REC_UI.jitterBusy) return;
+  if(CONN.version<6){ recJitterSync(); return toast('车端版本太旧（要 v6）：先部署新版',true); }
   if(REC_UI.saving||REC_UI.runBusy) return toast('正在保存/预检，稍等',true);
   const doc=REC_UI.doc;
   if(!doc||!REC_UI.name){ recJitterSync(); return; }
-  if(!doc.raw||!doc.raw.length){ recJitterSync(); return toast('没有原始采样，不能改',true); }
-  if(recRunActive()){ recJitterSync(); return toast('回放中不能改分段',true); }
+  if(recRunActive()){ recJitterSync(); return toast('回放中不能改',true); }
   if((STATUS.rec&&STATUS.rec.running)||REC_UI.liveTimer){ recJitterSync(); return toast('录制中不能改',true); }
   const seg=doc.seg&&typeof doc.seg==='object'?doc.seg:{};
-  const keep=!!seg.keep_short;
-  const targetKeep=!on;
-  if(targetKeep===keep){ recJitterSync(); return; }
-  const g=+seg.glitch||0, p=+seg.short_pause||0;
-  const ma=+seg.min_action||0.12, mp=+seg.min_pause||0.20;
-  const ok=await recDialog({
-    title:on?'开启剔除抖动':'关闭剔除抖动',danger:true,
-    okText:on?'应用并剔除':'应用并保留碎片',
-    body:on
-      ? `按原始采样重新分段：去掉 <b>&lt;${ma.toFixed(2)}s</b> 的短动作和 <b>&lt;${mp.toFixed(2)}s</b> 的短停顿。`+
-        (g+p?`<br>上次统计：<b>${g}</b> 个抖动 + <b>${p}</b> 个短停顿。`:'')
-      : `保留全部原始碎片（短动作/短停顿都不剔除），段数可能变多。`+
-        (g+p?`<br>上次剔除过：<b>${g}</b> 个抖动 + <b>${p}</b> 个短停顿。`:''),
-    note:'切换会按原始采样重新分段并保存，覆盖当前动作表（含手动编辑）；撤销栈、本地草稿和选区会清空。需要保留请先下载 JSON。'
-  });
-  if(!ok){ recJitterSync(); return; }
-  REC_UI.jitterBusy=true; recJitterSync(); recRenderAll();
+  const legacy=!seg.custom&&seg.blocks_mode!=='full';
+  if(!on&&legacy&&REC_UI.dirty){
+    recJitterSync();
+    return toast('这份录制的动作表是过滤过的，补全原始抖动会覆盖未保存修改；先保存或放弃修改',true);
+  }
+  const prev=!!REC_UI.dropJitter;
+  if(prev===!!on){ recJitterSync(); return; }
+  // 乐观更新：只影响回放/预览，不写动作表，不需要确认弹层。
+  REC_UI.dropJitter=!!on;
+  REC_UI.jitterBusy=true;
+  recJitterSync(); recRenderAll();
   let r=null;
   try{
-    r=await api('/api/recording/resegment?name='+encodeURIComponent(REC_UI.name)+'&keep_short='+(targetKeep?'1':'0'),{method:'POST'});
+    r=await api('/api/recording/prefs?name='+encodeURIComponent(REC_UI.name)+
+      '&drop_jitter='+(on?'1':'0'),{method:'POST'});
   }catch(e){}
   REC_UI.jitterBusy=false;
-  if(!r||!r.ok){ recJitterSync(); recRenderAll(); return toast((r&&r.msg)||'切换失败',true); }
-  recDraftClear(REC_UI.name); REC_UI.history=[]; REC_UI.future=[]; REC_UI.tx=null;
-  await recLoad(true,REC_UI.name);
-  const seg2=(REC_UI.doc&&REC_UI.doc.seg)||{};
-  const g2=+seg2.glitch||0, p2=+seg2.short_pause||0;
-  toast(on?('已开启剔除：'+(g2+p2?('去掉 '+g2+' 个抖动 + '+p2+' 个停顿'):'未发现可剔除的碎片'))
-          :('已关闭剔除：保留全部原始碎片（'+(REC_UI.blocks||[]).length+' 段）'));
+  if(!r||!r.ok){
+    REC_UI.dropJitter=prev; recJitterSync(); recRenderAll();
+    return toast((r&&r.msg)||'切换失败',true);
+  }
+  REC_UI.doc.drop_jitter=!!r.drop_jitter;
+  if(r.seg) REC_UI.doc.seg=r.seg;
+  if(r.warnings) REC_UI.doc.warnings=r.warnings;
+  if(Array.isArray(r.blocks)&&JSON.stringify(r.blocks)!==JSON.stringify(REC_UI.blocks)){
+    // 老录制：从 raw 补全了被过滤掉的短动作（只发生一次）。
+    REC_UI.blocks=recDeep(r.blocks);
+    REC_UI.original=recDeep(REC_UI.blocks);
+    REC_UI.history=[]; REC_UI.future=[]; REC_UI.tx=null;
+    REC_UI.sel=Math.min(REC_UI.sel,Math.max(0,REC_UI.blocks.length-1));
+    REC_UI.to=Math.max(1,REC_UI.blocks.length);
+    recDraftClear(REC_UI.name);
+    if(REC_UI.doc&&r.duration!=null) REC_UI.doc.edited_duration=r.duration;
+  }
+  REC_UI.preflight=null; REC_UI.preflightKey='';
+  REC_UI.plan=null; REC_UI.planKey='';
+  recNormalizeRange(); recRenderAll();
+  recSchedulePlan(); recSchedulePreflight();
+  toast(on?'回放将跳过短抖动（动作表没改）':'回放将执行全部动作（含短抖动）');
 }
 
 /* ---- 运行 / 启动确认 / 心跳 ---- */
-async function recRun(){
+async function recRun(force){
+  force=!!force;
   if(REC_UI.runBusy) return;
   if(REC_UI.saving||REC_UI.jitterBusy) return toast('正在保存，稍等',true);
   if(recRunActive()) return toast('已经在回放',true);
   if((STATUS.rec&&STATUS.rec.running)||REC_UI.liveTimer) return toast('录制中不能回放',true);
   const st0=recRunState();
-  if(st0.disabled){ return toast(st0.reason||st0.text,true); }
+  if(!force&&st0.disabled){ return toast(st0.reason||st0.text,true); }
   recAnimStop();
   REC_UI.runBusy=true;
   recRenderAll();
@@ -7143,20 +7282,20 @@ async function recRun(){
     const p=await recFetchPreflight(true,true);
     if(!p){ return toast('预检失败',true); }
     if(!p.doc_ok){ return toast(p.msg||'录制不能运行',true); }
-    if(!p.hw_ok){ return toast(p.hw_msg||'硬件未就绪',true); }
     if((p.conflicts||[]).length){ return toast('先停掉：'+p.conflicts.join('、'),true); }
+    if(!p.hw_ok&&!force){ return toast(p.hw_msg||'硬件未就绪',true); }
     const rem=STATUS.remote;
     if(rem&&rem.allow===false){ return toast((CONN.mode==='car'&&isLoopbackHost())?'请用车的局域网 IP 打开，或在设置里允许远程动作':'先在设置→安全允许远程动作',true); }
-    recOpenStart(p);
+    recOpenStart(p, force&&!p.hw_ok);
   }finally{
     REC_UI.runBusy=false;
     recRenderAll();
   }
 }
-function recOpenStart(p){
+function recOpenStart(p, force){
   recCloseSheet();
   const r=recActiveRange();
-  REC_UI.startCtx={type:'start',q:recQuery(),p};
+  REC_UI.startCtx={type:'start',q:recQuery(),p,force:!!force};
   const title=$('#recStartTitle'); if(title) title.textContent='确认回放';
   const sum=$('#recStartSummary');
   if(sum){
@@ -7164,7 +7303,8 @@ function recOpenStart(p){
       <div>预计 <b>${recSec(p.total)}</b>（移动 ${recSec(p.move_total)} + 停顿 ${recSec(p.gap_total)}）</div>
       <div>最大 PWM <b>${p.max_speed}</b> · 最大转向 <b>${p.max_steer}°</b></div>
       <div>遇障：${REC_UI.onBlock==='pause'?'暂停等人继续':(REC_UI.onBlock==='abort'?'立即中止':'自动继续')} · 断线：${REC_UI.beat==='0'?'继续跑完':REC_UI.beat+'s 自动停'}</div>
-      <div>安全锁：${p.safety?'开（对回放不生效，避障/急停仍有效）':'关'}</div>`;
+      <div>安全锁：${p.safety?'开（对回放不生效，急停仍有效）':'关'}</div>`
+      +(force?`<div style="color:var(--danger-ink);margin-top:6px">⚠ 已跳过硬件预检：${esc(p.hw_msg||p.msg||'')}</div>`:'');
   }
   const warn=$('#recStartWarn');
   if(warn){
@@ -7293,8 +7433,10 @@ async function recStartConfirmed(){
     if(ctx.type==='resume'){
       r=await api('/api/replay/resume',{method:'POST'});
     }else{
-      r=await api('/api/replay/start?'+ctx.q+'&on_block='+encodeURIComponent(REC_UI.onBlock)+
-        '&beat='+encodeURIComponent(REC_UI.beat),{method:'POST'});
+      let url='/api/replay/start?'+ctx.q+'&on_block='+encodeURIComponent(REC_UI.onBlock)+
+        '&beat='+encodeURIComponent(REC_UI.beat);
+      if(ctx.force) url+='&force=1';
+      r=await api(url,{method:'POST'});
     }
   }catch(e){ r={ok:false,msg:e&&e.message||'请求失败'}; }
   REC_UI.starting=false;

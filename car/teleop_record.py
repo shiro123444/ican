@@ -477,14 +477,47 @@ def validate_blocks(blocks, max_blocks=MAX_BLOCKS):
     return cleaned, warnings, None
 
 
+def filter_jitter(blocks, min_action=MIN_ACTION_SEC,
+                  min_pause=MIN_PAUSE_SEC):
+    """回放时的「剔除抖动」：不删块，只给要跳过的块打 `_skip`。
+
+    保留块下标，这样「从第 A 段到第 B 段」在剔除前后含义一致；
+    build_timeline 会整段跳过 `_skip` 块（连同它的前停顿）。
+    动作表本身不动，所以随时可以关掉开关再跑同一份数据。
+    """
+    min_action = max(0.0, float(min_action or 0.0))
+    min_pause = max(0.0, float(min_pause or 0.0))
+    out = []
+    for b in blocks or []:
+        nb = dict(b)
+        try:
+            dur = float(nb.get("dur", 0) or 0)
+        except (TypeError, ValueError):
+            dur = 0.0
+        if dur < min_action:
+            nb["_skip"] = True
+        try:
+            gap = float(nb.get("gap", 0) or 0)
+        except (TypeError, ValueError):
+            gap = 0.0
+        if gap < min_pause:
+            nb["gap"] = 0.0
+        out.append(nb)
+    return out
+
+
 def blocks_total(blocks, include_first_gap=True):
     if not blocks:
         return 0.0
     total = 0.0
-    for i, b in enumerate(blocks):
+    first = True
+    for b in blocks:
+        if b.get("_skip"):
+            continue
         gap = float(b.get("gap", 0) or 0)
-        if i == 0 and not include_first_gap:
+        if first and not include_first_gap:
             gap = 0.0
+        first = False
         total += max(0.0, gap) + max(MIN_BLOCK_SEC, float(b.get("dur", 0) or 0))
     return round(total, 2)
 
@@ -521,11 +554,16 @@ def build_timeline(blocks, from_i=1, to_i=None, time_scale=1.0,
 
     steps = []
     total = move_total = gap_total = 0.0
+    first = True
     for idx in range(fi, ti + 1):
         b = blocks[idx - 1]
+        if b.get("_skip"):
+            # 回放时选择「剔除抖动」：这一段整段不执行（含前停顿）。
+            continue
         gap = max(0.0, float(b.get("gap", 0) or 0))
-        if idx == fi and not include_first_gap:
+        if first and not include_first_gap:
             gap = 0.0
+        first = False
         if gap > 0:
             d = round(gap * scale, 3)
             if d > 0:
@@ -547,17 +585,26 @@ def timeline_summary(blocks, from_i=1, to_i=None, time_scale=1.0,
     """预检/试算用的摘要（不含硬件检查）。"""
     steps, total, move_total, gap_total, fi, ti, scale = build_timeline(
         blocks, from_i, to_i, time_scale, include_first_gap)
-    selected = blocks[fi - 1:ti]
-    speeds = [int(b.get("speed", 0)) for b in selected]
-    steers = [float(b.get("steer", 0)) for b in selected]
+    selected = []
+    for j, b in enumerate(blocks[fi - 1:ti]):
+        if b.get("_skip"):
+            continue
+        selected.append((j + fi, b))
+    idxs = [i for i, _ in selected]
+    sblocks = [b for _, b in selected]
+    speeds = [int(b.get("speed", 0)) for b in sblocks]
+    steers = [float(b.get("steer", 0)) for b in sblocks]
     nz = [abs(s) for s in speeds if s]
-    deadzone = [i + fi for i, s in enumerate(speeds)
+    deadzone = [idxs[j] for j, s in enumerate(speeds)
                 if s and abs(s) < DEADZONE_PWM]
-    pure_steer = [i + fi for i, s in enumerate(speeds)
-                  if s == 0 and abs(steers[i]) >= 0.5]
-    short = [i + fi for i, b in enumerate(selected)
+    pure_steer = [idxs[j] for j, s in enumerate(speeds)
+                  if s == 0 and abs(steers[j]) >= 0.5]
+    short = [idxs[j] for j, b in enumerate(sblocks)
              if float(b.get("dur", 0) or 0) < 0.10]
     warnings = []
+    if not selected:
+        warnings.append("剔除抖动后没有可执行动作：把「剔除抖动」关掉，"
+                        "或检查动作表")
     if short:
         warnings.append("第 %s 段时长 <0.10s，舵机/起步补偿可能来不及"
                         % (",".join(str(x) for x in short[:8])
@@ -574,7 +621,7 @@ def timeline_summary(blocks, from_i=1, to_i=None, time_scale=1.0,
     return {
         "from": fi,
         "to": ti,
-        "blocks": len(selected),
+        "blocks": len(sblocks),
         "scale": round(scale, 2),
         "include_first_gap": bool(include_first_gap),
         "total": round(total, 2),
@@ -736,10 +783,24 @@ class TeleopRecorder:
         samples = list(self.samples)
         samples.append((end_t, last_s, last_st))
         runs = rle_samples(samples)
-        blocks, seg_warn = segment(runs)
+        # 原始抖动也留在动作表里：回放时由「剔除抖动」开关决定跳不跳，
+        # 不再在录制阶段丢数据。段数太多时才退回过滤版。
+        blocks, seg_warn = segment(runs, min_action=0.0, min_pause=0.0)
+        blocks_mode = "full"
+        if len(blocks) > MAX_BLOCKS:
+            filtered, filt_warn = segment(runs)
+            if filtered:
+                blocks, seg_warn = filtered, filt_warn
+                blocks_mode = "filtered"
         warnings = (segment_warnings(seg_warn)
                     + event_warnings(self.events)
                     + block_warnings(blocks))
+        if blocks_mode == "filtered":
+            warnings.append(
+                "原始碎片超过 %d 段，动作表已剔除抖动（原始采样仍完整保留）"
+                % MAX_BLOCKS)
+        seg = seg_meta(seg_warn, keep_short=(blocks_mode == "full"))
+        seg["blocks_mode"] = blocks_mode
         return {
             "version": 1,
             "name": self.name,
@@ -748,7 +809,8 @@ class TeleopRecorder:
             "raw": [[round(float(r[0]), 3), int(r[1]), round(float(r[2]), 1)]
                     for r in runs],
             "blocks": blocks,
-            "seg": seg_meta(seg_warn),
+            "drop_jitter": True,
+            "seg": seg,
             "events": list(self.events),
             "warnings": warnings,
             "meta": dict(self._meta),
@@ -815,7 +877,7 @@ class ReplayPlayer:
 
     def start(self, blocks, from_i=1, to_i=None, time_scale=1.0,
               on_block="pause", beat_timeout=3.0, include_first_gap=False,
-              name=""):
+              name="", forced=False):
         steps, total, move_total, gap_total, fi, ti, scale = build_timeline(
             blocks, from_i, to_i, time_scale, include_first_gap)
         if total > self.max_sec + 1e-6:
@@ -835,6 +897,7 @@ class ReplayPlayer:
             self._total = total
             self._from = fi
             self._to = ti
+            # 段号沿用完整动作表的下标，剔除抖动不会让「第 5/12 段」错位。
             self._block_total = ti - fi + 1
             self._scale = scale
             self._include_gap = bool(include_first_gap)
@@ -868,10 +931,12 @@ class ReplayPlayer:
                 "progress": 0.0,
                 "on_block": on_block,
                 "beat_timeout": round(beat, 1),
+                "forced": bool(forced),
             }
-            self._log_msg("开始：第 %d–%d 段，共 %.1fs，遇障=%s，断线=%s"
+            self._log_msg("开始：第 %d–%d 段，共 %.1fs，遇障=%s，断线=%s%s"
                           % (fi, ti, total, on_block,
-                             ("关闭" if beat <= 0 else "%.0fs" % beat)))
+                             ("关闭" if beat <= 0 else "%.0fs" % beat),
+                             "（已跳过预检）" if forced else ""))
             self.thread = threading.Thread(target=self._run, daemon=True)
             self.thread.start()
         return {"name": str(name or ""),
@@ -1019,7 +1084,7 @@ class ReplayPlayer:
             keys = ("running", "state", "reason", "name", "from", "to",
                     "block", "block_total", "elapsed", "total", "progress",
                     "on_block", "beat_timeout", "last_beat_age", "phase",
-                    "speed", "steer")
+                    "speed", "steer", "forced")
             return {k: st.get(k) for k in keys}
         return st
 

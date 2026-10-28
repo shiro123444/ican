@@ -80,8 +80,18 @@ class FakeBridge:
         self.steer_trim = float(deg)
         return self.steer_trim
 
-    def set_safety(self, on, src=None):
+    _lease = 300.0
+
+    def set_safety(self, on, src=None, lease_sec=None):
         self.safety = bool(on)
+        if lease_sec is not None:
+            self._lease = float(lease_sec)
+
+    def lock_state(self):
+        return {"safety": self.safety, "latched": False, "capped": False,
+                "move_seconds": 0.0, "since_last_cmd": 0.0,
+                "lease_sec": self._lease,
+                "lease_left": (self._lease if not self.safety else None)}
 
     # ---- 回放脚本 ----
     def begin_script(self):
@@ -129,8 +139,19 @@ class FakeBridge:
     def _car_ang(self, a):
         return a
 
+    scan_net = (0, 2.0)
+    scan_min = None
+
+    def _snap(self):
+        return None
+
+    def _sector_min(self, center, half, snap=None):
+        return self.scan_min
+
     def _sector_net(self, center, half, dist, snap=None):
-        return 0, 2.0
+        if callable(self.scan_net):
+            return self.scan_net(center, half)
+        return self.scan_net
 
 
 def call(path, method="GET", body=None, raw=False):
@@ -248,6 +269,85 @@ def main():
         ok(abs(r["total"] - 1.2) < 0.01, "预检总时长 %.2f" % r["total"])
         ok(len(r.get("steps") or []) == 3, "预检应返回 steps：%s" % r.get("steps"))
         ok(r.get("hw_checked") is True, "预检应标记硬件已检查")
+
+        # 2b. 避障关掉后不能再拿 0.45m 硬拦；无回波不能显示成 0.00m 有东西。
+        def fake_scan(center, half):
+            # 窄锥（正前方）清空，大扇区（±35°）扫到车侧/地面
+            return (5, 0.28) if half > 22 else (0, 2.09)
+
+        bridge.scan_net = fake_scan
+        st, r = call("/api/replay/preflight?name=" + urllib.parse.quote(rec_name) +
+                     "&from=1&to=2")
+        ok(r["hw_ok"] is False and "立刻暂停" in r["hw_msg"],
+           "避障开且大扇区有回波应拦：%s" % r["hw_msg"])
+        ok(r["hw"]["front"] >= 2.0 and r["hw"]["front_wide"] < 0.45,
+           "窄锥/大扇区应分开：%s" % r["hw"])
+
+        bridge.guard = False
+        st, r = call("/api/replay/preflight?name=" + urllib.parse.quote(rec_name) +
+                     "&from=1&to=2")
+        ok(r["hw_ok"] is True, "避障关时 0.45m 不应硬拦：%s %s" % (r["hw_msg"], r["hw"]))
+        ok(any("避障已关" in str(w) for w in r["warnings"]),
+           "应提示避障已关：%s" % r["warnings"])
+        bridge.guard = True
+
+        bridge.scan_net = (0, None)
+        st, r = call("/api/replay/preflight?name=" + urllib.parse.quote(rec_name) +
+                     "&from=1&to=2")
+        ok(r["hw_ok"] is True and r["hw"].get("front") is None,
+           "无回波不应显示 0.00m：%s" % r["hw"])
+        ok(not any("0.00 m 有东西" in str(w) for w in r["warnings"]),
+           "无回波不应报 0.00 有东西：%s" % r["warnings"])
+        bridge.scan_net = (0, 2.0)
+
+        # 2c. 剔除抖动是「回放时」的过滤器，不改动作表。
+        sblocks = [
+            {"speed": 60, "steer": 0, "dur": 0.05, "gap": 0.3},
+            {"speed": 60, "steer": 0, "dur": 0.5, "gap": 0.3},
+        ]
+        st, r = call("/api/replay/plan?from=1&to=2&drop_jitter=1", "POST",
+                     {"blocks": sblocks})
+        ok(st == 200 and r["skipped"] == 1 and r["blocks"] == 1,
+           "剔除抖动应跳过短块：%s" % r)
+        ok(all(s.get("block") != 1 for s in r["steps"]),
+           "短块不应进 steps：%s" % r["steps"])
+        ok(abs(r["total"] - 0.5) < 0.01, "剔除后总时长 %.2f" % r["total"])
+        st, r0 = call("/api/replay/plan?from=1&to=2&drop_jitter=0", "POST",
+                      {"blocks": sblocks})
+        ok(r0["skipped"] == 0 and r0["blocks"] == 2,
+           "关掉剔除应保留短块：%s" % r0)
+        ok(abs(r0["total"] - 0.85) < 0.02, "不剔除总时长 %.2f" % r0["total"])
+
+        st, r = call("/api/recording/prefs?name=" + urllib.parse.quote(rec_name) +
+                     "&drop_jitter=0", "POST")
+        ok(st == 200 and r["drop_jitter"] is False, "prefs 关掉剔除：%s" % r)
+        st, r = call("/api/recording?name=" + urllib.parse.quote(rec_name))
+        ok(r["recording"]["drop_jitter"] is False
+           and len(r["recording"]["blocks"]) == 2,
+           "prefs 不应改动作表：%s" % r["recording"].get("blocks"))
+        call("/api/recording/prefs?name=" + urllib.parse.quote(rec_name) +
+             "&drop_jitter=1", "POST")
+
+        # 2d. 预检不是强制的：硬件没过时 force=1 可以显式跳过。
+        bridge.scan_net = (3, 0.2)
+        st, r = call("/api/replay/preflight?name=" + urllib.parse.quote(rec_name) +
+                     "&from=1&to=2")
+        ok(r["hw_ok"] is False and r["can_force"] is True,
+           "预检应允许强制：%s" % r)
+        st, r = call("/api/replay/start?name=" + urllib.parse.quote(rec_name) +
+                     "&from=1&to=2&scale=1&beat=0&on_block=abort&force=1", "POST")
+        ok(st == 200 and r["ok"], "force 应允许启动：%s %s" % (st, r))
+        ok((r.get("preflight") or {}).get("forced") is True, "启动应标记已跳过预检")
+        ok(wait_until(lambda: not W.REPLAY.running(), 5.0), "强制回放应结束")
+        bridge.scan_net = (0, 2.0)
+
+        # 2e. 安全锁解锁有效期（服务端记录 lease，到点自动上锁在 RosBridge 里执行）
+        st, r = call("/api/safety?on=0&lease=60", "POST")
+        ok(st == 200 and r["ok"] and r["safety"] is False, "安全锁解锁：%s" % r)
+        ok(r.get("lease_sec") == 60 and abs((r.get("lease_left") or 0) - 60) < 2,
+           "解锁有效期：%s" % r)
+        st, r = call("/api/safety?on=1", "POST")
+        ok(st == 200 and r["safety"] is True, "安全锁重新上锁：%s" % r)
 
         # 3. 整体回放（beat=0 关闭断线心跳，避免测试里没有 beat）
         st, r = call("/api/replay/start?name=" + urllib.parse.quote(rec_name) +

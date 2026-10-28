@@ -816,6 +816,8 @@ class RosBridge:
         self.safety = True           # 安全锁：前端可关
         self._safety_off_t = 0.0     # 安全锁被关闭的时刻（0 = 现在是开着的）
         self._safety_src = None      # 是谁关的（IP），方便事后追
+        self._safety_until = 0.0     # 解锁有效期到点（0 = 永久/未设）
+        self._safety_lease = 300.0   # 上次选择的解锁时长（秒，0=永久）
         self._lock = threading.Lock()
         self._map = None       # dict
         self._scan = None      # dict
@@ -1424,6 +1426,11 @@ class RosBridge:
                 "off_for": (round(time.monotonic() - self._safety_off_t, 1)
                             if self._safety_off_t else 0.0),
                 "off_src": self._safety_src,
+                "lease_sec": round(self._safety_lease, 1),
+                "lease_left": (round(max(0.0, self._safety_until
+                                           - time.monotonic()), 1)
+                               if (not self.safety and self._safety_until)
+                               else None),
                 "lin": self._lin,
                 "ang": self._ang,
                 "since_last_cmd": round(time.monotonic() - self._last_cmd, 3),
@@ -1469,6 +1476,20 @@ class RosBridge:
             cmd_lin, cmd_ang = self._lin, self._ang
             lin, ang = self._lin, self._ang
             start = self._move_start
+            # 解锁有效期到点：自动重新上锁并回中（比“一直关着”安全）。
+            if (not self.safety and self._safety_until
+                    and now >= self._safety_until):
+                self.safety = True
+                self._safety_until = 0.0
+                self._safety_off_t = 0.0
+                self._safety_src = None
+                self._capped = False
+                self._latched = True
+                self._lin, self._ang = 1500.0, 90.0
+                self._move_start = 0.0
+                self._last_cmd = now
+                self._pub_until = now + 0.25
+                print("[safety] 解锁有效期到点，已自动重新上锁并回中", flush=True)
             # 安全网：安全锁被人为关掉后（例如体检脚本中途被打断），只要"关着的
             # 时间够久"且"最近没人操作"，就自动重新锁上，不让它悄悄一直关着。
             if (not self.safety and self._safety_off_t
@@ -1476,6 +1497,7 @@ class RosBridge:
                     and now - self._last_cmd > 60.0):
                 self.safety = True
                 self._safety_off_t = 0.0
+                self._safety_until = 0.0
                 self._safety_src = None
                 self._capped = False
                 self._latched = False
@@ -1760,19 +1782,30 @@ class RosBridge:
                             % (st.get("score"), st.get("thr")))}
         return None
 
-    def set_safety(self, on, src=None):
+    def set_safety(self, on, src=None, lease_sec=None):
         with self._lock:
+            now = time.monotonic()
             self.safety = bool(on)
             self._capped = False
             self._latched = False
             if on:
                 self._safety_off_t = 0.0
+                self._safety_until = 0.0
                 self._safety_src = None
                 self._move_start = 0.0
-            elif not self._safety_off_t:
-                # 记住"从什么时刻起被关掉"，用于前端提示 + 空闲自动回锁
-                self._safety_off_t = time.monotonic()
-                self._safety_src = src
+            else:
+                if lease_sec is not None:
+                    try:
+                        lease = float(lease_sec)
+                    except (TypeError, ValueError):
+                        lease = self._safety_lease
+                    self._safety_lease = max(0.0, min(86400.0, lease))
+                self._safety_until = (now + self._safety_lease
+                                      if self._safety_lease > 0 else 0.0)
+                if not self._safety_off_t:
+                    # 记住"从什么时刻起被关掉"，用于前端提示 + 空闲自动回锁
+                    self._safety_off_t = now
+                    self._safety_src = src
 
     def subscribers(self):
         try:
@@ -2687,6 +2720,7 @@ def list_recording_docs():
             item["notes"] = doc.get("notes", "")
             item["edited"] = bool(doc.get("edited"))
             item["edited_duration"] = doc.get("edited_duration")
+            item["drop_jitter"] = bool(doc.get("drop_jitter", True))
             item["seg"] = doc.get("seg") if isinstance(doc.get("seg"), dict) else None
             item["warnings"] = list(doc.get("warnings") or [])[:6]
         except (OSError, ValueError) as exc:
@@ -2745,14 +2779,22 @@ def _replay_timeline(q, raw_blocks):
         scale = 1.0
     include_gap = str(q.get("include_gap", "0")).lower() in (
         "1", "true", "yes", "on")
+    drop_jitter = str(q.get("drop_jitter", "1")).strip().lower() not in (
+        "0", "false", "no", "off")
+    # 「剔除抖动」是回放时的过滤器，不改动作表：只给短块打 _skip，
+    # 这样关掉开关能立刻用同一份数据再跑，编辑也不会丢。
+    run_blocks = (TR.filter_jitter(blocks) if drop_jitter
+                  else [dict(b) for b in blocks])
     try:
-        summ = TR.timeline_summary(blocks, fi, ti, scale, include_gap)
+        summ = TR.timeline_summary(run_blocks, fi, ti, scale, include_gap)
     except Exception as exc:  # noqa: BLE001
         out["msg"] = str(exc)
         return out, blocks
     out.update({
         "from": summ["from"], "to": summ["to"],
         "blocks": summ["blocks"], "block_count": len(blocks),
+        "drop_jitter": drop_jitter,
+        "skipped": sum(1 for b in run_blocks if b.get("_skip")),
         "total": summ["total"], "move_total": summ["move_total"],
         "gap_total": summ["gap_total"], "scale": summ["scale"],
         "include_first_gap": summ["include_first_gap"],
@@ -2763,7 +2805,11 @@ def _replay_timeline(q, raw_blocks):
         "warnings": list(vwarn) + list(summ["warnings"]),
         "steps": summ["steps"],
     })
-    if out["total"] > out["max_sec"] + 1e-6:
+    if out["skipped"] and out["skipped"] >= len(run_blocks):
+        out["doc_ok"] = False
+        out["msg"] = ("剔除抖动后没有可执行动作 —— 关掉「剔除抖动」再跑，"
+                      "或检查动作表")
+    elif out["total"] > out["max_sec"] + 1e-6:
         out["doc_ok"] = False
         out["over_limit"] = True
         out["msg"] = ("总时长 %.1fs 超过上限 %.0fs —— 用「从第 A 段到第 B 段」局部运行"
@@ -2806,7 +2852,7 @@ def replay_preflight(q, br):
     out["safety"] = bool(getattr(br, "safety", False))
     if out["safety"]:
         out["warnings"].append(
-            "安全锁对回放不生效（回放有自己的总时长上限）；避障/急停仍然有效")
+            "安全锁对回放不生效（回放有自己的总时长上限）；急停仍然有效")
     if not out["steps"] and not out["doc_ok"]:
         # 校验失败/空表：不用再查硬件，直接给原因
         return out
@@ -2838,27 +2884,100 @@ def replay_preflight(q, br):
                 # 第一段有速度的动作决定看车头还是车尾
                 fwd = True
                 for b in blocks[out["from"] - 1:out["to"]]:
+                    if b.get("_skip"):
+                        continue
                     if abs(int(b.get("speed", 0))) > 1:
                         fwd = int(b["speed"]) > 0
                         break
                 try:
-                    half = float(getattr(br, "guard_angle", 25.0) or 25.0)
-                    _, near = br._sector_net(br._car_ang(0.0 if fwd else 180.0),
-                                             half, 9.9)
+                    snap = br._snap()
+                    guard_on = bool(getattr(br, "guard", True))
+                    guard_dist = float(getattr(br, "guard_dist", 0.8) or 0.8)
+                    guard_half = float(getattr(br, "guard_angle", 25.0) or 25.0)
+                    min_pts = int(getattr(br, "guard_min_points", 2) or 2)
+                    # 避障用的是 ±guard_angle 的大扇区，边界会扫到车侧/地面；
+                    # 预检判断"正前方通路"只用一个窄锥，避免把旁边 0.5m 的
+                    # 回波算成"车头 0.2m 有东西"。
+                    path_half = max(8.0, min(20.0, guard_half))
+                    center = br._car_ang(0.0 if fwd else 180.0)
+                    hits, near = br._sector_net(center, path_half, 9.9, snap)
+                    wide_hits, wide_near = br._sector_net(
+                        center, guard_half, 9.9, snap)
+                    raw_min = br._sector_min(center, path_half, snap)
                 except Exception:  # noqa: BLE001
-                    near = None
-                hw["check_dir"] = "前" if fwd else "后"
+                    snap = None
+                    guard_on = False
+                    guard_dist, guard_half = 0.8, 25.0
+                    path_half, hits, wide_hits = 20.0, 0, 0
+                    near = wide_near = None
+                    raw_min = None
+                    min_pts = 2
+                dirn = "前" if fwd else "后"
+                try:
+                    off_side = float((getattr(br, "off", {}) or {}).get(
+                        "front" if fwd else "rear", 0.0) or 0.0)
+                except Exception:  # noqa: BLE001
+                    off_side = 0.0
+                hw["check_dir"] = dirn
+                hw["check_deg"] = round(path_half, 1)
+                hw["guard"] = guard_on
+                hw["guard_deg"] = round(guard_half, 1)
+                hw["guard_dist"] = round(guard_dist, 2)
                 hw["front"] = round(near, 2) if near is not None else None
-                if near is not None and near < 0.45:
+                hw["front_raw"] = round(raw_min[0], 2) if raw_min else None
+                hw["front_angle"] = round(raw_min[1], 1) if raw_min else None
+                hw["front_hits"] = hits
+                hw["front_wide"] = (round(wide_near, 2)
+                                    if wide_near is not None else None)
+                hw["front_wide_hits"] = wide_hits
+
+                if near is None:
+                    # 窄锥里没有回波 = 这段路至少 6m 没东西（或激光照空），
+                    # 不能再显示成 0.00m 把车拦死。
+                    out["warnings"].append(
+                        "%s方 ±%.0f° 内没有回波（按无遮挡处理）"
+                        % (dirn, path_half))
+                elif near <= 0.02:
+                    raw_txt = ("%.2f" % raw_min[0]) if raw_min else "—"
+                    out["warnings"].append(
+                        "%s方最近净距 0.00 m（原始 %s m）：回波落在安装偏置 %.2f m 内，"
+                        "可能是地面/车身反光，不一定是真障碍"
+                        % (dirn, raw_txt, off_side))
+                    if guard_on:
+                        hw_ok = False
+                        hw_msg = ("%s方最近净距 0.00 m（原始 %s m，在 %.2f m 安装偏置内）"
+                                  "—— 先把车挪开或换个方向；确认是地面反光可关掉避障再跑"
+                                  % (dirn, raw_txt, off_side))
+                elif near < 0.45:
+                    if guard_on:
+                        hw_ok = False
+                        hw_msg = ("%s方 %.2f m 有东西（±%.0f°，%d 个回波点，<0.45 m）"
+                                  "—— 先把车挪开或换个方向"
+                                  % (dirn, near, path_half, hits))
+                    else:
+                        out["warnings"].append(
+                            "%s方 %.2f m 有回波（±%.0f°，%d 点），但避障已关："
+                            "回放不会自动停，确认安全再跑"
+                            % (dirn, near, path_half, hits))
+
+                if (guard_on and hw_ok and wide_near is not None
+                        and wide_hits >= min_pts and wide_near < guard_dist):
+                    # 和回放中的 path_blocked 用同一套判据：这样预检说能跑，
+                    # 回放就不会一启动又被自己的避障立刻暂停。
                     hw_ok = False
-                    hw_msg = ("%s方 %.2f m 有东西（<0.45 m）—— 先把车挪开或换个方向"
-                              % (hw["check_dir"], near))
-                elif (near is not None
-                      and near < float(getattr(br, "guard_dist", 0.8) or 0.8)):
+                    hw_msg = ("%s方 ±%.0f° 有 %d 个回波在 %.2f m 内（最近净距 %.2f m），"
+                              "但正前方窄锥是通的 —— 避障开着会立刻暂停；"
+                              "确认这些回波在车侧/地面，可在「高级 → 前方避障」"
+                              "关掉避障或把角度调小"
+                              % (dirn, guard_half, wide_hits, guard_dist,
+                                 wide_near))
+                elif near is not None and near < guard_dist:
                     out["warnings"].append(
                         "%s方 %.2f m 在避障阈值 %.2f m 内，回放会立刻暂停"
-                        % (hw["check_dir"], near,
-                           float(getattr(br, "guard_dist", 0.8) or 0.8)))
+                        % (dirn, near, guard_dist))
+                if not guard_on:
+                    out["warnings"].append(
+                        "避障已关：回放遇到障碍不会自己停，预检只做提示、不拦运行")
 
     conflicts = motion_conflicts()
     if FOLLOW is not None:
@@ -2896,6 +3015,8 @@ def replay_preflight(q, br):
     out["hw_ok"] = hw_ok
     out["hw_msg"] = hw_msg
     out["hw_checked"] = True
+    out["can_force"] = bool(out["doc_ok"] and not conflicts
+                            and not hw_ok)
     out["ok"] = bool(out["doc_ok"] and hw_ok)
     if out["ok"]:
         out["msg"] = "可以回放"
@@ -5899,6 +6020,63 @@ def make_handler(camera, bridge):
                 return self._json({"ok": True, "name": name, "blocks": blocks,
                                    "warnings": list(doc.get("warnings") or []),
                                    "duration": doc["edited_duration"]})
+            if path == "/api/recording/prefs":
+                # 「剔除抖动」只是回放时的偏好：不动 blocks，也不重新分段。
+                # 只有老录制（动作表本来就是过滤过的）在关掉剔除时才补全一次。
+                if TR is None:
+                    return self._json({"ok": False, "msg": TR_ERROR or "录制模块不可用"}, 503)
+                if REPLAY is not None and REPLAY.running():
+                    return self._json({"ok": False, "msg": "回放中不能改"}, 409)
+                q = self._q()
+                name = sanitize_recording_name(q.get("name"))
+                try:
+                    doc = load_recording_doc(name)
+                except FileNotFoundError:
+                    return self._json({"ok": False, "msg": "没有这个录制"}, 404)
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": str(exc)}, 409)
+                seg = doc.get("seg") if isinstance(doc.get("seg"), dict) else {}
+                if "drop_jitter" in q:
+                    drop = q["drop_jitter"] not in ("0", "false", "off", "no")
+                    doc["drop_jitter"] = drop
+                    seg["drop_jitter"] = drop
+                    legacy = (not drop and doc.get("raw")
+                              and seg.get("blocks_mode") != "full"
+                              and not seg.get("custom"))
+                    if legacy:
+                        try:
+                            full, _fw = TR.segment(doc["raw"], min_action=0.0,
+                                                   min_pause=0.0)
+                        except Exception as exc:  # noqa: BLE001
+                            return self._json({"ok": False, "msg": str(exc)}, 409)
+                        if full and len(full) <= TR.MAX_BLOCKS:
+                            doc["blocks"] = full
+                            seg["blocks_mode"] = "full"
+                            seg["keep_short"] = True
+                            seg["glitch"] = 0
+                            seg["short_pause"] = 0
+                            doc["edited_duration"] = TR.blocks_total(
+                                full, include_first_gap=False)
+                            old = [str(w) for w in (doc.get("warnings") or [])
+                                   if not TR.is_stale_warning(w)]
+                            doc["warnings"] = (old
+                                               + TR.block_warnings(full))
+                    elif legacy:
+                        seg["note"] = ("动作表是手动编辑过的，切到「不剔除」"
+                                       "也不会恢复原始抖动；需要恢复请点"
+                                       "「从原始采样重建」")
+                    doc["seg"] = seg
+                if "notes" in q:
+                    doc["notes"] = str(q["notes"])[:2000]
+                save_recording_doc(doc)
+                return self._json({
+                    "ok": True, "name": doc.get("name") or name,
+                    "drop_jitter": bool(doc.get("drop_jitter", True)),
+                    "blocks": doc.get("blocks") or [],
+                    "seg": doc.get("seg"),
+                    "warnings": list(doc.get("warnings") or []),
+                    "duration": doc.get("edited_duration"),
+                })
             if path == "/api/recording/resegment":
                 if TR is None:
                     return self._json({"ok": False, "msg": TR_ERROR or "录制模块不可用"}, 503)
@@ -5942,6 +6120,8 @@ def make_handler(camera, bridge):
                                  % (len(blocks), TR.MAX_BLOCKS))}, 409)
                 doc["blocks"] = blocks
                 doc["seg"] = TR.seg_meta(seg_warn, keep)
+                doc["seg"]["blocks_mode"] = "full" if keep else "filtered"
+                doc.setdefault("drop_jitter", True)
                 doc["edited"] = False
                 doc["resegmented_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
                 doc["edited_duration"] = TR.blocks_total(blocks,
@@ -6002,24 +6182,41 @@ def make_handler(camera, bridge):
                 p = replay_preflight(q, bridge)
                 if dry:
                     return self._json({**p, "ok": p["doc_ok"], "dry": True})
+                forced = False
                 if not p["ok"]:
-                    return self._json({"ok": False, "msg": p["msg"], "preflight": p}, 409)
+                    # 预检不是强制的：硬件检查没过时允许显式 force=1 跳过，
+                    # 但动作表本身坏了/有程序抢底盘仍然拒绝。
+                    if (q.get("force", "0") == "1" and p.get("doc_ok")
+                            and not p.get("conflicts")):
+                        forced = True
+                        p["forced"] = True
+                        p["warnings"].append(
+                            "已跳过硬件预检（%s）—— 由操作者确认过风险"
+                            % (p.get("hw_msg") or p.get("msg") or "未知"))
+                        p["msg"] = "已跳过预检：" + (p.get("hw_msg") or "")
+                    else:
+                        return self._json({"ok": False, "msg": p["msg"],
+                                           "preflight": p}, 409)
                 try:
                     doc = load_recording_doc(q.get("name", ""))
                     blocks, _w, err = TR.validate_blocks(doc.get("blocks") or [])
                     if err:
                         raise ValueError(err)
+                    if p.get("drop_jitter"):
+                        blocks = TR.filter_jitter(blocks)
                     summary = REPLAY.start(
                         blocks, p["from"], p["to"], p["scale"],
                         q.get("on_block", "pause"), q.get("beat", "3"),
-                        q.get("include_gap") == "1", name=doc.get("name") or "")
+                        q.get("include_gap") == "1", name=doc.get("name") or "",
+                        forced=forced)
                 except Exception as exc:  # noqa: BLE001
                     return self._json({"ok": False, "msg": str(exc)}, 409)
-                print("[replay] 启动：%s 第 %d-%d 段 %.1fs（遇障=%s 断线=%s）"
+                print("[replay] 启动：%s 第 %d-%d 段 %.1fs（遇障=%s 断线=%s%s）"
                       % (doc.get("name"), p["from"], p["to"], summary["total"],
                          summary["on_block"],
                          ("关" if summary["beat_timeout"] <= 0
-                          else "%.0fs" % summary["beat_timeout"])), flush=True)
+                          else "%.0fs" % summary["beat_timeout"]),
+                         "，已跳过预检" if forced else ""), flush=True)
                 return self._json({"ok": True, "preflight": p, **summary})
             if path == "/api/replay/stop":
                 if REPLAY is None:
@@ -6476,12 +6673,28 @@ def make_handler(camera, bridge):
                     return self._json({"ok": True, "steer_trim": bridge.set_trim(deg)})
                 return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
             if path == "/api/safety":
-                on = self._q().get("on", "1") not in ("0", "false", "off")
+                q = self._q()
+                on = q.get("on", "1") not in ("0", "false", "off")
+                lease = None
+                if "lease" in q:
+                    try:
+                        lease = float(q["lease"])
+                    except (TypeError, ValueError):
+                        lease = None
                 if bridge and bridge.available:
-                    bridge.set_safety(on, self.client_address[0])
-                    print(f"[safety] 安全锁 -> {'开' if on else '关'}（来自 {self.client_address[0]}）",
+                    bridge.set_safety(on, self.client_address[0], lease_sec=lease)
+                    try:
+                        lk = bridge.lock_state()
+                    except Exception:  # noqa: BLE001
+                        lk = {}
+                    print(f"[safety] 安全锁 -> {'开' if on else '关'}"
+                          + ("" if on or not lease else "（%d 分钟后自动上锁）"
+                             % int(lease // 60))
+                          + f"（来自 {self.client_address[0]}）",
                           flush=True)
-                    return self._json({"ok": True, "safety": on})
+                    return self._json({"ok": True, "safety": on,
+                                       "lease_left": lk.get("lease_left"),
+                                       "lease_sec": lk.get("lease_sec")})
                 return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
             if path == "/api/jog":
                 r = self._gate(True, "点动")

@@ -201,6 +201,25 @@ def test_timeline():
     ok(any("死区" in w for w in s2["warnings"]), "死区警告")
 
 
+def test_filter_jitter():
+    blocks = [
+        {"id": 1, "speed": 60, "steer": 0, "dur": 0.05, "gap": 0.5},
+        {"id": 2, "speed": 60, "steer": 0, "dur": 0.5, "gap": 0.1},
+        {"id": 3, "speed": 0, "steer": 0, "dur": 0.4, "gap": 0.3},
+    ]
+    out = TR.filter_jitter(blocks)
+    ok("_skip" not in blocks[0], "过滤不能改原动作表")
+    ok(out[0].get("_skip") is True, "短动作应标记跳过")
+    ok(out[1]["gap"] == 0.0, "短停顿归零")
+    ok(close(out[2]["gap"], 0.3), "长停顿保留")
+    steps, total, move, gap, _, _, _ = TR.build_timeline(
+        out, 1, 3, 1.0, include_first_gap=False)
+    ok(not any(s.get("block") == 1 for s in steps), "跳过的块不应进时间线")
+    ok(close(total, 1.2), "过滤后总时长 %.2f" % total)
+    s = TR.timeline_summary(out, 1, 3)
+    ok(s["blocks"] == 2, "摘要只数实际执行的段：%s" % s)
+
+
 def test_recorder_autosave():
     rec = TR.TeleopRecorder(max_sec=0.5)
     t0 = 200.0
@@ -243,8 +262,10 @@ def test_recorder():
     ok(close(doc["blocks"][1]["gap"], 0.4, 0.1),
        "录制停顿 %.2f" % doc["blocks"][1]["gap"])
     ok(close(doc["duration"], 2.0, 0.1), "录制总时长 %.2f" % doc["duration"])
-    ok(doc.get("seg") and doc["seg"]["keep_short"] is False,
-       "录制应带默认分段状态：%s" % doc.get("seg"))
+    ok(doc.get("seg") and doc["seg"].get("blocks_mode") == "full"
+       and doc["seg"]["keep_short"] is True,
+       "录制应保存完整动作表（抖动留到回放再决定）：%s" % doc.get("seg"))
+    ok(doc.get("drop_jitter") is True, "新录制默认回放剔除抖动")
     ok(rec.status()["running"] is False, "录制应停止")
 
 
@@ -397,6 +418,7 @@ def main():
         test_segment_long_and_gap,
         test_validate_blocks,
         test_timeline,
+        test_filter_jitter,
         test_recorder_autosave,
         test_recorder,
         test_player_done,
