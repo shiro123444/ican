@@ -95,6 +95,15 @@ def make_surface_dt(data, w, h):
     return d
 
 
+def wrap(a):
+    """角度归一化到 (-pi, pi]。"""
+    while a > math.pi:
+        a -= 2 * math.pi
+    while a < -math.pi:
+        a += 2 * math.pi
+    return a
+
+
 class Matcher:
     def __init__(self, pgm_path, yaml_path):
         self.w, self.h, self.data = read_pgm(pgm_path)
@@ -152,6 +161,81 @@ class Matcher:
                         if sc < best[3] - 1e-9:
                             best = (x, y, yaw, sc, gd)
         return best
+
+    # ------------------------------------------------------------ 全局重定位
+    def free_cells(self, step_m=0.25, clearance=1):
+        """地图里可用作候选位姿的自由格（按 step_m 抽稀）。
+
+        clearance=1 要求 3x3 邻域都是自由格，避免候选点贴着墙/在膨胀区里。
+        返回世界坐标 (x, y) 列表。
+        """
+        res, w, h = self.res, self.w, self.h
+        ox, oy = self.origin[0], self.origin[1]
+        data = self.data
+        step = max(1, int(round(step_m / res)))
+        c = max(0, int(clearance))
+        out = []
+        for row in range(c, h - c, step):
+            base = row * w
+            for col in range(c, w - c, step):
+                if data[base + col] != 254:
+                    continue
+                ok = True
+                for dr in range(-c, c + 1):
+                    b2 = base + dr * w
+                    for dc in range(-c, c + 1):
+                        if data[b2 + col + dc] != 254:
+                            ok = False
+                            break
+                    if not ok:
+                        break
+                if ok:
+                    out.append((ox + col * res, oy + (h - row) * res))
+        return out
+
+    def global_match(self, pts, yaw_step=math.radians(15), step_m=0.20, top=6,
+                     coarse_pts=24, refine_xy=0.22, refine_yaw=0.24, clearance=1):
+        """全图重定位：所有自由格 × 全 360° 朝向粗搜，取前 top 个精修。
+
+        返回 [(x, y, yaw, score, good), ...]，按 score 升序（第一个最好）。
+        第二个通常是「次优解」，用来看这次重定位是不是有歧义
+        （赛道对称/长走廊里可能出现两个几乎一样好的位置）。
+        """
+        sub = thin(pts, coarse_pts)
+        n_yaw = max(4, int(round(2 * math.pi / yaw_step)))
+        cands = []
+        for (x, y) in self.free_cells(step_m, clearance):
+            for k in range(n_yaw):
+                yaw = -math.pi + k * (2 * math.pi / n_yaw)
+                sc, gd = self.score(sub, x, y, yaw)
+                cands.append((sc, gd, x, y, yaw))
+        if not cands:
+            return []
+        cands.sort(key=lambda t: t[0])
+
+        # 非极大抑制：位置 >0.6 m 或朝向差 >40° 才算另一个候选
+        seeds = []
+        for c in cands:
+            if len(seeds) >= top:
+                break
+            if any(math.hypot(c[2] - s[2], c[3] - s[3]) < 0.6
+                   and abs(wrap(c[4] - s[4])) < math.radians(40) for s in seeds):
+                continue
+            seeds.append(c)
+
+        refined = []
+        for _sc, _gd, x, y, yaw in seeds:
+            r = self.match(pts, (x, y, yaw), span_xy=refine_xy,
+                           span_yaw=refine_yaw, step_xy=0.05, step_yaw=0.04)
+            refined.append(r)
+        refined.sort(key=lambda t: t[3])
+        # 最后再用正常的小窗口收一次，精度到 ~1.5 cm
+        if refined:
+            bx, by, bw, _bs, _bg = refined[0]
+            refined[0] = self.match(pts, (bx, by, bw), span_xy=0.08,
+                                    span_yaw=0.06, step_xy=0.02, step_yaw=0.02)
+            refined.sort(key=lambda t: t[3])
+        return refined
 
 
 def thin(pts, n=110):
