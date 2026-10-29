@@ -61,6 +61,15 @@ except Exception as _pe_exc:  # noqa: BLE001
     PRESETS_ERROR = str(_pe_exc)
     print(f"[preset] preset_apply.py 不可用，参数预设关闭：{PRESETS_ERROR}", flush=True)
 
+try:
+    # Nav2 单边转向补偿（纯函数）。文件在 racecar_web.py 同目录。
+    import nav_steer_comp as NSC
+    NSC_ERROR = None
+except Exception as _ns_exc:  # noqa: BLE001
+    NSC = None
+    NSC_ERROR = str(_ns_exc)
+    print(f"[navcomp] nav_steer_comp.py 不可用，转向补偿关闭：{NSC_ERROR}", flush=True)
+
 try:                     # POSIX only：车上是 Linux，PC 上只做语法检查
     import fcntl
     import pty
@@ -75,7 +84,7 @@ except ImportError:      # pragma: no cover - Windows 上跑不到
 # ---------------------------------------------------------------------------
 # 全局配置（main 里填充）
 # ---------------------------------------------------------------------------
-UI_VERSION = 6          # 6=动作库/草稿时间线；5=地图页建图/存图；4=遥控动作录制/回放；3=/api/sys /api/top
+UI_VERSION = 7          # 7=运行开关持久化/有效期；6=动作库/草稿时间线；5=地图页建图/存图；4=遥控动作录制/回放；3=/api/sys /api/top
 
 CONFIG = {
     "workspace": os.path.expanduser("~/racecar"),
@@ -117,8 +126,583 @@ CONFIG = {
 # 录制器 / 回放器在 main() 里创建；_tick 会读它们
 REC = None
 REPLAY = None
+BRIDGE = None      # main() 里填充；给不经过 HTTP handler 的开关恢复逻辑用
 
 IS_POSIX = hasattr(os, "setsid")
+
+# ---- 左 / 右舵单边上限（遥控与回放共用；Nav2 不走这里） ----
+# 单位：偏离中位 90° 的角度。实测机械量程 PWM 1089..1911（约 ±36°），
+# 2026-10-28 现场发现 36° 满舵会顶死/过中点、回不了正，所以默认收到 26°
+# （PWM 1789/1211，留约 44 PWM 余量）。需要更大转角再手动加，但不建议超过 28。
+STEER_LIMITS = {"left": 26.0, "right": 26.0, "saved": False,
+                "lock": threading.Lock()}
+
+
+def _steer_limits_file():
+    return os.path.join(CONFIG.get("workspace", "."), "steer_limits.json")
+
+
+def load_steer_limits():
+    """启动时读 steer_limits.json；没有文件就保持默认 36/36。"""
+    try:
+        with open(_steer_limits_file(), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        left = max(5.0, min(45.0, float(d.get("left", 26.0))))
+        right = max(5.0, min(45.0, float(d.get("right", 26.0))))
+    except Exception:  # noqa: BLE001
+        return
+    with STEER_LIMITS["lock"]:
+        STEER_LIMITS["left"], STEER_LIMITS["right"] = left, right
+        STEER_LIMITS["saved"] = True
+    print(f"[steer] 左右上限已载入：左 {left:.1f}° / 右 {right:.1f}°", flush=True)
+
+
+def steer_limits():
+    with STEER_LIMITS["lock"]:
+        return {"left": round(STEER_LIMITS["left"], 1),
+                "right": round(STEER_LIMITS["right"], 1),
+                "saved": bool(STEER_LIMITS["saved"])}
+
+
+def set_steer_limits(left=None, right=None):
+    """改左 / 右单边上限并落盘。非法值保持原值。"""
+    def pick(v, cur):
+        try:
+            return max(5.0, min(45.0, float(v)))
+        except (TypeError, ValueError):
+            return cur
+
+    with STEER_LIMITS["lock"]:
+        if left is not None:
+            STEER_LIMITS["left"] = pick(left, STEER_LIMITS["left"])
+        if right is not None:
+            STEER_LIMITS["right"] = pick(right, STEER_LIMITS["right"])
+        out = {"left": round(STEER_LIMITS["left"], 1),
+               "right": round(STEER_LIMITS["right"], 1)}
+        STEER_LIMITS["saved"] = True
+    try:
+        with open(_steer_limits_file(), "w", encoding="utf-8") as f:
+            json.dump(out, f)
+    except Exception as e:  # noqa: BLE001
+        print(f"[steer] 左右上限保存失败: {e}", flush=True)
+    print(f"[steer] 左右上限 -> 左 {out['left']:.1f}° / 右 {out['right']:.1f}°", flush=True)
+    return {**out, "saved": True}
+
+
+def steer_ang_range():
+    """当前允许的舵机绝对角度（已和机械量程 54..126 取交集）。"""
+    with STEER_LIMITS["lock"]:
+        lo = max(54.0, 90.0 - STEER_LIMITS["left"])
+        hi = min(126.0, 90.0 + STEER_LIMITS["right"])
+    return lo, hi
+
+
+# ---------------------------------------------------------------------------
+# 运行开关统一状态（2026-10-29）
+#   安全锁 / 避障 / 主动刹车 / 远程动作 / 浏览器发布 / 终端 / 视觉近障 /
+#   定位保持 / 摄像头 / 感知发布 / 赛事模式 / 桌面
+#   统一落盘到 <workspace>/runtime_switches.json，整车重启后按剩余时间恢复。
+#
+#   约定：
+#     · on == 默认值            -> 不记 TTL；meta（如避障距离）仍然保存
+#     · lease > 0               -> until = 保存时刻 + lease，到点回默认值
+#     · lease == 0 && until == 0 -> 直到手动切换（永久）
+#     · 落盘用 time.time() 的绝对 epoch，运行时倒计时也按墙钟算；
+#       RosBridge 内部的安全锁仍用 monotonic，启动时换算一次。
+# ---------------------------------------------------------------------------
+DEFAULT_SWITCH_LEASE = 300.0
+SWITCH_DEFAULTS = {
+    "safety": True,
+    "guard": True,
+    "brake": True,
+    "near": False,
+    "remote": False,
+    "viz": False,
+    "term": False,
+    "loc_hold": False,
+    "camera": True,
+    "perc_pub": False,
+    "race": False,
+    "gui": True,
+}
+SWITCH_LABELS = {
+    "safety": "安全锁",
+    "guard": "前方避障",
+    "brake": "主动刹车",
+    "near": "视觉近障",
+    "remote": "允许远程动作",
+    "viz": "浏览器发布",
+    "term": "浏览器终端",
+    "loc_hold": "定位保持",
+    "camera": "摄像头画面",
+    "perc_pub": "发布 /road_perception",
+    "race": "赛事模式",
+    "gui": "桌面图形界面",
+}
+SWITCH_GROUPS = {
+    "safety": "安全与授权",
+    "guard": "安全与授权",
+    "brake": "安全与授权",
+    "near": "安全与授权",
+    "remote": "安全与授权",
+    "viz": "安全与授权",
+    "term": "安全与授权",
+    "loc_hold": "设备与运行",
+    "camera": "设备与运行",
+    "perc_pub": "设备与运行",
+    "race": "设备与运行",
+    "gui": "设备与运行",
+}
+SWITCH_ORDER = ("safety", "guard", "brake", "near", "remote", "viz", "term",
+                "loc_hold", "camera", "perc_pub", "race", "gui")
+
+SWITCHES = None
+SWITCHES_STARTUP_RESTORED = []
+
+
+def runtime_switches_file():
+    return os.path.join(CONFIG.get("workspace", "."), "runtime_switches.json")
+
+
+def _boot_id():
+    try:
+        with open("/proc/sys/kernel/random/boot_id", "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def _clock_sane(now=None):
+    """墙上时钟是否已经同步到可用的年份（车上没有 RTC 时开机可能是 1970）。"""
+    now = time.time() if now is None else float(now)
+    return now >= 1600000000.0
+
+
+def _as_bool(v, default=False):
+    if isinstance(v, str):
+        return v.strip().lower() not in ("0", "false", "off", "no", "")
+    try:
+        return bool(v)
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def fmt_left(sec):
+    sec = max(0, int(round(float(sec or 0))))
+    return "%d:%02d" % (sec // 60, sec % 60)
+
+
+def switch_audit(text):
+    """开关切换审计：只记开关名/状态/时长/来源，不记遥控指令。"""
+    p = os.path.join(CONFIG.get("workspace", "."), "runtime_switches.log")
+    try:
+        try:
+            if os.path.getsize(p) > 1024 * 1024:
+                for i in (2, 1):
+                    src = p + (".%d" % i if i else "")
+                    dst = p + ".%d" % (i + 1)
+                    if os.path.exists(src):
+                        os.replace(src, dst)
+                os.replace(p, p + ".1")
+        except OSError:
+            pass
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+    except OSError:
+        pass
+
+
+class SwitchStore:
+    """运行开关的统一持久化 + 到期回默认。"""
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.RLock()
+        self.items = {}
+        self.apply = {}
+        self.saved_at = 0.0
+        self.boot_id = _boot_id()
+
+    # ---- 注册 / 快照 ----
+    def register(self, name, fn):
+        if name not in SWITCH_DEFAULTS:
+            raise KeyError(name)
+        self.apply[name] = fn
+
+    def _item_copy(self, name):
+        with self.lock:
+            return dict(self.items.get(name) or {})
+
+    def snapshot_one(self, name, now=None):
+        now = time.time() if now is None else float(now)
+        with self.lock:
+            item = self.items.get(name) or {}
+            default = SWITCH_DEFAULTS[name]
+            on = bool(item.get("on", default))
+            until = float(item.get("until") or 0)
+            off_at = float(item.get("off_at") or 0)
+            return {
+                "name": name,
+                "label": SWITCH_LABELS.get(name, name),
+                "group": SWITCH_GROUPS.get(name, ""),
+                "on": on,
+                "default": bool(default),
+                "changed": on != default,
+                "persisted": bool(item),
+                "lease": float(item.get("lease") or 0),
+                "until": until,
+                "left": (max(0.0, until - now) if until > 0 else None),
+                "manual": bool(on != default and until <= 0),
+                "src": item.get("src"),
+                "off_for": (max(0.0, now - off_at) if off_at else 0.0),
+                "meta": dict(item.get("meta") or {}),
+            }
+
+    def snapshot(self):
+        now = time.time()
+        with self.lock:
+            return {name: self.snapshot_one(name, now) for name in SWITCH_ORDER}
+
+    # ---- 读 / 写 ----
+    def _normalize_item(self, name, item, now):
+        default = SWITCH_DEFAULTS[name]
+        try:
+            on = _as_bool(item.get("on", default), default)
+        except (TypeError, ValueError):
+            on = default
+        try:
+            lease = max(0.0, float(item.get("lease") or 0))
+        except (TypeError, ValueError):
+            lease = 0.0
+        try:
+            until = max(0.0, float(item.get("until") or 0))
+        except (TypeError, ValueError):
+            until = 0.0
+        try:
+            off_at = max(0.0, float(item.get("off_at") or 0))
+        except (TypeError, ValueError):
+            off_at = 0.0
+        meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+        src = item.get("src")
+
+        if on == default:
+            until = 0.0
+            lease = 0.0
+            off_at = 0.0
+        elif until > 0:
+            backward = bool(self.saved_at) and now < self.saved_at - 300.0
+            if backward:
+                # 时钟倒退：安全方向 —— 一律回默认，避免“解锁时间被无限延长”
+                on, until, lease, off_at = default, 0.0, 0.0, 0.0
+            elif not _clock_sane(now):
+                # 没 RTC / 还没 NTP：按保存时的剩余时间继续
+                try:
+                    left = max(0.0, float(item.get("left_at_save") or 0))
+                except (TypeError, ValueError):
+                    left = 0.0
+                if left > 0:
+                    until = now + left
+                    lease = left
+                else:
+                    on, until, lease, off_at = default, 0.0, 0.0, 0.0
+            elif until <= now:
+                on, until, lease, off_at = default, 0.0, 0.0, 0.0
+
+        if on == default and not meta:
+            return None
+        return {"on": on, "lease": lease, "until": until, "src": src,
+                "off_at": off_at, "meta": dict(meta)}
+
+    def load(self):
+        now = time.time()
+        try:
+            with open(self.path, "r", encoding="utf-8") as fh:
+                doc = json.load(fh)
+        except FileNotFoundError:
+            with self.lock:
+                self.items = {}
+                self.saved_at = 0.0
+            return
+        except Exception as exc:  # noqa: BLE001
+            try:
+                os.replace(self.path, self.path + ".bad")
+            except OSError:
+                pass
+            print("[switch] 读取 %s 失败（已备份为 .bad）：%s"
+                  % (self.path, exc), flush=True)
+            with self.lock:
+                self.items = {}
+                self.saved_at = 0.0
+            return
+        if not isinstance(doc, dict):
+            with self.lock:
+                self.items = {}
+                self.saved_at = 0.0
+            return
+        try:
+            self.saved_at = float(doc.get("saved_at") or 0)
+        except (TypeError, ValueError):
+            self.saved_at = 0.0
+        raw = doc.get("items") if isinstance(doc.get("items"), dict) else {}
+        items = {}
+        for name, item in raw.items():
+            if name not in SWITCH_DEFAULTS or not isinstance(item, dict):
+                continue
+            norm = self._normalize_item(name, item, now)
+            if norm is not None:
+                items[name] = norm
+        with self.lock:
+            self.items = items
+        # 规范化后回写：把已过期的项清掉，并刷新 saved_at
+        self.save()
+
+    def save(self):
+        with self.lock:
+            now = time.time()
+            items = {}
+            for name, item in self.items.items():
+                out = dict(item)
+                until = float(out.get("until") or 0)
+                out["left_at_save"] = (max(0.0, until - now) if until > 0 else 0.0)
+                items[name] = out
+            doc = {"version": 1, "saved_at": now, "boot_id": self.boot_id,
+                   "items": items}
+            self.saved_at = now
+        try:
+            folder = os.path.dirname(self.path) or "."
+            os.makedirs(folder, exist_ok=True)
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(doc, fh, ensure_ascii=False, indent=2, sort_keys=True)
+                fh.flush()
+                try:
+                    os.fsync(fh.fileno())
+                except OSError:
+                    pass
+            os.replace(tmp, self.path)
+        except OSError as exc:
+            print("[switch] 保存 %s 失败：%s" % (self.path, exc), flush=True)
+
+    def remember(self, name, on, lease=None, src=None, meta=None):
+        """记录状态但不在运行时重复 apply（调用方已经改过 live 状态）。"""
+        if name not in SWITCH_DEFAULTS:
+            raise KeyError(name)
+        now = time.time()
+        default = SWITCH_DEFAULTS[name]
+        on = _as_bool(on, default)
+        with self.lock:
+            cur = self.items.get(name) or {}
+            cur_on = bool(cur.get("on", default))
+            same = (cur_on == on)
+            if on == default:
+                lease = 0.0
+                until = 0.0
+            elif lease is None:
+                if same:
+                    lease = float(cur.get("lease") or 0)
+                    until = float(cur.get("until") or 0)
+                else:
+                    lease = DEFAULT_SWITCH_LEASE
+                    until = now + lease
+            else:
+                try:
+                    lease = max(0.0, float(lease))
+                except (TypeError, ValueError):
+                    lease = DEFAULT_SWITCH_LEASE
+                until = (now + lease) if lease > 0 else 0.0
+
+            item = {
+                "on": on,
+                "lease": lease,
+                "until": until,
+                "src": (src if src is not None else cur.get("src")),
+                "off_at": ((cur.get("off_at") or now) if on != default else 0.0),
+                "meta": dict(cur.get("meta") or {}),
+            }
+            if meta:
+                item["meta"].update(meta)
+            if on == default and not item["meta"]:
+                self.items.pop(name, None)
+            else:
+                self.items[name] = item
+            changed = ((not cur) or cur_on != on
+                       or float(cur.get("lease") or 0) != lease)
+            self.save()
+        if changed:
+            switch_audit("%s -> %s lease=%s src=%s"
+                         % (name, "开" if on else "关",
+                            ("永久" if lease <= 0 else "%ds" % lease),
+                            src or "-"))
+        return self.snapshot_one(name)
+
+    def apply_item(self, name, item=None):
+        fn = self.apply.get(name)
+        if fn is None:
+            return
+        item = self._item_copy(name) if item is None else dict(item)
+        on = bool(item.get("on", SWITCH_DEFAULTS[name]))
+        try:
+            fn(on, item)
+        except Exception as exc:  # noqa: BLE001
+            print("[switch] 应用 %s 失败：%s" % (name, exc), flush=True)
+
+    def apply_and_remember(self, name, on, lease=None, src=None, meta=None):
+        self.remember(name, on, lease=lease, src=src, meta=meta)
+        self.apply_item(name)
+        return self.snapshot_one(name)
+
+    def restore(self):
+        self.load()
+        for name in SWITCH_ORDER:
+            self.apply_item(name)
+        return [v for v in self.snapshot().values() if v["changed"]]
+
+    def reset_all(self):
+        with self.lock:
+            for name, item in list(self.items.items()):
+                meta = dict(item.get("meta") or {})
+                if meta:
+                    self.items[name] = {"on": SWITCH_DEFAULTS[name],
+                                        "lease": 0.0, "until": 0.0,
+                                        "src": None, "off_at": 0.0,
+                                        "meta": meta}
+                else:
+                    self.items.pop(name, None)
+            self.save()
+        for name in SWITCH_ORDER:
+            self.apply_item(name)
+        return self.snapshot()
+
+    def notify_default(self, name):
+        label = SWITCH_LABELS.get(name, name)
+        default = "开" if SWITCH_DEFAULTS[name] else "关"
+        msg = "开关到期：%s 已恢复默认（%s）" % (label, default)
+        print("[switch] " + msg, flush=True)
+        switch_audit("%s 到期 -> 默认(%s)" % (name, default))
+        try:
+            push_notice(msg, "warn")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def expire(self):
+        now = time.time()
+        changed = []
+        with self.lock:
+            backward = bool(self.saved_at) and now < self.saved_at - 300.0
+            for name, item in list(self.items.items()):
+                until = float(item.get("until") or 0)
+                if until <= 0:
+                    continue
+                if not (backward or now >= until):
+                    continue
+                default = SWITCH_DEFAULTS[name]
+                new = dict(item)
+                new.update({"on": default, "lease": 0.0,
+                            "until": 0.0, "off_at": 0.0})
+                if not new.get("meta"):
+                    self.items.pop(name, None)
+                else:
+                    self.items[name] = new
+                changed.append(name)
+            if changed:
+                self.save()
+        for name in changed:
+            self.apply_item(name)
+            self.notify_default(name)
+        return changed
+
+
+def switch_snapshot():
+    return SWITCHES.snapshot() if SWITCHES is not None else {}
+
+
+def switch_remember(name, on, lease=None, src=None, meta=None):
+    if SWITCHES is None:
+        return None
+    try:
+        return SWITCHES.remember(name, on, lease=lease, src=src, meta=meta)
+    except Exception as exc:  # noqa: BLE001
+        print("[switch] 记录 %s 失败：%s" % (name, exc), flush=True)
+        return None
+
+
+def switch_note_default(name, why=""):
+    """RosBridge 自己回锁/回默认后，把落盘状态同步过去（不再重复 apply）。"""
+    if SWITCHES is None:
+        return
+    try:
+        if not SWITCHES.snapshot_one(name)["changed"]:
+            return
+        SWITCHES.remember(name, SWITCH_DEFAULTS[name], lease=0)
+        SWITCHES.notify_default(name)
+    except Exception as exc:  # noqa: BLE001
+        print("[switch] 同步默认值 %s 失败：%s" % (name, exc), flush=True)
+
+
+def switch_watchdog(interval=1.0):
+    while True:
+        if SWITCHES is not None:
+            try:
+                SWITCHES.expire()
+            except Exception as exc:  # noqa: BLE001
+                print("[switch] 到期检查失败：%s" % exc, flush=True)
+        time.sleep(interval)
+
+
+# ---- Nav2 单边转向补偿（只作用于 /cmd_vel -> /car_cmd_vel 的 relay） ----
+def nav_comp_file():
+    return os.path.join(CONFIG.get("workspace", "."), "nav_steer_comp.json")
+
+
+def read_tuning_meta():
+    """从 tuning.json 读当前预设的驱动增益（和 nav.sh / launch 同一个文件）。"""
+    p = os.path.join(CONFIG.get("workspace", "."),
+                     "src", "racecar", "config", "tuning.json")
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:  # noqa: BLE001
+        return None, "", ""
+    try:
+        scale = float(d.get("navigation_steering_scale"))
+    except (TypeError, ValueError):
+        scale = None
+    return scale, str(d.get("preset") or ""), str(d.get("preset_label") or "")
+
+
+def read_nav_comp():
+    """Web / 状态栏用的转向补偿快照。"""
+    scale, preset, label = read_tuning_meta()
+    out = {
+        "available": NSC is not None,
+        "error": (NSC_ERROR if NSC is None else None),
+        "file": nav_comp_file(),
+        "scale": scale,
+        "preset": preset,
+        "preset_label": label,
+        "relay_running": proc_running("relay.py"),
+        "config": None,
+        "effective": None,
+    }
+    if NSC is None:
+        return out
+    cfg, err = NSC.load_config(nav_comp_file())
+    out["config"] = cfg
+    out["error"] = err
+    if scale and scale > 0:
+        cfg_on = dict(cfg)
+        cfg_on["enabled"] = True   # 预览按“启用后”算，和卡片一致
+
+        def pwm(z):
+            return round(1500.0 + NSC.apply(z, scale, cfg_on) * scale, 1)
+        out["effective"] = {
+            "z_pos_pwm": pwm(1.0),
+            "z_neg_pwm": pwm(-1.0),
+            "left_pwm_max": round(1500.0 + cfg["left_max_pwm"], 1),
+            "right_pwm_min": round(1500.0 - cfg["right_max_pwm"], 1),
+            "note": "按 enabled=true 预览",
+        }
+    return out
 
 
 def _wrap180(x):
@@ -131,24 +715,27 @@ def clamp_teleop(lin, ang):
 
     驱动限幅 [500,2500] 是电调的，不是舵机的；实测舵机机械量程
     PWM 1089–1911 → 角度 53–127°。所以这里夹到 1330–1680 / 54–126。
-    以前 UI 允许 trn=80（90±80），会直接把舵机顶在死点上。
+    再叠加「左 / 右舵上限」（默认 36/36，等价于 54..126）。
     """
     if TR is not None:
-        return TR.clamp_lin_ang(lin, ang)
-    try:
-        lin = float(lin)
-    except (TypeError, ValueError):
-        lin = 1500.0
-    try:
-        ang = float(ang)
-    except (TypeError, ValueError):
-        ang = 90.0
-    return (max(1330.0, min(1680.0, lin)),
-            max(54.0, min(126.0, ang)))
+        lin, ang = TR.clamp_lin_ang(lin, ang)
+    else:
+        try:
+            lin = float(lin)
+        except (TypeError, ValueError):
+            lin = 1500.0
+        try:
+            ang = float(ang)
+        except (TypeError, ValueError):
+            ang = 90.0
+        lin = max(1330.0, min(1680.0, lin))
+        ang = max(54.0, min(126.0, ang))
+    lo, hi = steer_ang_range()
+    return (lin, max(lo, min(hi, ang)))
 
 
 def clamp_publish(lin, ang, trim=0.0):
-    """发布前的最后一道夹紧（trim 也要算进去）。"""
+    """发布前的最后一道夹紧（trim 和左右上限都要算进去）。"""
     try:
         lin = float(lin)
     except (TypeError, ValueError):
@@ -157,8 +744,9 @@ def clamp_publish(lin, ang, trim=0.0):
         ang = float(ang) + float(trim)
     except (TypeError, ValueError):
         ang = 90.0
+    lo, hi = steer_ang_range()
     return (max(1330.0, min(1680.0, lin)),
-            max(54.0, min(126.0, ang)))
+            max(lo, min(hi, ang)))
 
 
 def local_ip():
@@ -818,6 +1406,7 @@ class RosBridge:
         self._safety_src = None      # 是谁关的（IP），方便事后追
         self._safety_until = 0.0     # 解锁有效期到点（0 = 永久/未设）
         self._safety_lease = 300.0   # 上次选择的解锁时长（秒，0=永久）
+        self._safety_manual = False  # True = 选了“直到手动上锁”，跳过空闲自动回锁
         self._lock = threading.Lock()
         self._map = None       # dict
         self._scan = None      # dict
@@ -1431,6 +2020,7 @@ class RosBridge:
                                            - time.monotonic()), 1)
                                if (not self.safety and self._safety_until)
                                else None),
+                "manual": bool(self._safety_manual),
                 "lin": self._lin,
                 "ang": self._ang,
                 "since_last_cmd": round(time.monotonic() - self._last_cmd, 3),
@@ -1445,6 +2035,7 @@ class RosBridge:
     def _tick(self):
         now = time.monotonic()
         script_timed_out = False
+        safety_note = None
         with self._lock:
             # 回放线程每 50ms 喂一次；0.30s 是 6 倍余量，板子负载高时不至于误杀。
             timeout = 0.30 if self.script_mode else CONFIG.get("cmd_timeout", 0.6)
@@ -1483,6 +2074,7 @@ class RosBridge:
                 self._safety_until = 0.0
                 self._safety_off_t = 0.0
                 self._safety_src = None
+                self._safety_manual = False
                 self._capped = False
                 self._latched = True
                 self._lin, self._ang = 1500.0, 90.0
@@ -1490,18 +2082,26 @@ class RosBridge:
                 self._last_cmd = now
                 self._pub_until = now + 0.25
                 print("[safety] 解锁有效期到点，已自动重新上锁并回中", flush=True)
+                safety_note = "lease"
             # 安全网：安全锁被人为关掉后（例如体检脚本中途被打断），只要"关着的
             # 时间够久"且"最近没人操作"，就自动重新锁上，不让它悄悄一直关着。
+            # 但用户明确选了“直到手动上锁”时不要抢他的选择。
             if (not self.safety and self._safety_off_t
+                    and not self._safety_manual
+                    and not self._safety_until
                     and now - self._safety_off_t > CONFIG.get("safety_idle_rearm", 300.0)
                     and now - self._last_cmd > 60.0):
                 self.safety = True
                 self._safety_off_t = 0.0
                 self._safety_until = 0.0
                 self._safety_src = None
+                self._safety_manual = False
                 self._capped = False
                 self._latched = False
                 print("[safety] 安全锁被关闭后长时间无人操作，已自动重新锁上")
+                safety_note = "idle"
+        if safety_note and self.safety:
+            switch_note_default("safety", safety_note)
         if script_timed_out and REPLAY is not None:
             REPLAY.force_stop("回放线程超时", brake=False)
         # 前方避障：正前（或正后）方太近就回中值，宁可不动。这是"雷达兜底"，
@@ -1682,6 +2282,7 @@ class RosBridge:
     def set_command(self, lin, ang):
         lin, ang = clamp_teleop(lin, ang)
         neutral = self._is_neutral(lin, ang)
+        motor_neutral = abs(float(lin) - 1500.0) <= 1.0
         now = time.monotonic()
         with self._lock:
             # 手动指令 = 人接管：让正在跑的回放 token 立即失效
@@ -1697,16 +2298,44 @@ class RosBridge:
                 self._last_cmd = now
                 return
             if self._latched:
-                # 安全锁已触发：必须松手（发一次中值）后才能再动
+                # 安全锁已触发：电机必须保持中位（车不能动），但舵角仍然允许改。
+                # 之前的实现把所有非中位指令一起丢掉，结果是：
+                #   · 按住方向键超过 1.5s 后，再按 C 回正完全没反应；
+                #   · 只打方向（电机 1500）也被当成"连动"锁存。
+                # 这里只放行舵角，lin 强制 1500；要恢复行驶仍然必须先发一次全中位。
+                self._lin = 1500.0
+                self._ang = float(ang)
+                self._move_start = 0.0
                 self._last_cmd = now
                 return
-            if self._move_start == 0.0:
+            # 只有电机非中位才算"连动"。只打方向不会让车动，
+            # 不应该触发 max_move_seconds 的 1.5s 上限（否则静止打方向 1.5s
+            # 就会被强制回中并锁存，看起来像"自己回正"）。
+            if motor_neutral:
+                self._move_start = 0.0
+            elif self._move_start == 0.0:
                 self._move_start = now
             self._lin, self._ang = float(lin), float(ang)
             self._last_cmd = now
 
     def stop_command(self):
         self.set_command(1500.0, 90.0)
+
+    def force_relock(self):
+        """到期/恢复默认时强制回锁并回中：和 _tick 里的到期处理一致。"""
+        now = time.monotonic()
+        with self._lock:
+            self.safety = True
+            self._safety_until = 0.0
+            self._safety_off_t = 0.0
+            self._safety_src = None
+            self._safety_manual = False
+            self._capped = False
+            self._latched = True
+            self._lin, self._ang = 1500.0, 90.0
+            self._move_start = 0.0
+            self._last_cmd = now
+            self._pub_until = now + 0.25
 
     # ---- 回放脚本模式 ----
     def begin_script(self):
@@ -1792,6 +2421,7 @@ class RosBridge:
                 self._safety_off_t = 0.0
                 self._safety_until = 0.0
                 self._safety_src = None
+                self._safety_manual = False
                 self._move_start = 0.0
             else:
                 if lease_sec is not None:
@@ -1800,12 +2430,54 @@ class RosBridge:
                     except (TypeError, ValueError):
                         lease = self._safety_lease
                     self._safety_lease = max(0.0, min(86400.0, lease))
+                elif self._safety_lease <= 0:
+                    # 脚本没传 lease 时不要沿用上一次的“直到手动”，默认 5 分钟
+                    self._safety_lease = DEFAULT_SWITCH_LEASE
                 self._safety_until = (now + self._safety_lease
                                       if self._safety_lease > 0 else 0.0)
+                self._safety_manual = (self._safety_lease <= 0)
                 if not self._safety_off_t:
                     # 记住"从什么时刻起被关掉"，用于前端提示 + 空闲自动回锁
                     self._safety_off_t = now
                     self._safety_src = src
+
+    def restore_safety(self, on, item=None):
+        """启动时按落盘的绝对到期时间恢复安全锁（monotonic 换算一次）。"""
+        item = item or {}
+        with self._lock:
+            now = time.monotonic()
+            self.safety = bool(on)
+            self._capped = False
+            self._latched = False
+            if on:
+                self._safety_off_t = 0.0
+                self._safety_until = 0.0
+                self._safety_src = None
+                self._safety_manual = False
+                self._safety_lease = 300.0
+                self._move_start = 0.0
+                return
+            wall_until = 0.0
+            try:
+                wall_until = max(0.0, float(item.get("until") or 0))
+            except (TypeError, ValueError):
+                wall_until = 0.0
+            left = (max(0.0, wall_until - time.time())
+                    if wall_until > 0 else 0.0)
+            try:
+                off_at = max(0.0, float(item.get("off_at") or 0))
+            except (TypeError, ValueError):
+                off_at = 0.0
+            off_for = (max(0.0, time.time() - off_at) if off_at else 0.0)
+            self._safety_manual = (wall_until <= 0)
+            try:
+                lease_sel = float(item.get("lease") or 0)
+            except (TypeError, ValueError):
+                lease_sel = 0.0
+            self._safety_lease = (lease_sel if lease_sel > 0 else left)
+            self._safety_until = (now + left if left > 0 else 0.0)
+            self._safety_off_t = (now - off_for) if off_for else now
+            self._safety_src = item.get("src")
 
     def subscribers(self):
         try:
@@ -3053,6 +3725,32 @@ def record_autosave_loop():
             print("[rec] 自动保存失败：%s" % exc, flush=True)
 
 
+LOC_HOLD_FILE = "/tmp/loc_hold"
+LOC_HOLD_WANT = "/tmp/loc_hold_wanted"
+
+
+def loc_hold_apply(on):
+    """定位保持/冻结：map_localizer.py 只认这个文件，所以统一状态之外还要真正写它。
+
+    /tmp/loc_hold_wanted 是给“启动定位”命令看的：它启动时会先删 /tmp/loc_hold
+    避免上次残留，但如果用户在运行开关里选了“保持”，要按 marker 再补回来。
+    """
+    try:
+        if on:
+            with open(LOC_HOLD_FILE, "w", encoding="utf-8") as fh:
+                fh.write("hold\n")
+            with open(LOC_HOLD_WANT, "w", encoding="utf-8") as fh:
+                fh.write("hold\n")
+        else:
+            for p in (LOC_HOLD_FILE, LOC_HOLD_WANT):
+                if os.path.exists(p):
+                    os.remove(p)
+    except OSError as exc:
+        print("[loc] 写 %s 失败：%s" % (LOC_HOLD_FILE, exc), flush=True)
+        return False, str(exc)
+    return True, ""
+
+
 def read_loc_status():
     """自带定位写的 /tmp/loc_status.json（1 Hz）+ 进程在不在。"""
     out = {"stale": True, "running": False}
@@ -3279,9 +3977,12 @@ def build_actions(ws):
             'MAP="$(cat ' + os.path.join(ws, ACTIVE_MAP_FILE) + ' 2>/dev/null)"; '
             '[ -n "$MAP" ] || MAP=' + DEFAULT_MAP + '; '
             '[ -f "' + os.path.join(ws, "src/racecar/map") + '/$MAP.yaml" ] || MAP=' + DEFAULT_MAP + '; '
+            'rm -f /tmp/loc_hold; '
+            '[ -f /tmp/loc_hold_wanted ] && touch /tmp/loc_hold; '
             'exec python3 -u ' + os.path.join(ws, "src/racecar/scripts/map_localizer.py") +
             ' --map "' + os.path.join(ws, "src/racecar/map") + '/$MAP.yaml"'
-            ' --start=none --rate 3.0 --status-file /tmp/loc_status.json'),
+            ' --start=none --rate 3.0 --status-file /tmp/loc_status.json'
+            ' --freeze-flag /tmp/loc_hold'),
          "扫描匹配定位；启动后等地图页点位置（/initialpose）；地图用当前地图"),
         ("nav_one", "单点导航 (nav_one.sh)", sh("nav_one.sh"), "Cartographer 里程计 + Nav2"),
         ("gmapping", "GMapping 建图", sh("gmapping.sh"), "RF2O + GMapping"),
@@ -3383,7 +4084,10 @@ VIZ_DIR = os.path.join(os.path.expanduser("~"), ".racecar-viz")
 # ---------------------------------------------------------------------------
 TERM_QUICK_FILE = os.path.join(VIZ_DIR, "quickcmds.json")
 TERM_AUDIT_FILE = os.path.join(VIZ_DIR, "term_audit.log")
-TERM_AUTH_FILE = "/tmp/racecar_term_auth.json"
+# 整车重启后也保留授权（2026-10-29 改）：放 home，不再放 /tmp。
+# 旧版本在 /tmp/racecar_term_auth.json，启动时做一次迁移。
+TERM_AUTH_FILE = os.path.join(VIZ_DIR, "term_auth.json")
+TERM_AUTH_LEGACY = "/tmp/racecar_term_auth.json"
 TERM_SESSION = "racecar-web"
 TERM_SESSION_RE = re.compile(r"^racecar-[a-z0-9][a-z0-9-]{0,23}$")
 TERM_ASSETS = ("xterm.js", "xterm.css", "addon-fit.js")
@@ -3497,13 +4201,16 @@ def _term_save_auth():
 
 
 def _term_load_auth():
-    """授权跨 web 服务重启保留，但放 /tmp：车重启后自动清零。"""
-    try:
-        with open(TERM_AUTH_FILE, "r", encoding="utf-8") as fh:
-            obj = json.load(fh)
-    except (OSError, ValueError):
-        return
-    if not obj.get("allow"):
+    """授权跨 web 服务重启/整车重启保留（放 home）；兼容旧的 /tmp 文件。"""
+    obj = None
+    for path in (TERM_AUTH_FILE, TERM_AUTH_LEGACY):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                obj = json.load(fh)
+            break
+        except (OSError, ValueError):
+            continue
+    if not isinstance(obj, dict) or not obj.get("allow"):
         return
     forever = bool(obj.get("forever"))
     try:
@@ -3519,12 +4226,16 @@ def _term_load_auth():
                 TERM["sec"] = float(obj.get("sec") or 0) or 3600.0
             except (TypeError, ValueError):
                 TERM["sec"] = 3600.0
+        # 旧文件迁到新位置，下次不再依赖 /tmp
+        if os.path.abspath(path) != os.path.abspath(TERM_AUTH_FILE):
+            _term_save_auth()
 
 
 _term_load_auth()
 
 
-def set_term_allow(allow, sec=None, forever=False, host=""):
+def _term_apply(allow, sec=None, forever=False):
+    """只改 live 状态，不落盘到统一开关表。"""
     now = time.time()
     with TERM["lock"]:
         if allow:
@@ -3547,13 +4258,23 @@ def set_term_allow(allow, sec=None, forever=False, host=""):
             TERM["until"] = 0.0
         forever = bool(TERM["forever"])
         left = 0.0 if forever else (max(0.0, TERM["until"] - now) if allow else 0.0)
+        sec_now = 0.0 if forever else TERM["sec"]
+    return {"allow": bool(allow), "forever": forever, "left": round(left, 1),
+            "left_text": "手动关闭" if forever else _term_fmt_left(left),
+            "sec": sec_now}
+
+
+def set_term_allow(allow, sec=None, forever=False, host="", persist=True):
+    st = _term_apply(allow, sec, forever)
     _term_save_auth()
     term_log("终端授权 -> %s（%s）" % (
         "允许" if allow else "禁止",
-        "手动关闭" if forever else _term_fmt_left(left)), host)
-    return {"allow": bool(allow), "forever": forever, "left": round(left, 1),
-            "left_text": "手动关闭" if forever else _term_fmt_left(left),
-            "sec": TERM["sec"]}
+        "手动关闭" if st["forever"] else _term_fmt_left(st["left"])), host)
+    if persist:
+        switch_remember("term", bool(allow),
+                        lease=(0 if st["forever"] else st["left"]),
+                        src=host)
+    return st
 
 
 def term_valid_session(name):
@@ -3935,7 +4656,7 @@ DRIFT_SAMPLES = deque(maxlen=40)   # 直行自测样本：每次"手动直行一
 #        · N 秒后自动失效，不会一直开着。
 #   2) NOTICE：助手可以发一条"提醒"，网页会弹窗 + 响一声，用来叫醒人。
 # ---------------------------------------------------------------------------
-REMOTE_LOCK = {"allow": False, "until": 0.0, "sec": 300.0,
+REMOTE_LOCK = {"allow": False, "until": 0.0, "sec": 300.0, "forever": False,
                "lock": threading.Lock()}
 NOTICE = {"id": 0, "t": 0.0, "msg": "", "level": "info", "acked": True,
           "lock": threading.Lock()}
@@ -3943,27 +4664,54 @@ NOTICE = {"id": 0, "t": 0.0, "msg": "", "level": "info", "acked": True,
 
 def remote_allowed():
     with REMOTE_LOCK["lock"]:
-        return bool(REMOTE_LOCK["allow"]) and time.time() < REMOTE_LOCK["until"]
+        return (bool(REMOTE_LOCK["allow"])
+                and (bool(REMOTE_LOCK["forever"])
+                     or time.time() < REMOTE_LOCK["until"]))
 
 
 def remote_state():
     with REMOTE_LOCK["lock"]:
-        left = max(0.0, REMOTE_LOCK["until"] - time.time()) if REMOTE_LOCK["allow"] else 0.0
-        return {"allow": bool(REMOTE_LOCK["allow"]) and left > 0,
-                "left": round(left, 1), "sec": REMOTE_LOCK["sec"]}
+        forever = bool(REMOTE_LOCK["forever"])
+        left = (0.0 if forever else
+                (max(0.0, REMOTE_LOCK["until"] - time.time())
+                 if REMOTE_LOCK["allow"] else 0.0))
+        return {"allow": bool(REMOTE_LOCK["allow"]) and (forever or left > 0),
+                "left": round(left, 1), "sec": REMOTE_LOCK["sec"],
+                "forever": forever}
 
 
-def set_remote(allow, sec=None):
+def _remote_apply(allow, sec=None, forever=False):
+    """只改 live 状态，不落盘（落盘由 set_remote / SwitchStore 负责）。"""
+    now = time.time()
     with REMOTE_LOCK["lock"]:
-        if sec:
-            REMOTE_LOCK["sec"] = max(60.0, min(7200.0, float(sec)))
+        if sec is not None:
+            try:
+                REMOTE_LOCK["sec"] = max(60.0, min(7200.0, float(sec)))
+            except (TypeError, ValueError):
+                pass
         REMOTE_LOCK["allow"] = bool(allow)
-        REMOTE_LOCK["until"] = (time.time() + REMOTE_LOCK["sec"]) if allow else 0.0
-        left = max(0.0, REMOTE_LOCK["until"] - time.time())
-        print(f"[remote] 远程动作 -> {'允许' if allow else '禁止'}（{left:.0f}s）",
-              flush=True)
-        return {"allow": bool(allow), "left": round(left, 1),
-                "sec": REMOTE_LOCK["sec"]}
+        REMOTE_LOCK["forever"] = bool(
+            allow and (forever or (sec is not None and float(sec) <= 0)))
+        if not allow:
+            REMOTE_LOCK["until"] = 0.0
+        elif REMOTE_LOCK["forever"]:
+            REMOTE_LOCK["until"] = 0.0
+        else:
+            REMOTE_LOCK["until"] = now + REMOTE_LOCK["sec"]
+    return remote_state()
+
+
+def set_remote(allow, sec=None, forever=False, persist=True, src=None):
+    st = _remote_apply(allow, sec, forever)
+    left = max(0.0, REMOTE_LOCK["until"] - time.time()) if st["allow"] else 0.0
+    print(f"[remote] 远程动作 -> {'允许' if allow else '禁止'}"
+          f"（{'直到手动' if st['forever'] else '%.0fs' % left}）",
+          flush=True)
+    if persist:
+        switch_remember("remote", bool(allow),
+                        lease=(0 if st["forever"] else left),
+                        src=src)
+    return st
 
 
 # ---------------------------------------------------------------------------
@@ -3975,7 +4723,7 @@ def set_remote(allow, sec=None):
 #   到期后看门狗停掉 rosbridge，并把 foxglove 重启为只读。
 # ---------------------------------------------------------------------------
 VIZ_UNTIL_FILE = os.path.join(VIZ_DIR, "publish_until")
-VIZ = {"sec": 600.0, "lock": threading.Lock()}
+VIZ = {"sec": 600.0, "forever": False, "lock": threading.Lock()}
 
 
 def _viz_read_until():
@@ -3986,32 +4734,60 @@ def _viz_read_until():
         return 0.0
 
 
+def _viz_write_until(until):
+    try:
+        os.makedirs(VIZ_DIR, exist_ok=True)
+        with open(VIZ_UNTIL_FILE, "w", encoding="utf-8") as fh:
+            fh.write("%.0f\n" % until)
+    except OSError as exc:
+        print(f"[viz] 写发布授权文件失败：{exc}", flush=True)
+
+
 def viz_publish_state():
     with VIZ["lock"]:
-        left = max(0.0, _viz_read_until() - time.time())
-        return {"allow": left > 0, "left": round(left, 1), "sec": VIZ["sec"]}
+        until = _viz_read_until()
+        forever = until < 0
+        left = 0.0 if forever else max(0.0, until - time.time())
+        return {"allow": forever or left > 0, "left": round(left, 1),
+                "sec": VIZ["sec"], "forever": forever}
 
 
 def viz_publish_allowed():
     return viz_publish_state()["allow"]
 
 
-def set_viz_publish(allow, sec=None):
+def _viz_apply(allow, sec=None, forever=False):
+    """只改 live/文件状态，不落盘到统一开关表。"""
     with VIZ["lock"]:
-        if sec:
-            VIZ["sec"] = max(30.0, min(1800.0, float(sec)))
-        until = (time.time() + VIZ["sec"]) if allow else 0.0
-        try:
-            os.makedirs(VIZ_DIR, exist_ok=True)
-            with open(VIZ_UNTIL_FILE, "w", encoding="utf-8") as fh:
-                fh.write("%.0f\n" % until)
-        except OSError as exc:
-            print(f"[viz] 写发布授权文件失败：{exc}", flush=True)
-        left = max(0.0, until - time.time())
-        print(f"[viz] 浏览器发布 -> {'允许' if allow else '禁止'}（{left:.0f}s）",
-              flush=True)
-        return {"allow": bool(allow) and left > 0, "left": round(left, 1),
-                "sec": VIZ["sec"]}
+        if sec is not None:
+            try:
+                VIZ["sec"] = max(30.0, min(1800.0, float(sec)))
+            except (TypeError, ValueError):
+                pass
+        VIZ["forever"] = bool(
+            allow and (forever or (sec is not None and float(sec) <= 0)))
+        if not allow:
+            until = 0.0
+        elif VIZ["forever"]:
+            until = -1.0
+        else:
+            until = time.time() + VIZ["sec"]
+        _viz_write_until(until)
+        left = 0.0 if until < 0 else max(0.0, until - time.time())
+        print(f"[viz] 浏览器发布 -> {'允许' if allow else '禁止'}"
+              f"（{'直到手动' if until < 0 else '%.0fs' % left}）", flush=True)
+        return {"allow": bool(allow) and (until < 0 or left > 0),
+                "left": round(left, 1), "sec": VIZ["sec"],
+                "forever": bool(until < 0)}
+
+
+def set_viz_publish(allow, sec=None, forever=False, persist=True, src=None):
+    st = _viz_apply(allow, sec, forever)
+    if persist:
+        switch_remember("viz", bool(allow),
+                        lease=(0 if st["forever"] else st["left"]),
+                        src=src)
+    return st
 
 
 def viz_kill_leftovers(key):
@@ -4143,6 +4919,7 @@ def gui_state():
     except (OSError, subprocess.SubprocessError):
         txt = ""
     return {"active": (txt == "active") if txt else None,
+            "state": txt or None,
             "busy": time.time() < GUI_BUSY_UNTIL}
 
 
@@ -4370,6 +5147,33 @@ def race_log(msg):
     line = f"[{time.strftime('%H:%M:%S')}] {msg}"
     RACE["log"].append(line)
     print(f"[race] {msg}")
+
+
+def race_set_mode(on):
+    """比赛模式总入口：HTTP 接口和开关恢复都走这里。"""
+    on = bool(on)
+    RACE["mode"] = on
+    race_log("比赛模式 " + ("开启（遥控已锁）" if on else "关闭（遥控恢复）"))
+    if on:
+        # 开比赛模式就不要再让脚本/录制继续动
+        try:
+            if REPLAY is not None and REPLAY.running():
+                REPLAY.abort("比赛模式开启", takeover=False)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if REC is not None and REC.running:
+                if BRIDGE is not None:
+                    BRIDGE.stop_command()
+                time.sleep(0.35)
+                doc = REC.stop(time.monotonic())
+                if doc and doc.get("blocks"):
+                    save_recording_doc(doc)
+                    REC.mark_saved(True, name=doc.get("name"))
+                race_log("比赛模式开启：已停止并保存录制")
+        except Exception as exc:  # noqa: BLE001
+            race_log("比赛模式开启时停录制失败：%s" % exc)
+    return on
 
 
 def race_run(task, dry=False):
@@ -5351,6 +6155,7 @@ def make_handler(camera, bridge):
                 "ssh_port": CONFIG["ssh_port"],
                 "workspace": CONFIG["workspace"],
                 "uptime": time.time() - CONFIG["started_at"],
+                "started_at": CONFIG.get("started_at", 0),
                 "camera": bool(camera and camera.available),
                 "teleop": bool(bridge and bridge.available),
                 "driver_ready": bool(bridge and bridge.available and bridge.subscribers() > 0),
@@ -5370,6 +6175,8 @@ def make_handler(camera, bridge):
         "remote": remote_state(),
         "notice": notice_state(),
                 "lock": (bridge.lock_state() if bridge and bridge.available else None),
+                "steer_limits": steer_limits(),
+                "nav_steer_comp": cached("nav_steer_comp", 1.0, read_nav_comp),
                 "steer_trim": (bridge.steer_trim if bridge and bridge.available else 0.0),
                 "guard_yaw": (bridge.guard_yaw_offset if bridge and bridge.available else 0.0),
                 "near": (NEARFIELD.status() if NEARFIELD is not None else None),
@@ -5409,6 +6216,9 @@ def make_handler(camera, bridge):
                 "actions": [p.status() for p in PROCESSES.values()],
                 "viz": viz_state(),
                 "term": term_state(),
+                "switches": switch_snapshot(),
+                "switches_startup": list(SWITCHES_STARTUP_RESTORED),
+                "boot_id": _boot_id(),
             }
 
         def do_GET(self):
@@ -5441,6 +6251,10 @@ def make_handler(camera, bridge):
                 return self._json({"ok": True, "mode": "car", "version": UI_VERSION})
             if path == "/api/status":
                 return self._json(self._status_obj())
+            if path == "/api/switches":
+                return self._json({"ok": True,
+                                   "switches": switch_snapshot(),
+                                   "startup": list(SWITCHES_STARTUP_RESTORED)})
             if path == "/api/term/state":
                 return self._json({"ok": True, **term_state()})
             if path == "/api/term/quickcmds":
@@ -5573,6 +6387,12 @@ def make_handler(camera, bridge):
             if path == "/api/trim":
                 return self._json({"ok": True,
                                    "steer_trim": bridge.steer_trim if bridge else 0.0})
+            if path == "/api/steer_limits":
+                lo, hi = steer_ang_range()
+                return self._json({"ok": True, "limits": steer_limits(),
+                                   "ang_min": lo, "ang_max": hi})
+            if path == "/api/nav_steer_comp":
+                return self._json({"ok": True, **read_nav_comp()})
             if path == "/api/offsets":
                 return self._json({"ok": True,
                                    "off": (dict(bridge.off) if bridge else None),
@@ -5791,27 +6611,15 @@ def make_handler(camera, bridge):
                 return self._json(
                     {"ok": False, "msg": "比赛模式已开启：遥控被锁死，防止被判人为干预"}, 403)
             if path == "/api/race/mode":
-                RACE["mode"] = self._q().get("on", "1") not in ("0", "false", "off")
-                race_log("比赛模式 " + ("开启（遥控已锁）" if RACE["mode"] else "关闭（遥控恢复）"))
-                if RACE["mode"]:
-                    # 开比赛模式就不要再让脚本/录制继续动
-                    try:
-                        if REPLAY is not None and REPLAY.running():
-                            REPLAY.abort("比赛模式开启", takeover=False)
-                    except Exception:  # noqa: BLE001
-                        pass
-                    try:
-                        if REC is not None and REC.running:
-                            if bridge:
-                                bridge.stop_command()
-                            time.sleep(0.35)
-                            doc = REC.stop(time.monotonic())
-                            if doc and doc.get("blocks"):
-                                save_recording_doc(doc)
-                                REC.mark_saved(True, name=doc.get("name"))
-                            race_log("比赛模式开启：已停止并保存录制")
-                    except Exception as exc:  # noqa: BLE001
-                        race_log("比赛模式开启时停录制失败：%s" % exc)
+                q = self._q()
+                on = q.get("on", "1") not in ("0", "false", "off")
+                race_set_mode(on)
+                try:
+                    lease = float(q["sec"]) if q.get("sec") else None
+                except ValueError:
+                    lease = None
+                switch_remember("race", on, lease=lease,
+                                src=self.client_address[0])
                 return self._json({"ok": True, "mode": RACE["mode"]})
             if path == "/api/race/start":
                 q = self._q()
@@ -6248,17 +7056,32 @@ def make_handler(camera, bridge):
             if path == "/api/camera":
                 if camera is None:
                     return self._json({"ok": False, "msg": "摄像头未启用"}, 503)
-                on = self._q().get("on", "1") not in ("0", "false", "off")
+                q = self._q()
+                on = q.get("on", "1") not in ("0", "false", "off")
                 if on:
                     camera.resume()
                     race_log("摄像头已恢复")
                 else:
                     ok = camera.pause()
                     race_log(f"摄像头已让出（设备关闭={ok}）")
+                try:
+                    lease = float(q["sec"]) if q.get("sec") else None
+                except ValueError:
+                    lease = None
+                switch_remember("camera", on, lease=lease,
+                                src=self.client_address[0])
                 return self._json({"ok": True, "camera_on": on, "released": (not on)})
             if path == "/api/gui":
-                on = self._q().get("on", "1") not in ("0", "false", "off")
+                q = self._q()
+                on = q.get("on", "1") not in ("0", "false", "off")
                 ok, msg = set_gui(on)
+                if ok:
+                    try:
+                        lease = float(q["sec"]) if q.get("sec") else None
+                    except ValueError:
+                        lease = None
+                    switch_remember("gui", on, lease=lease,
+                                    src=self.client_address[0])
                 return self._json({"ok": ok, "msg": msg, "gui_on": on,
                                    "gui": gui_state()})
             if path == "/api/pose":
@@ -6289,6 +7112,24 @@ def make_handler(camera, bridge):
                      "pose": ({"x": round(pose[0], 3), "y": round(pose[1], 3),
                                "yaw": round(math.degrees(pose[2]), 1)} if pose else None),
                      "proj": proj})
+            if path == "/api/loc/hold":
+                # 现场把摆放往旧图上对时用：锁住 map→base，不让扫描匹配/里程计漂移改位姿。
+                # 只写/删一个开关文件，map_localizer 自己读；不涉及运动指令。
+                q = self._q()
+                on = q.get("on", "1") not in ("0", "false", "off")
+                ok, err = loc_hold_apply(on)
+                if not ok:
+                    return self._json({"ok": False, "msg": "写 %s 失败: %s"
+                                       % (LOC_HOLD_FILE, err)}, 500)
+                try:
+                    lease = float(q["sec"]) if q.get("sec") else None
+                except ValueError:
+                    lease = None
+                switch_remember("loc_hold", on, lease=lease,
+                                src=self.client_address[0])
+                st = read_loc_status()
+                return self._json({"ok": True, "frozen": on,
+                                   "running": bool(st.get("running"))})
             if path == "/api/follow/start":
                 q = self._q()
                 dry = q.get("dry", "0") == "1"
@@ -6594,7 +7435,12 @@ def make_handler(camera, bridge):
             if path == "/api/perception/pub":
                 if PERCEPTION is None:
                     return self._json({"ok": False, "msg": "感知不可用"}, 503)
-                on = self._q().get("on", "1") not in ("0", "false", "off")
+                q = self._q()
+                on = q.get("on", "1") not in ("0", "false", "off")
+                if on and camera is not None and getattr(camera, "paused", False):
+                    return self._json(
+                        {"ok": False,
+                         "msg": "摄像头已让出，先恢复摄像头再发布 /road_perception"}, 409)
                 msg = ""
                 if on:
                     tp = PROCESSES.get("traffic")
@@ -6602,6 +7448,12 @@ def make_handler(camera, bridge):
                         tp.stop()
                         msg = "已停掉出厂的「红绿灯识别」进程（避免两路发布者打架）。"
                 PERCEPTION.set_publish(on)
+                try:
+                    lease = float(q["sec"]) if q.get("sec") else None
+                except ValueError:
+                    lease = None
+                switch_remember("perc_pub", on, lease=lease,
+                                src=self.client_address[0])
                 if not msg:
                     msg = "网页端开始发布 /road_perception" if on else "已停止发布 /road_perception"
                 return self._json({"ok": True, "publish": on, "msg": msg})
@@ -6625,11 +7477,28 @@ def make_handler(camera, bridge):
                 try:
                     bpwm = float(q["brake_pwm"]) if q.get("brake_pwm") else None
                     bsec = float(q["brake_sec"]) if q.get("brake_sec") else None
+                    lease = float(q["sec"]) if q.get("sec") else None
                 except ValueError:
                     return self._json({"ok": False, "msg": "参数错误"}, 400)
-                return self._json({"ok": True, **bridge.set_guard(
+                r = bridge.set_guard(
                     on=on, dist=dist, angle=angle,
-                    brake=brake, brake_pwm=bpwm, brake_sec=bsec)})
+                    brake=brake, brake_pwm=bpwm, brake_sec=bsec)
+                src = self.client_address[0]
+                if on is not None:
+                    switch_remember("guard", on, lease=lease, src=src,
+                                    meta={"dist": r["dist"], "angle": r["angle"]})
+                elif dist is not None or angle is not None:
+                    switch_remember("guard", r["on"], lease=None, src=src,
+                                    meta={"dist": r["dist"], "angle": r["angle"]})
+                if brake is not None:
+                    switch_remember("brake", brake, lease=lease, src=src,
+                                    meta={"brake_pwm": r["brake_pwm"],
+                                          "brake_sec": r["brake_sec"]})
+                elif bpwm is not None or bsec is not None:
+                    switch_remember("brake", r["brake"], lease=None, src=src,
+                                    meta={"brake_pwm": r["brake_pwm"],
+                                          "brake_sec": r["brake_sec"]})
+                return self._json({"ok": True, **r})
             if path == "/api/brake":
                 r = self._gate(True, "刹车")
                 if r:
@@ -6672,13 +7541,46 @@ def make_handler(camera, bridge):
                             pass
                     return self._json({"ok": True, "steer_trim": bridge.set_trim(deg)})
                 return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+            if path == "/api/steer_limits":
+                q = self._q()
+                lim = set_steer_limits(q.get("left"), q.get("right"))
+                lo, hi = steer_ang_range()
+                return self._json({"ok": True, "limits": lim,
+                                   "ang_min": lo, "ang_max": hi})
+            if path == "/api/nav_steer_comp":
+                if NSC is None:
+                    return self._json(
+                        {"ok": False,
+                         "msg": "nav_steer_comp.py 未部署：%s" % (NSC_ERROR or "")}, 503)
+                q = self._q()
+                cur, _ = NSC.load_config(nav_comp_file())
+                raw = dict(cur)
+                if "enabled" in q:
+                    raw["enabled"] = str(q["enabled"]).strip().lower() not in (
+                        "0", "false", "off", "no", "")
+                for key, qk in (("left_pwm_per_rad_s", "left"),
+                                ("right_pwm_per_rad_s", "right"),
+                                ("left_max_pwm", "left_max"),
+                                ("right_max_pwm", "right_max"),
+                                ("center_offset_pwm", "center")):
+                    if qk in q:
+                        raw[key] = q[qk]
+                try:
+                    cfg = NSC.save_config(nav_comp_file(), raw)
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": "配置无效：%s" % exc}, 400)
+                with _KV_LOCK:
+                    _KV_CACHE.pop("nav_steer_comp", None)
+                print("[navcomp] web 更新 -> %s" % json.dumps(cfg, ensure_ascii=False),
+                      flush=True)
+                return self._json({"ok": True, "comp": read_nav_comp()})
             if path == "/api/safety":
                 q = self._q()
                 on = q.get("on", "1") not in ("0", "false", "off")
                 lease = None
-                if "lease" in q:
+                if "lease" in q or "sec" in q:
                     try:
-                        lease = float(q["lease"])
+                        lease = float(q.get("lease", q.get("sec")))
                     except (TypeError, ValueError):
                         lease = None
                 if bridge and bridge.available:
@@ -6687,14 +7589,19 @@ def make_handler(camera, bridge):
                         lk = bridge.lock_state()
                     except Exception:  # noqa: BLE001
                         lk = {}
+                    effective = float(lk.get("lease_sec") or 0)
+                    switch_remember("safety", on,
+                                    lease=(0 if on else effective),
+                                    src=self.client_address[0])
                     print(f"[safety] 安全锁 -> {'开' if on else '关'}"
-                          + ("" if on or not lease else "（%d 分钟后自动上锁）"
-                             % int(lease // 60))
+                          + ("" if on or not effective else "（%d 分钟后自动上锁）"
+                             % int(effective // 60))
                           + f"（来自 {self.client_address[0]}）",
                           flush=True)
                     return self._json({"ok": True, "safety": on,
                                        "lease_left": lk.get("lease_left"),
-                                       "lease_sec": lk.get("lease_sec")})
+                                       "lease_sec": effective,
+                                       "manual": bool(lk.get("manual"))})
                 return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
             if path == "/api/jog":
                 r = self._gate(True, "点动")
@@ -6752,10 +7659,23 @@ def make_handler(camera, bridge):
                 en = q.get("enable")
                 thr = q.get("thr")
                 if en is not None or thr is not None:
-                    return self._json({"ok": True, "near": NEARFIELD.set_cfg(
+                    st = NEARFIELD.set_cfg(
                         enable=(None if en is None
                                 else en not in ("0", "false", "off")),
-                        thr=(None if thr in (None, "") else thr))})
+                        thr=(None if thr in (None, "") else thr))
+                    if en is not None:
+                        try:
+                            lease = float(q["sec"]) if q.get("sec") else None
+                        except ValueError:
+                            lease = None
+                        switch_remember("near", st.get("enable"), lease=lease,
+                                        src=self.client_address[0],
+                                        meta={"thr": st.get("thr")})
+                    elif thr is not None:
+                        switch_remember("near", st.get("enable"), lease=None,
+                                        src=self.client_address[0],
+                                        meta={"thr": st.get("thr")})
+                    return self._json({"ok": True, "near": st})
                 return self._json({"ok": True, "near": NEARFIELD.status()})
             if path == "/api/notice":
                 q = self._q()
@@ -6765,6 +7685,56 @@ def make_handler(camera, bridge):
                     q.get("level", "info")))
             if path == "/api/notice/ack":
                 return self._json(ack_notice())
+            if path == "/api/switches":
+                if SWITCHES is None:
+                    return self._json({"ok": False, "msg": "运行开关未初始化"}, 503)
+                q = self._q()
+                host = self.client_address[0]
+                if q.get("reset") in ("1", "true", "on"):
+                    snap = SWITCHES.reset_all()
+                    return self._json({"ok": True, "switches": snap})
+                name = q.get("name", "")
+                if name not in SWITCH_DEFAULTS:
+                    return self._json({"ok": False, "msg": "未知开关"}, 400)
+                if name in ("remote", "viz", "term"):
+                    if not self._origin_ok():
+                        return self._json({"ok": False, "msg": "来源不被信任"}, 403)
+                    if host in ("127.0.0.1", "::1"):
+                        return self._json(
+                            {"ok": False,
+                             "msg": "这个开关只能人在浏览器上点"}, 403)
+                if "on" not in q:
+                    return self._json({"ok": False, "msg": "缺少 on"}, 400)
+                on = q.get("on") not in ("0", "false", "off")
+                try:
+                    lease = float(q["sec"]) if "sec" in q else None
+                except ValueError:
+                    return self._json({"ok": False, "msg": "sec 不是数字"}, 400)
+                meta = {}
+                try:
+                    if name == "guard":
+                        for k in ("dist", "angle"):
+                            if q.get(k):
+                                meta[k] = float(q[k])
+                        if not meta and bridge is not None:
+                            meta = {"dist": bridge.guard_dist,
+                                    "angle": bridge.guard_angle}
+                    elif name == "brake":
+                        if q.get("brake_pwm"):
+                            meta["brake_pwm"] = float(q["brake_pwm"])
+                        if q.get("brake_sec"):
+                            meta["brake_sec"] = float(q["brake_sec"])
+                        if not meta and bridge is not None:
+                            meta = {"brake_pwm": bridge.brake_pwm,
+                                    "brake_sec": bridge.brake_sec}
+                    elif name == "near" and q.get("thr"):
+                        meta["thr"] = float(q["thr"])
+                except ValueError:
+                    return self._json({"ok": False, "msg": "参数错误"}, 400)
+                st = SWITCHES.apply_and_remember(
+                    name, on, lease=lease, src=host, meta=(meta or None))
+                return self._json({"ok": True, "switch": st,
+                                   "switches": SWITCHES.snapshot()})
             if path == "/api/remote":
                 # 只有"非本机客户端"（人在浏览器上）能开关；助手 ssh 进来是 127.0.0.1，改不了
                 host = self.client_address[0]
@@ -6781,7 +7751,7 @@ def make_handler(camera, bridge):
                     sec = float(q["sec"]) if "sec" in q else None
                 except ValueError:
                     sec = None
-                return self._json({"ok": True, **set_remote(on, sec)})
+                return self._json({"ok": True, **set_remote(on, sec, src=host)})
             if path == "/api/viz/publish":
                 # 和「允许远程动作」一样：只有非本机客户端（浏览器上的人）能开关
                 host = self.client_address[0]
@@ -6798,7 +7768,7 @@ def make_handler(camera, bridge):
                     sec = float(q["sec"]) if "sec" in q else None
                 except ValueError:
                     sec = None
-                return self._json({"ok": True, **set_viz_publish(on, sec)})
+                return self._json({"ok": True, **set_viz_publish(on, sec, src=host)})
             if path == "/api/term/enable":
                 # 和「允许远程动作 / 浏览器发布」一样：只有人在浏览器上能开
                 if not self._origin_ok():
@@ -6868,7 +7838,8 @@ def make_handler(camera, bridge):
                         pass
                 if bridge:
                     bridge.stop_command()
-                return self._json({"ok": True})
+                return self._json({"ok": True,
+                                   "lock": (bridge.lock_state() if bridge else None)})
             if path == "/api/teleop":
                 q = self._q()
                 try:
@@ -6891,11 +7862,224 @@ def make_handler(camera, bridge):
                         except Exception:  # noqa: BLE001
                             pass
                     bridge.set_command(lin, ang)
-                    return self._json({"ok": True})
+                    return self._json({"ok": True,
+                                       "lock": bridge.lock_state()})
                 return self._json({"ok": False, "msg": "遥控不可用"}, 503)
             return self._json({"ok": False, "msg": "not found"}, 404)
 
     return Handler
+
+
+# ---------------------------------------------------------------------------
+# 运行开关：启动恢复 + 到期看门狗
+# ---------------------------------------------------------------------------
+def init_runtime_switches(bridge, camera):
+    """注册每个开关的“应用到 live 状态”回调；必须在 bridge/感知/摄像头创建之后调用。"""
+    global SWITCHES
+    st = SwitchStore(runtime_switches_file())
+    fresh = not os.path.exists(st.path)
+
+    def apply_safety(on, item):
+        if bridge is None:
+            return
+        if on and not getattr(bridge, "safety", True) and hasattr(bridge, "force_relock"):
+            bridge.force_relock()
+        elif hasattr(bridge, "restore_safety"):
+            bridge.restore_safety(on, item)
+        else:
+            bridge.set_safety(on, item.get("src"), lease_sec=0)
+
+    def apply_guard(on, item):
+        if bridge is None:
+            return
+        meta = item.get("meta") or {}
+        bridge.set_guard(on=on, dist=meta.get("dist"), angle=meta.get("angle"))
+
+    def apply_brake(on, item):
+        if bridge is None:
+            return
+        meta = item.get("meta") or {}
+        bridge.set_guard(brake=on,
+                         brake_pwm=meta.get("brake_pwm"),
+                         brake_sec=meta.get("brake_sec"))
+
+    def apply_near(on, item):
+        if NEARFIELD is None:
+            return
+        meta = item.get("meta") or {}
+        NEARFIELD.set_cfg(enable=on, thr=meta.get("thr"))
+
+    def apply_remote(on, item):
+        until = float(item.get("until") or 0)
+        if until > 0:
+            left = max(0.0, until - time.time())
+            _remote_apply(on, sec=max(60.0, left), forever=False)
+            with REMOTE_LOCK["lock"]:
+                REMOTE_LOCK["until"] = until
+                REMOTE_LOCK["sec"] = max(60.0, left)
+        else:
+            _remote_apply(on, sec=0, forever=True)
+
+    def apply_viz(on, item):
+        until = float(item.get("until") or 0)
+        if until > 0:
+            left = max(0.0, until - time.time())
+            _viz_apply(on, sec=max(30.0, left), forever=False)
+            _viz_write_until(until)
+        else:
+            _viz_apply(on, sec=0, forever=True)
+
+    def apply_term(on, item):
+        until = float(item.get("until") or 0)
+        if until > 0:
+            left = max(0.0, until - time.time())
+            _term_apply(on, sec=max(60.0, left), forever=False)
+            with TERM["lock"]:
+                TERM["until"] = until
+                TERM["sec"] = max(60.0, left)
+            _term_save_auth()
+        else:
+            _term_apply(on, sec=0, forever=True)
+            _term_save_auth()
+
+    def apply_loc(on, item):
+        loc_hold_apply(on)
+
+    def apply_camera(on, item):
+        if camera is None:
+            return
+        try:
+            if on:
+                camera.resume()
+            else:
+                camera.pause()
+        except Exception as exc:  # noqa: BLE001
+            print("[switch] 摄像头恢复失败：%s" % exc, flush=True)
+
+    def apply_perc(on, item):
+        if PERCEPTION is None:
+            return
+        if on and camera is not None and getattr(camera, "paused", False):
+            print("[switch] 摄像头已让出，/road_perception 发布不恢复", flush=True)
+            switch_remember("perc_pub", False, lease=0)
+            return
+        try:
+            PERCEPTION.set_publish(on)
+        except Exception as exc:  # noqa: BLE001
+            print("[switch] 感知发布恢复失败：%s" % exc, flush=True)
+
+    def apply_race(on, item):
+        race_set_mode(on)
+
+    def apply_gui(on, item):
+        def run():
+            try:
+                cur = gui_state()
+                state = cur.get("state")
+                if state is None:
+                    return
+                if on and state == "active":
+                    return
+                if (not on) and state in ("inactive", "failed"):
+                    return
+                ok, msg = set_gui(bool(on))
+                print("[switch] 桌面恢复 -> %s：%s"
+                      % ("开" if on else "关", msg), flush=True)
+                if not ok:
+                    try:
+                        actual = gui_state().get("active")
+                    except Exception:  # noqa: BLE001
+                        actual = None
+                    if actual is not None:
+                        switch_remember("gui", bool(actual), lease=0)
+            except Exception as exc:  # noqa: BLE001
+                print("[switch] 桌面恢复失败：%s" % exc, flush=True)
+        threading.Thread(target=run, daemon=True).start()
+
+    st.register("safety", apply_safety)
+    st.register("guard", apply_guard)
+    st.register("brake", apply_brake)
+    st.register("near", apply_near)
+    st.register("remote", apply_remote)
+    st.register("viz", apply_viz)
+    st.register("term", apply_term)
+    st.register("loc_hold", apply_loc)
+    st.register("camera", apply_camera)
+    st.register("perc_pub", apply_perc)
+    st.register("race", apply_race)
+    st.register("gui", apply_gui)
+    if fresh:
+        _seed_legacy_switches(st)
+    SWITCHES = st
+    return st
+
+
+def _seed_legacy_switches(st):
+    """第一次升级到统一开关表时，把旧文件里的状态搬进来，避免升级后“全回默认”。"""
+    # 视觉近障：nearfield.json
+    try:
+        with open(os.path.join(CONFIG.get("workspace", "."), "nearfield.json"),
+                  "r", encoding="utf-8") as fh:
+            d = json.load(fh)
+        st.remember("near", bool(d.get("enable", False)), lease=0,
+                    meta={"thr": float(d.get("thr", 0.85))})
+    except (OSError, ValueError, TypeError):
+        pass
+    # 终端授权：旧 /tmp 文件已经在 import 时读进 TERM
+    try:
+        ts = term_state()
+        if ts.get("allow"):
+            st.remember("term", True,
+                        lease=(0 if ts.get("forever") else float(ts.get("left") or 0)))
+    except Exception:  # noqa: BLE001
+        pass
+    # 浏览器发布：~/.racecar-viz/publish_until
+    try:
+        vs = viz_publish_state()
+        if vs.get("allow"):
+            st.remember("viz", True,
+                        lease=(0 if vs.get("forever") else float(vs.get("left") or 0)))
+    except Exception:  # noqa: BLE001
+        pass
+    # 定位保持：/tmp/loc_hold
+    try:
+        if os.path.exists(LOC_HOLD_FILE):
+            st.remember("loc_hold", True, lease=0)
+    except OSError:
+        pass
+    # 桌面：按当前真实状态记一次，避免升级后把“已经关掉的桌面”又打开
+    try:
+        gs = gui_state()
+        if gs.get("active") is False:
+            st.remember("gui", False, lease=0)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def restore_runtime_switches():
+    global SWITCHES_STARTUP_RESTORED
+    if SWITCHES is None:
+        return []
+    changed = SWITCHES.restore()
+    SWITCHES_STARTUP_RESTORED = changed
+    if changed:
+        parts = []
+        for it in changed:
+            if it.get("manual"):
+                tail = "直到手动"
+            elif it.get("left"):
+                tail = fmt_left(it["left"])
+            else:
+                tail = "—"
+            parts.append("%s=%s(%s)"
+                         % (it["label"], "开" if it["on"] else "关", tail))
+        msg = "本次启动恢复了上次的开关：" + "，".join(parts)
+        print("[switch] " + msg, flush=True)
+        try:
+            push_notice(msg, "warn")
+        except Exception:  # noqa: BLE001
+            pass
+    return changed
 
 
 # ---------------------------------------------------------------------------
@@ -6958,8 +8142,9 @@ def main():
     CONFIG["record_max_sec"] = max(10.0, args.record_max_sec)
     CONFIG["replay_max_sec"] = max(5.0, args.replay_max_sec)
     CONFIG["replay_pause_max_sec"] = max(5.0, args.replay_pause_max_sec)
+    load_steer_limits()
 
-    global PROCESSES, PERCEPTION, CAMERA, NEARFIELD, FOLLOW, REC, REPLAY
+    global PROCESSES, PERCEPTION, CAMERA, NEARFIELD, FOLLOW, REC, REPLAY, BRIDGE
     PROCESSES = build_actions(CONFIG["workspace"])
     FOLLOW = ManagedProcess(
         "follow", "循迹跑车",
@@ -6995,8 +8180,14 @@ def main():
     if NEARFIELD is not None:
         NEARFIELD.load()
 
+    # ---- 运行开关：先按默认值安全启动，再恢复上次未到期的状态 ----
+    BRIDGE = bridge
+    init_runtime_switches(bridge, camera)
+    restore_runtime_switches()
+
     threading.Thread(target=sensor_watchdog, args=(bridge,), daemon=True).start()
     threading.Thread(target=viz_watchdog, daemon=True).start()
+    threading.Thread(target=switch_watchdog, daemon=True).start()
 
     if not args.no_discovery:
         threading.Thread(target=discovery_responder,

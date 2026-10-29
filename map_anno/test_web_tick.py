@@ -46,6 +46,10 @@ class FakeReplay:
 
 def make_bridge():
     b = W.RosBridge("/teleop_cmd_vel")
+    # 这条测试验证的是“机械量程 54..126 的夹紧”，把单边上限放到 36°
+    with W.STEER_LIMITS["lock"]:
+        W.STEER_LIMITS["left"] = 36.0
+        W.STEER_LIMITS["right"] = 36.0
     b.available = True
     b.topic = "/teleop_cmd_vel"
     b.pub = FakePub()
@@ -97,6 +101,23 @@ def test_manual_safety_cap():
     ok(b._lin == 1500.0, "手动连动超 1.5s 应回中：%s" % b._lin)
     ok(b._latched is True, "手动连动超时应 latch")
     ok(b._capped is True, "手动连动超时应 capped")
+
+
+def test_manual_unlock_not_rearmed():
+    b = make_bridge()
+    b.set_safety(False, lease_sec=0)
+    b._safety_off_t = time.monotonic() - 9999
+    b._last_cmd = time.monotonic() - 9999
+    tick(b)
+    ok(b.safety is False, "「直到手动上锁」不应被空闲安全网回锁")
+    ok(b._safety_manual is True, "应记住 manual 标记")
+
+    b2 = make_bridge()
+    b2.set_safety(False, lease_sec=900)
+    b2._safety_off_t = time.monotonic() - 9999
+    b2._last_cmd = time.monotonic() - 9999
+    tick(b2)
+    ok(b2.safety is False, "选了 15 分钟有效期就不该被 5 分钟空闲安全网提前回锁")
 
 
 def test_script_bypasses_cap():
@@ -179,6 +200,7 @@ def main():
     tests = [
         test_script_publish_and_clamp,
         test_manual_safety_cap,
+        test_manual_unlock_not_rearmed,
         test_script_bypasses_cap,
         test_script_watchdog,
         test_trim_clamp,

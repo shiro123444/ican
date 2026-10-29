@@ -9,6 +9,9 @@ pc/cars.json
 __pycache__/
 *.pyc
 map_anno/serve.log
+# 运行开关落盘（每台车自己的状态，不提交）
+runtime_switches.json
+runtime_switches.json.tmp
 
 # ---- 自动备份 / 回收站 ----
 map_anno/trash/

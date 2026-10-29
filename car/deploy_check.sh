@@ -21,6 +21,13 @@ print('  UI版本=%s'%(d.get('version'),))
 g=(d.get('guard') or {}); l=(d.get('lock') or {}); n=(g.get('nearest') or {})
 print('  避障 on=%s dist=%s angle=%s yaw=%s hard=%s'%(g.get('on'),g.get('dist'),g.get('angle'),g.get('yaw'),g.get('hard')))
 print('  安全锁 safety=%s latched=%s cap=%s'%(l.get('safety'),l.get('latched'),d.get('max_move_seconds')))
+sw=d.get('switches') or {}
+chg=[(k,v) for k,v in sw.items() if v.get('changed')]
+def _sw(v):
+    if v.get('manual'): return '∞'
+    return '%.0fs'%(v.get('left') or 0)
+print('  运行开关 非默认=%d %s'%(len(chg), '  '.join('%s=%s(%s)'%(v.get('label'),'开' if v.get('on') else '关',_sw(v)) for k,v in chg)))
+print('  本次恢复=%s'%(', '.join('%s=%s'%(v.get('label'),'开' if v.get('on') else '关') for v in (d.get('switches_startup') or [])) or '-'))
 print('  车头 净距=%s 原始=%s   车尾 净距=%s 原始=%s'%(g.get('front'),g.get('front_raw'),g.get('rear'),g.get('rear_raw')))
 print('  八方向净距: '+'  '.join('%s:%s'%(k,(g.get('sectors') or {}).get(k)) for k in ('0','45','90','135','180','225','270','315')))
 print('  八方向原始: '+'  '.join('%s:%s'%(k,(g.get('sectors_raw') or {}).get(k)) for k in ('0','90','180','270')))

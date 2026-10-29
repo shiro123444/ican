@@ -78,9 +78,9 @@ if python3 -c "import sys; sys.exit(0 if float('$SCAN_DELAY') > 0 else 1)" 2>/de
 fi
 
 if [ -f "$WS/relay.py" ] && ! pgrep -f "relay.py" >/dev/null 2>&1; then
-  python3 "$WS/relay.py" &
+  python3 "$WS/relay.py" --scale "$STEER_SCALE" --comp "$WS/nav_steer_comp.json" &
   AUX+=($!)
-  echo "[nav] relay 已启动 pid=$!"
+  echo "[nav] relay 已启动 pid=$!（转向补偿：$WS/nav_steer_comp.json）"
 fi
 
 # ---- 4. 底盘 + 传感器 ----

@@ -891,6 +891,12 @@ html[data-theme="dark"]{
       <button class="btn sm" onclick="reconnect()">重连</button>
       <button class="btn ghost sm" onclick="openCars()">切换车辆</button>
     </div>
+    <div class="warnbox" id="switchBanner" style="display:none">
+      <span><svg class="si" aria-hidden="true"><use href="#i-warn"/></svg><span id="switchBannerTxt">—</span></span>
+      <div class="sp"></div>
+      <button class="btn ghost sm" onclick="go('set')">查看开关</button>
+      <button class="btn ghost sm" onclick="switchAckStartup()">知道了</button>
+    </div>
     <div class="warnbox" id="replayBanner" style="display:none">
       <span><span class="recDot"></span><b id="replayBannerTitle">回放中</b> · <span id="replayBannerTxt">—</span></span>
       <div class="sp"></div>
@@ -981,6 +987,7 @@ html[data-theme="dark"]{
             <label class="mut" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="kRobot" checked> 车</label>
             <button class="btn ghost sm" id="btnPosMode" onclick="togglePosMode()">定位</button>
             <button class="btn ghost sm" onclick="startAction('loc')">启动定位</button>
+            <button class="btn ghost sm" id="btnLocHold" onclick="toggleLocHold()" title="车不动、把现场摆放往旧图上对时锁住位姿">锁定位姿</button>
             <button class="btn ghost sm" onclick="startAction('mapstatic')">加载地图</button>
             <button class="btn ghost sm" onclick="loadMap(true)">刷新</button>
             <button class="btn ghost sm" id="mapAnnoBtn" style="display:none" onclick="openAnnotate()">标注工具</button>
@@ -1155,7 +1162,7 @@ html[data-theme="dark"]{
             </div>
             <div class="hint" style="margin-top:8px" id="vizPubHint">
               开着时，任何能连上 8765/9090 的浏览器都能发 /teleop_cmd_vel、/goal_pose 等话题，
-              <b>绕过网页安全锁与避障</b>。默认关，10 分钟自动失效。
+              <b>绕过网页安全锁与避障</b>。默认关，默认 10 分钟自动失效；可在「设置 → 运行开关」改成 1 分钟~4 小时或直到手动。
             </div>
           </div>
         </div>
@@ -1360,7 +1367,7 @@ html[data-theme="dark"]{
               <span class="mut">单次连续运动 ≤ <span id="capS" class="num">1.5</span> 秒，到时自动停车</span>
             </label>
             <label class="mut" title="解锁多久后自动重新上锁并回中">解锁有效期
-              <select id="safetyLease">
+              <select id="safetyLease" onchange="swLeaseInline('safety',this.value)">
                 <option value="60">1 分钟</option>
                 <option value="300" selected>5 分钟</option>
                 <option value="900">15 分钟</option>
@@ -1417,10 +1424,15 @@ html[data-theme="dark"]{
           <div class="row" style="margin-top:8px"><span class="mut" style="width:60px;flex:none">后退速度</span>
             <input type="range" id="spdBack" min="10" max="170" value="44"><span class="mut num" id="spdBackV">44</span>
             <button class="btn ghost sm" title="出厂下限 PWM 1330" onclick="$('#spdBack').value=170;updLabels();savePrefs()">满</button></div>
-          <div class="row" style="margin-top:8px"><span class="mut" style="width:60px;flex:none">转向</span>
-            <input type="range" id="trn" min="10" max="36" value="30">
-            <span class="mut num" id="trnV" style="white-space:nowrap">30（左 60° / 右 120°）</span>
-            <button class="btn ghost sm" onclick="$('#trn').value=36;updLabels();savePrefs()">最大</button></div>
+          <div class="row" style="margin-top:8px"><span class="mut" style="width:60px;flex:none">左舵上限</span>
+            <input type="range" id="trnL" min="10" max="36" value="26">
+            <span class="mut num" id="trnLV" style="white-space:nowrap">26 → 舵 64°</span>
+            <button class="btn ghost sm" title="左侧打满 36°（已接近机械极限，容易顶死，慎用）" onclick="$('#trnL').value=36;updLabels();savePrefs();pushSteerLimits()">最大</button></div>
+          <div class="row" style="margin-top:8px"><span class="mut" style="width:60px;flex:none">右舵上限</span>
+            <input type="range" id="trnR" min="10" max="36" value="26">
+            <span class="mut num" id="trnRV" style="white-space:nowrap">26 → 舵 116°</span>
+            <button class="btn ghost sm" title="把左舵上限复制到右舵（恢复左右对称）" onclick="$('#trnR').value=$('#trnL').value;updLabels();savePrefs();pushSteerLimits()">同步</button></div>
+          <div class="row" style="margin-top:2px"><span class="mut" style="font-size:12px">左右分开限制。右侧机械先卡就先收右舵；<b>36° 已贴机械极限，容易顶死，建议 ≤28</b>。只影响遥控/回放，导航走预设增益（见文档）。</span></div>
           <div class="row" style="margin-top:8px"><span class="mut" style="width:60px;flex:none">直行微调</span>
             <input type="range" id="trim" min="-8" max="8" step="0.5" value="0">
             <span class="mut num" id="trimV" style="min-width:74px">0.0°（不用调）</span>
@@ -1921,18 +1933,39 @@ html[data-theme="dark"]{
                   <option value="1800">30 分钟</option>
                   <option value="3600">60 分钟</option>
                   <option value="7200">120 分钟</option>
+                  <option value="0">直到手动</option>
                 </select>
               </label>
               <span class="mut num" id="remoteLeft">—</span>
             </div>
             <div class="hint" id="remoteHint" style="margin:10px 0 0">
-              关着的时候：只有你在本页面点的指令能开动车；助手发来的一切"会让车动"的指令都会被服务端直接拒绝。每次授权会自动过期，时长在左边选（默认 15 分钟，最长 120 分钟）。
+              关着的时候：只有你在本页面点的指令能开动车；助手发来的一切"会让车动"的指令都会被服务端直接拒绝。每次授权按左边选的时长自动过期（默认 15 分钟，最长 120 分钟，或直到手动关闭）。
             </div>
             <div class="dashrow" style="margin-top:10px">
               <span>安全锁</span><div class="sp"></div>
               <span class="tag ok" id="setLockTag">—</span>
               <button class="btn ghost sm" onclick="go('drive')">去遥控页调整</button>
             </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px" id="switchCard">
+          <div class="row wrap">
+            <div>
+              <h3>运行开关 · 重启保留</h3>
+              <p class="mut" style="margin:4px 0 0">安全锁 / 避障 / 远程动作 / 浏览器发布 / 终端等统一在这里选时长。到点自动回默认；选「直到手动」则一直保留（包括整车重启）。</p>
+            </div>
+            <div class="sp"></div>
+            <span class="tag" id="switchSummary">—</span>
+            <button class="btn ghost sm danger" onclick="switchResetAll()">全部恢复默认</button>
+          </div>
+          <div id="switchStartup" class="warnbox" style="display:none;margin-top:10px"></div>
+          <div id="switchList" class="dashlist" style="margin-top:10px">
+            <div class="mut">连接车辆后显示</div>
+          </div>
+          <div class="hint" style="margin-top:10px">
+            安全锁 / 前方避障 / 主动刹车默认“开”；远程动作 / 浏览器发布 / 终端默认“关”。
+            关闭保护类开关后请先确认场地安全。导航转向补偿是标定配置，不参与时长，仍在下方卡片单独保存。
           </div>
         </div>
 
@@ -1970,6 +2003,48 @@ html[data-theme="dark"]{
           </div>
           <div class="hint presetHint" id="presetHint">—</div>
           <pre class="log" id="presetDiff" style="display:none"></pre>
+        </div>
+
+        <div class="card" style="margin-top:14px" id="navCompCard">
+          <div class="row wrap" style="align-items:flex-start">
+            <div>
+              <h3>导航转向补偿 <span class="tag" id="navCompTag">—</span></h3>
+              <p class="mut" style="margin:4px 0 0">只作用于 Nav2（<code>/cmd_vel → relay</code>）。左右机械不对称时按实测 PWM/(rad/s) 修正；直发循迹链不吃这层。</p>
+            </div>
+            <div class="sp"></div>
+            <label class="mut" style="display:inline-flex;align-items:center;gap:6px;margin-top:4px">
+              <input type="checkbox" id="navCompEnabled"> 启用
+            </label>
+          </div>
+          <div class="row wrap" style="margin-top:10px">
+            <span class="mut" style="width:86px;flex:none">左舵比例</span>
+            <input type="number" id="navCompLeft" min="10" max="3000" step="1" style="width:96px">
+            <span class="mut">PWM/(rad/s)</span>
+            <span class="mut" id="navCompLeftMul">—</span>
+          </div>
+          <div class="row wrap" style="margin-top:8px">
+            <span class="mut" style="width:86px;flex:none">右舵比例</span>
+            <input type="number" id="navCompRight" min="10" max="3000" step="1" style="width:96px">
+            <span class="mut">PWM/(rad/s)</span>
+            <span class="mut" id="navCompRightMul">—</span>
+          </div>
+          <div class="row wrap" style="margin-top:8px">
+            <span class="mut" style="width:86px;flex:none">左舵上限</span>
+            <input type="number" id="navCompLeftMax" min="10" max="410" step="1" style="width:96px">
+            <span class="mut">PWM 偏移（相对 1500）</span>
+          </div>
+          <div class="row wrap" style="margin-top:8px">
+            <span class="mut" style="width:86px;flex:none">右舵上限</span>
+            <input type="number" id="navCompRightMax" min="10" max="410" step="1" style="width:96px">
+            <span class="mut">PWM 偏移（相对 1500）</span>
+          </div>
+          <div class="hint" id="navCompHint" style="margin-top:10px">—</div>
+          <div class="row wrap" style="margin-top:10px">
+            <button class="btn sm" onclick="saveNavComp()">保存并生效</button>
+            <button class="btn ghost sm" onclick="navCompDefaults()">恢复实测建议值</button>
+            <button class="btn ghost sm" onclick="navCompDisable()">关闭补偿</button>
+            <span class="mut" id="navCompStatus"></span>
+          </div>
         </div>
 
         <div class="card" style="margin-top:14px">
@@ -2637,10 +2712,11 @@ async function refresh(){
     ACTIONS=s.actions||[];
     // 每步都单独兜住异常：某一步出错不应该让整页按钮都不出来
     [renderActions, fillLogSelect, () => renderStat(s), () => syncGui(s), () => syncLock(s),
-     () => syncTrim(s), mapDiag, () => renderRace(s.race), () => dupCheck(s),
+     () => syncTrim(s), () => syncSteerLimits(s), mapDiag, () => renderRace(s.race), () => dupCheck(s),
      () => renderGuard(s), () => renderDrift(s), () => renderRemote(s), () => renderLoc(s),
      () => renderDash(s), () => renderSettings(s), () => syncCamSwitch(s), () => renderViz(s),
-     () => renderTerm(s), () => renderRec(s), () => renderPresets(s)]
+     () => renderTerm(s), () => renderRec(s), () => renderPresets(s), () => renderNavComp(s),
+     () => renderSwitches(s)]
       .forEach(fn => { try{ fn(); }catch(e){ console.warn('[ui]', e); } });
     const dw=$('#driveWarn'); if(dw) dw.style.display=s.driver_ready?'none':'flex';
   }catch(e){
@@ -2686,7 +2762,7 @@ function renderDash(s){
     ['定位', l.x!=null?`${(+l.x).toFixed(2)}, ${(+l.y).toFixed(2)}`:'—', l.score!=null?'score '+(+l.score).toFixed(3):''],
     ['最后遥控', s.teleop_last?`${s.teleop_last.age}s 前`:'—', s.teleop_last?(s.teleop_last.kind||''):''],
     ['比赛计时', s.race&&s.race.running?`${s.race.elapsed}s`:'—', s.race&&s.race.elapsed?`步骤 ${s.race.step}/${s.race.total}`:''],
-    ['远程授权', s.remote&&s.remote.allow?'已开':'关', s.remote&&s.remote.allow?Math.round((s.remote.left||0)/60)+' 分钟后失效':'默认禁止'],
+    ['远程授权', s.remote&&s.remote.allow?'已开':'关', s.remote&&s.remote.allow?(s.remote.forever?'直到手动':Math.round((s.remote.left||0)/60)+' 分钟后失效'):'默认禁止'],
   ];
   setHtml('#dashTele', tele.map(([k,v,sub])=>
     `<div><span class="k">${esc(k)}</span><b>${esc(String(v))}</b><span class="mut" style="font-size:11px">${esc(sub||'')}</span></div>`).join(''));
@@ -2769,9 +2845,9 @@ function renderViz(s){
 
   const cb=$('#vizPub');
   if(cb && document.activeElement!==cb) cb.checked=!!pub.allow;
-  vizTag('#vizPubTag',!!pub.allow,pub.allow?('已开 · '+Math.ceil((pub.left||0)/60)+' 分钟'):'关闭',false);
+  vizTag('#vizPubTag',!!pub.allow,pub.allow?(pub.forever?'已开 · 直到手动':('已开 · '+Math.ceil((pub.left||0)/60)+' 分钟')):'关闭',false);
   const pl=$('#vizPubLeft');
-  if(pl) pl.textContent=pub.allow?Math.ceil(pub.left||0)+' 秒后失效':'默认禁止';
+  if(pl) pl.textContent=pub.forever?'直到手动关闭':(pub.allow?Math.ceil(pub.left||0)+' 秒后失效':'默认禁止');
   const lb=$('#vizLbBtn'); if(lb) lb.style.display=isLoopbackHost()?'':'none';
 }
 async function vizToggle(what){
@@ -2816,11 +2892,13 @@ async function vizCopy(what){
   toast(ok?('已复制 '+text):text, !ok);
 }
 async function vizPublish(on){
-  if(on && !confirm('允许浏览器向 ROS 发布话题？\n\n任何能连上车的浏览器都能发 /teleop_cmd_vel、/goal_pose 等，网页安全锁和避障不会拦。\n\n10 分钟后自动失效。')) {
+  const sec=swLease('viz',600);
+  const dur=+sec===0?'直到手动关闭':(+sec>=3600?((+sec)/3600)+' 小时':Math.round((+sec)/60)+' 分钟');
+  if(on && !confirm('允许浏览器向 ROS 发布话题？\n\n任何能连上车的浏览器都能发 /teleop_cmd_vel、/goal_pose 等，网页安全锁和避障不会拦。\n\n授权时长：'+dur+'（可在设置 → 运行开关里改）。')) {
     const cb=$('#vizPub'); if(cb) cb.checked=false; return;
   }
   try{
-    const r=await api('/api/viz/publish?on='+(on?1:0)+'&sec=600',{method:'POST'});
+    const r=await api('/api/viz/publish?on='+(on?1:0)+'&sec='+encodeURIComponent(sec),{method:'POST'});
     toast((r&&r.msg)||(r&&r.ok?(on?'已允许浏览器发布':'已关闭浏览器发布'):'操作失败'), !(r&&r.ok));
     refresh();
   }catch(e){ toast('操作失败：'+e, true); }
@@ -3204,6 +3282,7 @@ async function termLoadSessions(){
 function termDurChange(){
   const v=($('#termDur')||{}).value||'3600';
   lsSet(TERM_DUR_KEY, v);
+  try{ localStorage.setItem(SW_LEASE_KEY+'term',v); }catch(e){}
   if(TERM.allow) toast('授权时长在下次开启时生效');
 }
 function termToggleAuth(){
@@ -3713,8 +3792,112 @@ async function presetFixLaunch(){
   if(r&&r.ok) toast(r.msg||'已修复'); else toast((r&&r.msg)||'修复失败', true);
   refresh();
 }
+
+/* ---- 导航转向补偿（只作用于 Nav2 的 relay） ---- */
+const NAVCOMP={scale:null,preset:'',config:null,running:false,dirty:false};
+function navCompNum(id){ const el=$(id); return el?(+el.value||0):0; }
+function updateNavCompPreview(){
+  const scale=+NAVCOMP.scale||0;
+  const l=navCompNum('#navCompLeft'), r=navCompNum('#navCompRight');
+  const lm=navCompNum('#navCompLeftMax'), rm=navCompNum('#navCompRightMax');
+  const off=+((NAVCOMP.config&&NAVCOMP.config.center_offset_pwm)||0);
+  if($('#navCompLeftMul'))
+    $('#navCompLeftMul').textContent=scale>0?`→ ×${(l/scale).toFixed(2)} @ ${scale}`:'—';
+  if($('#navCompRightMul'))
+    $('#navCompRightMul').textContent=scale>0?`→ ×${(r/scale).toFixed(2)} @ ${scale}`:'—';
+  const st=$('#navCompStatus');
+  if(st){
+    if(scale<=0){ st.textContent='—'; return; }
+    const left=(z)=>Math.min(z*l+off,lm);
+    const right=(z)=>Math.max(z*r+off,-rm);
+    const p1=Math.round(1500+left(1)), p11=Math.round(1500+left(1.1));
+    const n1=Math.round(1500+right(-1)), n11=Math.round(1500+right(-1.1));
+    st.textContent=`z=±1 → PWM ${p1} / ${n1} · z=±1.1 → PWM ${p11} / ${n11} · 硬限 ${1500+lm} / ${1500-rm}`;
+  }
+}
+function renderNavComp(s){
+  const card=$('#navCompCard'); if(!card) return;
+  const nc=s&&s.nav_steer_comp;
+  if(!nc){ card.style.display='none'; return; }
+  card.style.display='';
+  NAVCOMP.scale=nc.scale;
+  NAVCOMP.preset=nc.preset||'';
+  NAVCOMP.config=nc.config||null;
+  NAVCOMP.running=!!nc.relay_running;
+  const cfg=nc.config||{};
+  const tag=$('#navCompTag');
+  if(tag){
+    if(!nc.available){ tag.textContent='未部署'; tag.className='tag bad'; }
+    else if(nc.error){ tag.textContent='配置有误'; tag.className='tag bad'; }
+    else if(cfg.enabled){ tag.textContent='已启用'; tag.className='tag ok'; }
+    else { tag.textContent='未启用'; tag.className='tag'; }
+  }
+  const set=(id,v)=>{ const el=$(id); if(el&&document.activeElement!==el) el.value=v; };
+  if(nc.available&&nc.config&&!NAVCOMP.dirty){
+    set('#navCompLeft',cfg.left_pwm_per_rad_s);
+    set('#navCompRight',cfg.right_pwm_per_rad_s);
+    set('#navCompLeftMax',cfg.left_max_pwm);
+    set('#navCompRightMax',cfg.right_max_pwm);
+  }
+  const cb=$('#navCompEnabled');
+  if(cb&&document.activeElement!==cb&&!NAVCOMP.dirty) cb.checked=!!cfg.enabled;
+  let hint=`当前 scale ${nc.scale?(''+nc.scale):'未知'}`;
+  if(nc.preset_label||nc.preset) hint+=` · 预设 ${nc.preset_label||nc.preset}`;
+  hint+=nc.relay_running?' · relay 运行中（保存后约 0.5s 生效）':' · relay 未运行（下次启动 Nav2 生效）';
+  if(nc.scale&&nc.scale>=1000) hint+=' · ⚠ 当前增益偏大，建议先切 tuned 280';
+  if(!nc.available) hint+=' · 车端没部署 nav_steer_comp.py';
+  if(nc.error) hint+=' · ⚠ '+nc.error;
+  if($('#navCompHint')) $('#navCompHint').textContent=hint;
+  updateNavCompPreview();
+}
+async function saveNavComp(forceOff=false){
+  const cfg=NAVCOMP.config||{};
+  const pick=(id,fb)=>{ const v=navCompNum(id); return v||fb; };
+  const enabled=forceOff?false:!!($('#navCompEnabled')&&$('#navCompEnabled').checked);
+  const navRunning=!!(STATUS&&STATUS.presets&&STATUS.presets.nav_running);
+  if(!forceOff && enabled && navRunning){
+    if(!confirm('Nav2 正在跑，改完约 0.5 秒内生效。确定保存？')) return;
+  }
+  NAVCOMP.dirty=true;
+  const qs='?enabled='+(enabled?1:0)
+    +'&left='+encodeURIComponent(pick('#navCompLeft',cfg.left_pwm_per_rad_s||306))
+    +'&right='+encodeURIComponent(pick('#navCompRight',cfg.right_pwm_per_rad_s||215))
+    +'&left_max='+encodeURIComponent(pick('#navCompLeftMax',cfg.left_max_pwm||400))
+    +'&right_max='+encodeURIComponent(pick('#navCompRightMax',cfg.right_max_pwm||300))
+    +'&center='+encodeURIComponent(cfg.center_offset_pwm||0);
+  try{
+    const r=await api('/api/nav_steer_comp'+qs,{method:'POST'});
+    if(!r.ok){ toast('导航转向补偿保存失败：'+(r.msg||''),true); return; }
+    NAVCOMP.dirty=false;
+    if($('#navCompEnabled')) $('#navCompEnabled').checked=enabled;
+    if(r.comp) renderNavComp({nav_steer_comp:r.comp});
+    toast(enabled?'导航转向补偿已启用':'导航转向补偿已关闭');
+  }catch(e){
+    toast('导航转向补偿保存失败：'+(e&&e.message),true);
+  }
+}
+function navCompDefaults(){
+  const set=(id,v)=>{ const el=$(id); if(el) el.value=v; };
+  set('#navCompLeft',306); set('#navCompRight',215);
+  set('#navCompLeftMax',400); set('#navCompRightMax',300);
+  if($('#navCompEnabled')) $('#navCompEnabled').checked=true;
+  NAVCOMP.dirty=true;
+  updateNavCompPreview();
+  toast('已填入实测建议值，点「保存并生效」');
+}
+function navCompDisable(){
+  if($('#navCompEnabled')) $('#navCompEnabled').checked=false;
+  saveNavComp(true);
+}
+['navCompLeft','navCompRight','navCompLeftMax','navCompRightMax'].forEach(id=>{
+  const el=$('#'+id);
+  if(el) el.addEventListener('input',()=>{ NAVCOMP.dirty=true; updateNavCompPreview(); });
+});
+const navCompCb=$('#navCompEnabled');
+if(navCompCb) navCompCb.addEventListener('change',()=>{ NAVCOMP.dirty=true; });
+
 async function camSet(on){
-  const r=await api('/api/camera?on='+(on?'1':'0'),{method:'POST'});
+  const r=await api('/api/camera?on='+(on?'1':'0')+'&sec='+encodeURIComponent(swLease('camera',0)),{method:'POST'});
   if(r&&r.ok===false){ toast(r.msg||'摄像头切换失败', true); }
   else toast(on?'摄像头已恢复':'摄像头已让出给视觉脚本');
   refresh();
@@ -4042,7 +4225,7 @@ async function guiSet(on){
   const cb=$('#guiOn'); if(cb) cb.disabled=true;
   toast(on?'正在启动桌面…':'正在关闭桌面…');
   try{
-    const r=await api('/api/gui?on='+(on?'1':'0'),{method:'POST'});
+    const r=await api('/api/gui?on='+(on?'1':'0')+'&sec='+encodeURIComponent(swLease('gui',0)),{method:'POST'});
     toast((r&&r.msg)||(r&&r.ok?'已切换':'切换失败'), !(r&&r.ok));
   }catch(e){ toast('切换失败：'+e, true); }
   refresh();
@@ -4528,15 +4711,43 @@ async function refreshFollow(){
 }
 function startFollowPoll(){ if(FL_TIMER) return; FL_TIMER=setInterval(refreshFollow, 600); }
 function stopFollowPoll(){ if(FL_TIMER){ clearInterval(FL_TIMER); FL_TIMER=null; } }
+let LOC_FROZEN=false;
+async function toggleLocHold(){
+  const want=!LOC_FROZEN;
+  const l=(STATUS&&STATUS.loc)||{};
+  if(want && !l.running){ toast('定位没在跑：先点「启动定位」，再在地图上点车位',true); return; }
+  if(want && l.waiting){ toast('还没定初始位姿：先在地图上点一下车位/拖朝向',true); return; }
+  try{
+    const r=await api('/api/loc/hold?on='+(want?'1':'0')+'&sec='+encodeURIComponent(swLease('loc_hold',0)),{method:'POST'});
+    if(r&&r.ok){
+      LOC_FROZEN=!!r.frozen;
+      toast(LOC_FROZEN
+        ? '已锁定位姿：车别动，现在可以挪现场摆放；对好后点「解除锁定」'
+        : '已解除锁定：恢复扫描匹配');
+    }else{
+      toast((r&&r.msg)||'切换锁位姿失败',true);
+    }
+  }catch(e){ toast('切换锁位姿失败: '+e.message,true); }
+  const b=$('#btnLocHold'); if(b) b.textContent=LOC_FROZEN?'解除锁定':'锁定位姿';
+}
 function renderLoc(s){
   const l=(s&&s.loc)||{};
   const tag=$('#locTag'); if(!tag) return;
+  if(l.frozen!==undefined){
+    LOC_FROZEN=!!l.frozen;
+    const b=$('#btnLocHold'); if(b) b.textContent=LOC_FROZEN?'解除锁定':'锁定位姿';
+  }
   if(l.running === false){ tag.className='tag'; tag.textContent='定位未启动'; }
   else if(l.waiting){ tag.className='tag warn'; tag.textContent='定位：等初始位姿'; }
   else if(l.x!=null && !l.stale){
-    const bad=(+l.score)>0.20;
-    tag.className='tag '+(bad?'warn':'ok');
-    tag.textContent='定位 score '+(+l.score).toFixed(3)+(bad?'（不采用）':'');
+    if(l.frozen){
+      tag.className='tag';
+      tag.textContent='定位已冻结 · score '+(+l.score).toFixed(3);
+    }else{
+      const bad=(+l.score)>0.20;
+      tag.className='tag '+(bad?'warn':'ok');
+      tag.textContent='定位 score '+(+l.score).toFixed(3)+(bad?'（不采用）':'');
+    }
   }
   else if(l.stale){ tag.className='tag'; tag.textContent='定位（数据旧）'; }
   else { tag.className='tag'; tag.textContent='定位未启动'; }
@@ -4768,7 +4979,7 @@ async function setGuard(){
   const dist=$('#guardDist').value.trim(), angle=$('#guardAngle').value.trim();
   // 空值不要发：状态轮询还没回来时输入框是空的，发空串服务端会当成"参数错误"，
   // 于是"只切换开关"也会失败。
-  let q=`/api/guard?on=${on}`;
+  let q=`/api/guard?on=${on}&sec=${encodeURIComponent(swLease('guard'))}`;
   if(dist!=='')  q+=`&dist=${encodeURIComponent(dist)}`;
   if(angle!=='') q+=`&angle=${encodeURIComponent(angle)}`;
   const r=await api(q,{method:'POST'});
@@ -4783,7 +4994,7 @@ on('#guardAngle','change',setGuard);
 async function setBrake(){
   const b=$('#brakeOn').checked?1:0;
   const p=$('#brakePwm').value.trim(), s=$('#brakeSec').value.trim();
-  let q=`/api/guard?brake=${b}`;
+  let q=`/api/guard?brake=${b}&sec=${encodeURIComponent(swLease('brake'))}`;
   if(p!=='') q+=`&brake_pwm=${encodeURIComponent(p)}`;
   if(s!=='') q+=`&brake_sec=${encodeURIComponent(s)}`;
   const r=await api(q,{method:'POST'});
@@ -4895,7 +5106,7 @@ async function percReset(){
 }
 on('#percPub','change',async e=>{
   const on=e.target.checked;
-  const r=await api('/api/perception/pub?on='+(on?'1':'0'),{method:'POST'});
+  const r=await api('/api/perception/pub?on='+(on?'1':'0')+'&sec='+encodeURIComponent(swLease('perc_pub',0)),{method:'POST'});
   percMsg(r.msg||'');
   e.target.checked=!!r.publish;
 });
@@ -4947,7 +5158,7 @@ async function raceDry(){
 }
 on('#raceMode','change',async e=>{
   const on=e.target.checked;
-  const r=await api('/api/race/mode?on='+(on?'1':'0'),{method:'POST'});
+  const r=await api('/api/race/mode?on='+(on?'1':'0')+'&sec='+encodeURIComponent(swLease('race',0)),{method:'POST'});
   e.target.checked=!!r.mode;
   if(r.mode) toast('比赛模式已开启：网页遥控已锁死。要恢复先把开关关掉。', true);
   refresh();
@@ -4958,10 +5169,11 @@ const MOVE={fwd:false,back:false,left:false,right:false};
 let held=null;                        // 兼容旧引用：非空表示正在开车
 function moveCount(){return (MOVE.fwd?1:0)+(MOVE.back?1:0)+(MOVE.left?1:0)+(MOVE.right?1:0);}
 function cmd(){
-  const f=+$('#spdFwd').value, b=+$('#spdBack').value, trn=+$('#trn').value;
+  const f=+$('#spdFwd').value, b=+$('#spdBack').value;
+  const tl=+$('#trnL').value, tr=+$('#trnR').value;
   let lin=1500, ang=90;
   if(MOVE.fwd&&!MOVE.back)lin=1500+f; else if(MOVE.back&&!MOVE.fwd)lin=1500-b;
-  if(MOVE.left&&!MOVE.right)ang=90-trn; else if(MOVE.right&&!MOVE.left)ang=90+trn;
+  if(MOVE.left&&!MOVE.right)ang=90-tl; else if(MOVE.right&&!MOVE.left)ang=90+tr;
   return {lin,ang};
 }
 const DIRNAME={'fwd-left':'左前','fwd':'前进','fwd-right':'右前','left':'左转','right':'右转',
@@ -4973,13 +5185,20 @@ function dirKey(){
   return v&&h?`${v}-${h}`:(v||h);
 }
 let sendBusy=false;   // 防止请求堆积：堆积会让"松手"迟到，看起来就是"多走一下"
-async function send(){
+let LAST_LOCK=null;   // 最近一次遥控响应里的安全锁状态（回正时用来提示"已锁存"）
+async function send(force=false){
   if(moveCount()===0){
     sendBusy=false;
-    try{ await fetch(u('/api/teleop/stop'),{method:'POST'}); }catch(e){}
-    return;
+    try{
+      const r=await fetch(u('/api/teleop/stop'),{method:'POST'});
+      let j={}; try{ j=await r.json(); }catch(e){}
+      if(j&&j.lock)LAST_LOCK=j.lock;
+      return r.ok;
+    }catch(e){
+      return false;
+    }
   }
-  if(sendBusy) return;
+  if(sendBusy&&!force) return false;
   sendBusy=true;
   const {lin,ang}=cmd();
   const low = Math.abs(lin-1500)>0 && Math.abs(lin-1500)<44;
@@ -4988,12 +5207,16 @@ async function send(){
   if($('#camTpMsg'))$('#camTpMsg').innerHTML=msg;
   try{
     const r=await fetch(u('/api/teleop?lin='+lin+'&ang='+ang),{method:'POST'});
+    let j={}; try{ j=await r.json(); }catch(e){}
+    if(j&&j.lock)LAST_LOCK=j.lock;
     if(!r.ok){
-      let j={}; try{ j=await r.json(); }catch(e){}
       toast('遥控被服务端拒绝：'+(j.msg||('HTTP '+r.status)), true);
+      return false;
     }
+    return true;
   }catch(e){
     toast('遥控请求发不出去：'+(e && e.message), true);
+    return false;
   }finally{
     sendBusy=false;
   }
@@ -5019,17 +5242,37 @@ function stopAll(){for(const k in MOVE)MOVE[k]=false; held=null;
   if($('#camTpMsg'))$('#camTpMsg').textContent='已停车'; syncPress();}
 function stopNow(){stopAll();fetch(u('/api/teleop/stop')).catch(()=>{});}
 /* 只回正前轮：清掉左右转向，保留当前前进/后退油门。
-   没踩油门时 send() 会走 /api/teleop/stop，下发中位 1500/90。 */
-function centerSteer(){
+   没踩油门时 send() 会走 /api/teleop/stop，下发中位 1500/90。
+   注意：如果已经有遥控请求在飞（弱网下很常见），先等它落地再发回正，
+   否则会被 sendBusy 丢掉 —— 表现就是"按 C 没反应"。 */
+const sleepMs=ms=>new Promise(r=>setTimeout(r,ms));
+async function centerSteer(){
   MOVE.left=false; MOVE.right=false;
   const moving=cmd().lin!==1500;          // 前进/后退真正有油门，才叫"继续行驶"
   held=moveCount()?'drive':null;
   syncPress();
-  send();
-  const msg=moving?'前轮已回正 · 继续行驶':'前轮已回正 · 中位 1500/90';
+  for(let i=0;i<60&&sendBusy;i++) await sleepMs(20);
+  let ok=false;
+  if(moveCount()===0){
+    // 没油门：直接发中位；服务端会顺便清掉安全锁锁存
+    try{
+      const r=await fetch(u('/api/teleop/stop'),{method:'POST'});
+      let j={}; try{ j=await r.json(); }catch(e){}
+      if(j&&j.lock)LAST_LOCK=j.lock;
+      ok=r.ok;
+    }catch(e){ ok=false; }
+  }else{
+    ok=await send(true);
+    if(!ok&&sendBusy){ await sleepMs(40); ok=await send(true); }
+  }
+  if(!ok){ toast('回正请求没发出去（检查网络/页面连接）', true); return; }
+  const latched=!!(LAST_LOCK&&LAST_LOCK.latched);
+  const msg=latched
+    ? '前轮已回正 · 安全锁已锁存，松手后再动'
+    : (moving?'前轮已回正 · 继续行驶':'前轮已回正 · 中位 1500/90');
   const m=$('#tpMsg'); if(m)m.textContent=msg;
   if($('#camTpMsg'))$('#camTpMsg').textContent=msg;
-  toast(moving?'前轮已回正（继续行驶）':'前轮已回正');
+  toast(msg, latched);
 }
 
 /* 方向盘：遥控页 + 摄像头页共用，支持多指组合
@@ -5082,24 +5325,64 @@ window.addEventListener('blur',()=>{for(const k in POINTER_DIR)delete POINTER_DI
 function updLabels(){
   $('#spdFwdV').textContent=$('#spdFwd').value;
   $('#spdBackV').textContent=$('#spdBack').value;
-  const t=+$('#trn').value;
-  $('#trnV').textContent=`${t}（左 ${90-t}° / 右 ${90+t}°）`;
+  const l=+$('#trnL').value, r=+$('#trnR').value;
+  if($('#trnLV'))$('#trnLV').textContent=`${l} → 舵 ${90-l}°`;
+  if($('#trnRV'))$('#trnRV').textContent=`${r} → 舵 ${90+r}°`;
+}
+/* 左右上限：服务端也夹（steer_limits.json），刷新/换设备后仍生效。
+   导航不走 /teleop_cmd_vel，所以这里只保护遥控和动作回放。 */
+let steerPushTimer=null, steerSynced=false;
+function pushSteerLimits(){
+  clearTimeout(steerPushTimer);
+  const send=async()=>{
+    try{
+      const r=await api('/api/steer_limits?left='+encodeURIComponent($('#trnL').value)
+                              +'&right='+encodeURIComponent($('#trnR').value),{method:'POST'});
+      if(!r.ok) toast('左右转向上限保存失败：'+(r.msg||''),true);
+    }catch(e){ toast('左右转向上限保存失败：'+(e&&e.message),true); }
+  };
+  steerPushTimer=setTimeout(send,350);
+}
+function applySteerLimits(lim){
+  if(!lim) return;
+  const c=v=>Math.max(10,Math.min(36,+v||36));
+  const el=document.activeElement;
+  if(el!==$('#trnL')) $('#trnL').value=c(lim.left);
+  if(el!==$('#trnR')) $('#trnR').value=c(lim.right);
+  updLabels();
+}
+function syncSteerLimits(s){
+  if(steerSynced || !s || !s.steer_limits) return;
+  steerSynced=true;
+  if(s.steer_limits.saved){
+    // 服务端已有保存值：以它为准（换浏览器/清缓存也不会丢）
+    applySteerLimits(s.steer_limits);
+  }else{
+    // 第一次升级：把本机旧的 rc-trn 推到服务端
+    pushSteerLimits();
+  }
 }
 function savePrefs(){
   lsSet('rc-spdFwd',$('#spdFwd').value);
   lsSet('rc-spdBack',$('#spdBack').value);
-  lsSet('rc-trn',$('#trn').value);
+  lsSet('rc-trnL',$('#trnL').value);
+  lsSet('rc-trnR',$('#trnR').value);
 }
 function loadPrefs(){
   const g=(k,d)=>{const v=lsGet(k);return v===null?d:+v;};
+  const legacy=g('rc-trn',26);                 // 旧的单边滑条 → 两边都继承
+  const c=v=>Math.max(10,Math.min(36,v));
   $('#spdFwd').value=Math.min(180,g('rc-spdFwd',44));
   $('#spdBack').value=Math.min(170,g('rc-spdBack',44));
-  $('#trn').value=Math.min(36,g('rc-trn',30));
+  $('#trnL').value=c(g('rc-trnL',legacy));
+  $('#trnR').value=c(g('rc-trnR',legacy));
   if($('#pulseMs')){const p=Math.max(0,Math.min(2000,g('rc-pulse',150)));$('#pulseMs').value=p;PULSE_MS=p;}
   if($('#jogMs')){$('#jogMs').value=Math.max(100,Math.min(2000,g('rc-jogms',400)));}
 }
-['spdFwd','spdBack','trn'].forEach(id=>$('#'+id).addEventListener('input',()=>{
-  updLabels(); savePrefs(); if(moveCount())send();}));
+['spdFwd','spdBack','trnL','trnR'].forEach(id=>$('#'+id).addEventListener('input',()=>{
+  updLabels(); savePrefs();
+  if(id==='trnL'||id==='trnR') pushSteerLimits();
+  if(moveCount())send();}));
 loadPrefs(); updLabels(); renderDir(); trimLabel();
 
 /* 键盘遥控：WASD / 方向键 / 空格停车 / C 回正，可同时按住组合 */
@@ -5129,8 +5412,12 @@ window.addEventListener('keydown',e=>{
     else { stopNow(); recAnimStop(); }
     return;
   }
-  if(!drivingKeysActive())return;
   const c=KEYMAP[e.key]; if(!c)return;
+  if(!drivingKeysActive()){
+    // C 是"回正"，在其它页面按了也要有反馈，不然很像没反应
+    if(c==='center') toast('回正快捷键只在「遥控」或「摄像头·实时」页生效');
+    return;
+  }
   e.preventDefault(); if(kDown[e.key])return; kDown[e.key]=true;
   if(c==='center'){ centerSteer(); return; }
   setDir(c,true);
@@ -5154,21 +5441,198 @@ function fmtLeft(sec){
   sec=Math.max(0,Math.round(+sec||0));
   return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
 }
+
+/* ---- 运行开关（统一持久化 + 时长/到期回默认） ---- */
+const SW_LEASE_KEY='rc.sw.lease.';
+const SW_ACK_KEY='rc.sw.ack.';
+const SW_LEASE_OPTS=[[60,'1 分钟'],[300,'5 分钟'],[900,'15 分钟'],[1800,'30 分钟'],
+                     [3600,'1 小时'],[7200,'2 小时'],[14400,'4 小时'],[0,'直到手动']];
+const SW_FALLBACK={safety:300,guard:300,brake:300,near:300,remote:900,viz:600,
+                   term:3600,loc_hold:0,camera:0,perc_pub:0,race:0,gui:0};
+function swLease(name,fallback){
+  const it=STATUS&&STATUS.switches&&STATUS.switches[name];
+  if(it&&it.changed&&it.lease!=null) return it.lease;
+  try{ const v=localStorage.getItem(SW_LEASE_KEY+name); if(v!=null&&v!=='') return +v; }catch(e){}
+  return (fallback==null?300:+fallback);
+}
+function swLeaseInline(name,val){
+  try{ localStorage.setItem(SW_LEASE_KEY+name,val); }catch(e){}
+}
+function swLeaseOpts(sel){
+  const opts=SW_LEASE_OPTS.slice();
+  const v=Math.round(+sel||0);
+  if(!opts.some(o=>o[0]===v)) opts.push([v,(v>=3600?(v/3600)+' 小时':Math.round(v/60)+' 分钟')]);
+  return opts.map(([a,b])=>`<option value="${a}"${a===v?' selected':''}>${b}</option>`).join('');
+}
+function swStateText(it){
+  if(!it) return '—';
+  if(it.manual) return '∞';
+  const left=swLeft(it);
+  if(left!=null) return fmtLeft(left);
+  return '';
+}
+function swLeft(it){
+  if(!it) return null;
+  if(+it.until>0) return Math.max(0, +it.until - Date.now()/1000);
+  return (it.left!=null?+it.left:null);
+}
+function swStartText(it){
+  const left=swLeft(it);
+  return `${it.on?'开':'关'}${it.manual?'(∞)':(left!=null?'('+fmtLeft(left)+')':'')}`;
+}
+function renderSwitches(s){
+  s=s||STATUS;
+  const sw=(s&&s.switches)||{};
+  const names=Object.keys(sw);
+  const box=$('#switchList');
+  const banner=$('#switchBanner');
+  const startup=(s&&s.switches_startup)||[];
+  let ack='';
+  try{ ack=localStorage.getItem(SW_ACK_KEY+((s&&s.started_at)||''))||''; }catch(e){}
+  if(banner){
+    if(startup.length&&ack!=='1'){
+      const parts=startup.map(it=>`${esc(it.label)}=${swStartText(it)}`);
+      const t=$('#switchBannerTxt'); if(t) t.textContent='本次启动恢复了上次的开关：'+parts.join('，');
+      banner.style.display='flex';
+    }else{
+      banner.style.display='none';
+    }
+  }
+  const sb=$('#switchStartup');
+  if(sb){
+    if(startup.length&&ack!=='1'){
+      const parts=startup.map(it=>`<b>${esc(it.label)}</b>=${swStartText(it)}`);
+      sb.innerHTML=`<span><svg class="si" aria-hidden="true"><use href="#i-warn"/></svg>本次启动恢复了上次的开关：${parts.join('，')}</span><div class="sp"></div><button class="btn ghost sm" onclick="switchAckStartup()">知道了</button>`;
+      sb.style.display='flex';
+    }else{
+      sb.style.display='none';
+    }
+  }
+  if(!box) return;
+  if(!names.length){
+    box.innerHTML='<div class="mut">车端没有运行开关接口（可能版本不匹配）</div>';
+    return;
+  }
+  const sig=names.map(n=>n+':'+(sw[n].group||'')).join('|');
+  if(box.dataset.sig!==sig){
+    box.dataset.sig=sig;
+    const groups={};
+    names.forEach(n=>{ const g=sw[n].group||'其他'; (groups[g]=groups[g]||[]).push(n); });
+    box.innerHTML=Object.keys(groups).map(g=>{
+      const rows=groups[g].map(n=>{
+        const it=sw[n];
+        const lease=(it.changed&&it.lease!=null)?it.lease:swLease(n,SW_FALLBACK[n]);
+        return `<div class="dashrow">
+          <label class="switch" title="${esc(it.label)}"><input type="checkbox" data-sw="${n}" ${it.on?'checked':''} onchange="switchToggle('${n}',this.checked,this)">
+            <span class="track"></span><span><b>${esc(it.label)}</b></span></label>
+          <select data-swlease="${n}" onchange="switchLease('${n}',this.value)" title="有效时长">${swLeaseOpts(lease)}</select>
+          <span class="tag ${it.changed?'warn':'ok'}" data-swt="${n}">${it.changed?(it.on?'已开':'已关'):'默认'}</span>
+          <span class="mut num" data-swleft="${n}">${swStateText(it)}</span>
+          <div class="sp"></div>
+          <span class="mut" style="font-size:12px">${it.src?('来自 '+esc(it.src)):''}</span>
+          <button class="btn ghost sm" onclick="switchResetOne('${n}')">恢复默认</button>
+        </div>`;
+      }).join('');
+      return `<div class="mut" style="margin:12px 0 4px;font-weight:600">${esc(g)}</div>${rows}`;
+    }).join('');
+  }
+  names.forEach(n=>{
+    const it=sw[n];
+    const cb=box.querySelector(`input[data-sw="${n}"]`);
+    if(cb&&document.activeElement!==cb) cb.checked=!!it.on;
+    const sel=box.querySelector(`select[data-swlease="${n}"]`);
+    if(sel&&document.activeElement!==sel){
+      const v=String(Math.round((it.changed&&it.lease!=null)?it.lease:swLease(n,SW_FALLBACK[n])));
+      if(sel.value!==v&&Array.from(sel.options).some(o=>o.value===v)) sel.value=v;
+    }
+    const tag=box.querySelector(`[data-swt="${n}"]`);
+    if(tag){
+      tag.textContent=it.changed?(it.on?'已开':'已关'):'默认';
+      tag.className='tag '+(it.changed?'warn':'ok');
+    }
+    const left=box.querySelector(`[data-swleft="${n}"]`);
+    if(left) left.textContent=swStateText(it);
+  });
+  const changed=names.filter(n=>sw[n].changed);
+  const manual=changed.filter(n=>sw[n].manual);
+  const sum=$('#switchSummary');
+  if(sum){
+    sum.textContent=changed.length?`${changed.length} 个非默认${manual.length?` · ${manual.length} 个永久`:''}`:'全部默认';
+    sum.className='tag '+(changed.length?'warn':'ok');
+  }
+}
+async function switchToggle(name,on,el){
+  const sel=document.querySelector(`select[data-swlease="${name}"]`);
+  const sec=sel?sel.value:swLease(name);
+  try{ localStorage.setItem(SW_LEASE_KEY+name,sec); }catch(e){}
+  try{
+    const r=await api('/api/switches?name='+encodeURIComponent(name)+'&on='+(on?1:0)+'&sec='+encodeURIComponent(sec),{method:'POST'});
+    if(!r.ok){ toast(r.msg||'开关设置失败',true); if(el) el.checked=!on; }
+  }catch(e){ toast('开关设置失败：'+e.message,true); if(el) el.checked=!on; }
+  refresh();
+}
+async function switchLease(name,val){
+  try{ localStorage.setItem(SW_LEASE_KEY+name,val); }catch(e){}
+  if(name==='safety'){ const el=$('#safetyLease'); if(el) el.value=String(val); }
+  if(name==='remote'){
+    const el=$('#remoteSec'); if(el) el.value=String(val);
+    try{ localStorage.setItem('remoteSec',val); }catch(e){}
+  }
+  if(name==='term'){
+    const el=$('#termDur'); if(el) el.value=String(val);
+    try{ lsSet(TERM_DUR_KEY,val); }catch(e){}
+  }
+  const it=STATUS.switches&&STATUS.switches[name];
+  if(!it||!it.changed) return;
+  try{
+    const r=await api('/api/switches?name='+encodeURIComponent(name)+'&on='+(it.on?1:0)+'&sec='+encodeURIComponent(val),{method:'POST'});
+    if(!r.ok) toast(r.msg||'时长设置失败',true);
+  }catch(e){ toast('时长设置失败：'+e.message,true); }
+  refresh();
+}
+async function switchResetOne(name){
+  const it=STATUS.switches&&STATUS.switches[name];
+  if(!it) return;
+  if(!confirm(`把「${it.label}」恢复默认（${it.default?'开':'关'}）？`)) return;
+  try{
+    const r=await api('/api/switches?name='+encodeURIComponent(name)+'&on='+(it.default?1:0)+'&sec=0',{method:'POST'});
+    if(!r.ok) toast(r.msg||'恢复失败',true);
+  }catch(e){ toast('恢复失败：'+e.message,true); }
+  refresh();
+}
+async function switchResetAll(){
+  if(!confirm('把所有运行开关恢复默认？\n安全锁会重新锁上，避障/刹车会打开，远程/发布/终端会关闭。')) return;
+  try{
+    const r=await api('/api/switches?reset=1',{method:'POST'});
+    if(!r.ok) toast(r.msg||'恢复失败',true);
+    else toast('已全部恢复默认');
+  }catch(e){ toast('恢复失败：'+e.message,true); }
+  refresh();
+}
+function switchAckStartup(){
+  const s=STATUS||{}; const sid=s.started_at||'';
+  try{ localStorage.setItem(SW_ACK_KEY+sid,'1'); }catch(e){}
+  const b=$('#switchBanner'); if(b) b.style.display='none';
+  const sb=$('#switchStartup'); if(sb) sb.style.display='none';
+}
 function updateLock(s){
   const on=$('#safety').checked, t=$('#lockTag');
   const lk=(s&&s.lock)||{};
   const left=(!on&&lk.lease_left!=null)?+lk.lease_left:null;
+  const manual=!on&&!!lk.manual;
+  const latched=!!lk.latched;
   if(t){
-    t.textContent=on?'已锁':(left!=null?('已解锁 · '+fmtLeft(left)):'已解锁');
-    t.className='tag '+(on?'ok':'warn');
+    t.textContent=on?(latched?'已锁 · 已锁存':'已锁'):(manual?'已解锁 · 直到手动':(left!=null?('已解锁 · '+fmtLeft(left)):'已解锁'));
+    t.className='tag '+((on&&!latched)?'ok':'warn');
   }
   const st=$('#setLockTag');
   if(st){ st.textContent=on?'已锁':'已解锁'; st.className='tag '+(on?'ok':'warn'); }
   const bar=$('#lockBar');
-  if(bar) bar.style.background=on?'':'var(--warn-bg)';
+  if(bar) bar.style.background=(on&&!latched)?'':'var(--warn-bg)';
   const sl=$('#safetyLeft');
   if(sl){
     if(on) sl.textContent='';
+    else if(manual) sl.textContent='直到手动上锁（不会自动回锁）';
     else sl.textContent=(left!=null)?('到期自动上锁 '+fmtLeft(left)):('长时间空闲会自动上锁');
   }
   const sel=$('#safetyLease');
@@ -5338,7 +5802,7 @@ async function nearSet(){
   const on=($('#nearOn')&&$('#nearOn').checked)?1:0;
   const thr=$('#nearThr')?$('#nearThr').value:'';
   try{
-    const r=await api(`/api/near?enable=${on}&thr=${encodeURIComponent(thr)}`,{method:'POST'});
+    const r=await api(`/api/near?enable=${on}&thr=${encodeURIComponent(thr)}&sec=${encodeURIComponent(swLease('near'))}`,{method:'POST'});
     if(!r.ok) toast(r.msg||'设置失败',true);
     else toast('视觉近障：'+(on?'已启用（会拦前进）':'关闭')+' · 阈值 '+r.near.thr);
   }catch(e){ toast('设置失败：'+(e&&e.message),true); }
@@ -5399,7 +5863,13 @@ function renderRemote(s){
   if(r){
     if(document.activeElement!==cb) cb.checked=!!r.allow;
     const left=$('#remoteLeft');
-    if(left) left.innerHTML = r.allow ? `${si('check')} 已允许（还有 ${Math.round(r.left/60)} 分钟自动关）` : `${si('lock')} 现在禁止（默认）`;
+    if(left) left.innerHTML = r.allow ? `${si('check')} ${r.forever?'已允许（直到手动关闭）':`已允许（还有 ${Math.round(r.left/60)} 分钟自动关）`}` : `${si('lock')} 现在禁止（默认）`;
+    const it=s.switches&&s.switches.remote;
+    const sel=$('#remoteSec');
+    if(it&&it.changed&&it.lease!=null&&sel&&document.activeElement!==sel){
+      const v=String(Math.round(it.lease));
+      if(Array.from(sel.options).some(o=>o.value===v)) sel.value=v;
+    }
   }
   const n=s&&s.notice;
   const pc=$('#pcNotice');
@@ -5431,10 +5901,10 @@ async function setRemote(){
   const on=$('#remoteAllow').checked?1:0;
   const sel=$('#remoteSec');
   const sec=(sel&&sel.value)||'900';
-  try{ localStorage.setItem('remoteSec',sec); }catch(e){}
+  try{ localStorage.setItem('remoteSec',sec); localStorage.setItem(SW_LEASE_KEY+'remote',sec); }catch(e){}
   const r=await api('/api/remote?on='+on+'&sec='+sec,{method:'POST'});
   if(!r.ok) toast(r.msg||'设置失败',true);
-  else toast(on?`已允许远程动作 ${Math.round((r.left||0)/60)} 分钟（到时自动关）`:'已禁止远程动作');
+  else toast(on?(r.forever?'已允许远程动作（直到手动关闭）':`已允许远程动作 ${Math.round((r.left||0)/60)} 分钟（到时自动关）`):'已禁止远程动作');
   refresh();
 }
 async function ackNotice(){
@@ -5446,7 +5916,7 @@ try{
   const _rs=localStorage.getItem('remoteSec');
   if(_rs && $('#remoteSec')) $('#remoteSec').value=_rs;
 }catch(e){}
-on('#remoteSec','change',()=>{ try{ localStorage.setItem('remoteSec',$('#remoteSec').value); }catch(e){} });
+on('#remoteSec','change',()=>{ try{ localStorage.setItem('remoteSec',$('#remoteSec').value); localStorage.setItem(SW_LEASE_KEY+'remote',$('#remoteSec').value); }catch(e){} });
 
 /* ---- 录制 / 回放 / 动作库 ---- */
 const REC_UI={

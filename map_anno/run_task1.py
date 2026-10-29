@@ -783,7 +783,7 @@ cd %s || exit 3
 . /opt/ros/humble/setup.bash
 . install/setup.bash 2>/dev/null
 export FASTRTPS_DEFAULT_PROFILES_FILE=/tmp/fastdds_udp.xml
-exec python3 /tmp/map_localizer.py --map %s --start=%s --rate 3.0
+exec python3 /tmp/map_localizer.py --map %s --start=%s --rate 3.0 --freeze-flag /tmp/loc_hold
 """ % (WS, map_yaml, ",".join("%.3f" % v for v in parts))
     local = os.path.join(OUT, "run_loc.sh")
     with open(local, "w", encoding="utf-8", newline="\n") as fh:
@@ -791,7 +791,8 @@ exec python3 /tmp/map_localizer.py --map %s --start=%s --rate 3.0
     rc, out = up(local, "/tmp/run_loc.sh")
     if rc != 0 and not DRY:
         die("传 run_loc.sh 失败: %s" % out.strip()[-200:])
-    sh("pkill -f '[m]ap_localizer.py'; pkill -f '[l]ocalization_slam_toolbox_node'; sleep 2; "
+    sh("pkill -f '[m]ap_localizer.py'; pkill -f '[l]ocalization_slam_toolbox_node'; "
+       "rm -f /tmp/loc_hold; [ -f /tmp/loc_hold_wanted ] && touch /tmp/loc_hold; sleep 2; "
        "cd %s && rm -f loc.log && (nohup bash /tmp/run_loc.sh > loc.log 2>&1 < /dev/null & "
        "echo LOC_$!)" % WS, timeout=40)
 

@@ -440,6 +440,35 @@ def main():
                      urllib.parse.quote(jitter_name), "POST")
         ok(st == 200 and r["ok"], "删除抖动测试录制")
 
+        # 8. 导航转向补偿（relay.py 的配置接口）
+        st, r = call("/api/nav_steer_comp")
+        ok(st == 200 and r["ok"] and r.get("available") is True,
+           "读取转向补偿：%s %s" % (st, r))
+        ok(r["config"]["enabled"] is False, "默认应关闭：%s" % r["config"])
+
+        st, r = call("/api/nav_steer_comp?enabled=1&left=306&right=215"
+                     "&left_max=400&right_max=300", "POST")
+        ok(st == 200 and r["ok"], "保存转向补偿：%s %s" % (st, r))
+        ok(r["comp"]["config"]["enabled"] is True
+           and r["comp"]["config"]["left_pwm_per_rad_s"] == 306
+           and r["comp"]["config"]["right_max_pwm"] == 300,
+           "保存后的值：%s" % r["comp"]["config"])
+        ok(os.path.exists(os.path.join(root, "nav_steer_comp.json")),
+           "nav_steer_comp.json 应落盘")
+
+        st, r = call("/api/nav_steer_comp?right_max=999", "POST")
+        ok(st == 400 and r["ok"] is False, "越界值应拒绝：%s %s" % (st, r))
+        st, r = call("/api/nav_steer_comp?left=abc", "POST")
+        ok(st == 400 and r["ok"] is False, "非数字应拒绝：%s %s" % (st, r))
+
+        nc = W.read_nav_comp()
+        ok(nc.get("available") is True and nc["config"]["enabled"] is True,
+           "状态快照应带转向补偿：%s" % nc)
+
+        st, r = call("/api/nav_steer_comp?enabled=0", "POST")
+        ok(st == 200 and r["ok"] and r["comp"]["config"]["enabled"] is False,
+           "关闭转向补偿：%s %s" % (st, r))
+
         print("全部 HTTP 接口测试通过")
     finally:
         stop_hb.set()
