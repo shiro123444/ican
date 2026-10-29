@@ -1016,6 +1016,49 @@ html[data-theme="dark"]{
           </div>
         </div>
 
+        <!-- 单点导航 + 自动定位 -->
+        <div class="card" id="navCard" style="margin-top:14px">
+          <div class="row wrap">
+            <h3 style="margin:0;font-size:14px">单点导航 · 自动定位</h3>
+            <span class="tag" id="navFlowTag">未开始</span>
+            <div class="sp"></div>
+            <button class="btn" id="btnNavStart" onclick="startNavFlow()">一键启动</button>
+            <button class="btn ghost sm" id="btnReloc" onclick="relocalizeNow()">全图重定位</button>
+            <button class="btn danger sm" id="btnNavStop" onclick="cancelNavGoal()">停车</button>
+          </div>
+          <div class="tel" style="margin-top:12px">
+            <div><span class="k">① 底盘 · 雷达</span><b id="nsCar">—</b></div>
+            <div><span class="k">② Nav2</span><b id="nsNav">—</b></div>
+            <div><span class="k">③ 定位</span><b id="nsLoc">—</b></div>
+            <div><span class="k">④ 位姿</span><b id="nsPose">—</b></div>
+          </div>
+          <div class="row wrap" style="margin-top:10px">
+            <span class="mut" id="navFlowMsg">点「一键启动」：起底盘 + Nav2 → 起定位 → 全图定位</span>
+            <div class="sp"></div>
+            <label class="mut" style="display:inline-flex;align-items:center;gap:6px" title="定位丢了（手推车/被挡住）时自动重新全图定位">
+              <input type="checkbox" id="navAutoReloc" checked onchange="toggleAutoReloc()"> 自动重定位
+            </label>
+          </div>
+          <div class="mut" id="locMsg" style="margin-top:6px;white-space:pre-wrap"></div>
+          <div class="warnbox" id="navWarn" style="display:none;margin-top:10px;white-space:pre-wrap"></div>
+
+          <div class="row wrap" style="margin-top:14px">
+            <button class="btn ghost sm" id="btnGoalMode" onclick="toggleGoalMode()">在地图上点目标</button>
+            <span class="mut" id="goalInfo">还没有目标</span>
+            <div class="sp"></div>
+            <span class="tag" id="goalTag">空闲</span>
+          </div>
+          <div class="row wrap" style="margin-top:10px">
+            <label class="mut" style="display:inline-flex;align-items:center;gap:6px">
+              <input type="checkbox" id="goalSafe" onchange="syncGoalButtons()"> 场地无人 / 急停在手
+            </label>
+            <button class="btn" id="btnSendGoal" onclick="sendGoal()" disabled>发车</button>
+            <button class="btn ghost sm" onclick="clearGoal()">清除目标</button>
+            <div class="sp"></div>
+            <span class="mut num" id="goalProg">—</span>
+          </div>
+        </div>
+
         <!-- 建图 / 存图 -->
         <div class="card" id="mapBuildCard" style="margin-top:14px">
           <div class="row wrap">
@@ -4301,12 +4344,14 @@ function startMap(){
   refreshRoutes();
   refreshFollow();
   refreshMaps();
+  startNavPoll();
   if(!MAPS_TIMER) MAPS_TIMER=setInterval(refreshMaps,5000);
 }
 function stopMap(){
   if(MAP_TIMER){clearInterval(MAP_TIMER);MAP_TIMER=null;}
   if(MAPS_TIMER){clearInterval(MAPS_TIMER);MAPS_TIMER=null;}
   stopFollowPoll();
+  stopNavPoll();
 }
 ['kLaser','kPlan','kRobot'].forEach(id=>$('#'+id).addEventListener('change',()=>loadMap(true)));
 
@@ -4473,6 +4518,8 @@ on('#mapSel','change',syncMapButtons);
 
 /* ================= 地图：定位置/朝向 + 跑车 ================= */
 let POSMODE=false, PEND=null, DRAG=null, FL_TIMER=null, OFFT=null;
+let NAVS=null, NAV_TIMER=null, NAVFLOW=null;
+let GOALMODE=false, GOALP=null, GOAL_DRAG=null, GOALDIST=null;
 
 function syncCanvas(){
   const cv=$('#mapcv'), img=$('#mapimg');
@@ -4503,7 +4550,9 @@ function drawOverlay(){
   const cv=$('#mapcv'); if(!cv||cv.style.display==='none') return;
   const ctx=cv.getContext('2d');
   ctx.clearRect(0,0,cv.width,cv.height);
-  if(!POSMODE||!PEND||!MAPMETA) return;
+  if(!MAPMETA) return;
+  if(GOALP) drawGoal(ctx);                 // 导航目标（绿）
+  if(!POSMODE||!PEND) return;
   const p=worldToPx(PEND.x,PEND.y); if(!p) return;
   const L=Math.max(14, 0.35/MAPMETA.resolution*MAPMETA.scale);
   const c=Math.cos(PEND.yaw), s=Math.sin(PEND.yaw);
@@ -4608,6 +4657,348 @@ function startAction(key){
     toast((r&&r.msg)||'已发送', !(r&&r.ok));
     setTimeout(()=>{ loadMap(true); refreshFollow(); }, 1500);
   }).catch(e=>toast('启动失败：'+e, true));
+}
+
+/* ================= 单点导航 + 自动定位 ================= */
+const NAV_STATE_CN={idle:'空闲',sending:'发送中',accepted:'已接受',executing:'行驶中',
+  succeeded:'已到达',aborted:'失败',canceled:'已取消',rejected:'被拒绝',
+  failed:'出错',canceling:'取消中'};
+
+function setStep(id,txt,cls){
+  const el=$('#'+id); if(!el) return;
+  el.textContent=txt;
+  el.style.color = cls==='ok'?'var(--ok-ink)':cls==='warn'?'var(--warn-ink)'
+    :cls==='bad'?'var(--danger-ink)':'var(--ink-3)';
+}
+function showNavWarn(msg){
+  const box=$('#navWarn'); if(!box) return;
+  if(!msg){ box.style.display='none'; box.textContent=''; return; }
+  box.textContent=msg; box.style.display='flex';
+}
+function setFlowMsg(txt){ const el=$('#navFlowMsg'); if(el) el.textContent=txt; }
+
+async function refreshNav(){
+  try{
+    const r=await api('/api/nav/state');
+    if(!r||!r.ok) return;
+    NAVS=r;
+    renderNav();
+  }catch(e){}
+}
+function startNavPoll(){
+  refreshNav();
+  if(!NAV_TIMER) NAV_TIMER=setInterval(refreshNav, 1000);
+}
+function stopNavPoll(){
+  if(NAV_TIMER){ clearInterval(NAV_TIMER); NAV_TIMER=null; }
+}
+
+function renderNav(){
+  const r=NAVS||{}, loc=r.loc||{}, goal=r.goal||{};
+  if(r.driver_ready && r.scan>0) setStep('nsCar','就绪','ok');
+  else if(!r.ros) setStep('nsCar','ROS 不可用','bad');
+  else if(!r.driver_ready) setStep('nsCar','底盘没起','bad');
+  else setStep('nsCar','没有雷达','warn');
+
+  if(r.action_server) setStep('nsNav','active','ok');
+  else if(r.nav_running) setStep('nsNav','启动中','warn');
+  else setStep('nsNav','未启动','bad');
+
+  if(loc.running){
+    if(loc.stale) setStep('nsLoc','没数据','warn');
+    else if(loc.waiting) setStep('nsLoc','等初始位姿','warn');
+    else setStep('nsLoc','运行中','ok');
+  } else setStep('nsLoc','未启动','bad');
+
+  if(loc.running && loc.x!=null && !loc.stale && !loc.waiting){
+    const sc=+loc.score, gd=+loc.good||0;
+    const good=sc<=0.06 && gd>=0.6;
+    setStep('nsPose','score '+sc.toFixed(3)+' · '+(gd*100).toFixed(0)+'%', good?'ok':'warn');
+    const el=$('#nsPose');
+    if(el) el.title='重定位 '+(loc.reloc||0)+' 次 · 连续偏差 '+(loc.lost||0)
+      +(loc.msg?('\n最近：'+loc.msg):'');
+  } else setStep('nsPose','—','');
+
+  const cb=$('#navAutoReloc');
+  if(cb && loc.auto!==undefined) cb.checked=!!loc.auto;
+
+  const lm=$('#locMsg');
+  if(lm){
+    lm.textContent = loc.msg ? ('最近一次定位结论：'+loc.msg) : '';
+    lm.style.color = (loc.stale || loc.waiting) ? 'var(--ink-3)'
+      : (+loc.score>0.20 ? 'var(--danger-ink)' : 'var(--ink-3)');
+  }
+
+  const tag=$('#navFlowTag');
+  if(tag){
+    const ready=r.action_server && loc.running && !loc.waiting && !loc.stale;
+    if(ready && +loc.score<=0.08){ tag.className='tag ok'; tag.textContent='可以导航'; }
+    else if(NAVFLOW){ tag.className='tag warn'; tag.textContent='启动中'; }
+    else if(ready){ tag.className='tag warn'; tag.textContent='定位偏（先重定位）'; }
+    else { tag.className='tag'; tag.textContent='未就绪'; }
+  }
+  renderGoal(goal);
+  updateGoalInfo();
+}
+
+function renderGoal(g){
+  const tag=$('#goalTag');
+  if(tag){
+    const st=g.state||'idle';
+    tag.textContent=NAV_STATE_CN[st]||st;
+    tag.className='tag '+(st==='executing'||st==='accepted'?'blue':st==='succeeded'?'ok':
+      (st==='aborted'||st==='failed'||st==='rejected')?'bad':st==='canceled'?'warn':'');
+  }
+  const p=$('#goalProg');
+  if(p){
+    if(g.active){
+      const parts=[];
+      if(g.distance_remaining!=null) parts.push('剩余 '+(+g.distance_remaining).toFixed(2)+' m');
+      parts.push('已用 '+(+(g.elapsed||0)).toFixed(1)+' s');
+      p.textContent=parts.join(' · ');
+      p.title=g.message||'';
+    }else if(g.state==='succeeded'){ p.textContent='已到达 · 用时 '+(+(g.elapsed||0)).toFixed(1)+' s'; }
+    else if(g.message){ p.textContent=g.message; }
+    else p.textContent='—';
+  }
+  const stop=$('#btnNavStop');
+  if(stop) stop.disabled=!(g.active);
+  syncGoalButtons();
+}
+
+function updateGoalInfo(){
+  const info=$('#goalInfo'); if(!info) return;
+  if(!GOALP){ GOALDIST=null; info.textContent='还没有目标'; syncGoalButtons(); return; }
+  const loc=(NAVS&&NAVS.loc)||{};
+  const rx=loc.x!=null?loc.x:(MAPMETA&&MAPMETA.robot_x);
+  const ry=loc.y!=null?loc.y:(MAPMETA&&MAPMETA.robot_y);
+  let d=null;
+  if(rx!=null&&ry!=null) d=Math.hypot(GOALP.x-rx, GOALP.y-ry);
+  GOALDIST=d;
+  let txt='目标 ('+GOALP.x.toFixed(2)+', '+GOALP.y.toFixed(2)+', '
+    +(GOALP.yaw*180/Math.PI).toFixed(0)+'°)';
+  if(d!=null) txt+=' · 距离 '+d.toFixed(2)+' m';
+  if(d!=null && d>8) txt+='（太远，最大 8 m）';
+  info.textContent=txt;
+  syncGoalButtons();
+}
+
+function syncGoalButtons(){
+  const b=$('#btnSendGoal'); if(!b) return;
+  const r=NAVS||{}, loc=r.loc||{}, g=r.goal||{};
+  const safe=!!($('#goalSafe')&&$('#goalSafe').checked);
+  const locOk=!!(loc.running && !loc.waiting && !loc.stale
+    && +loc.score<=0.06 && (+loc.good||0)>=0.60);
+  const goalOk=GOALP && GOALDIST!=null && GOALDIST>=0.25 && GOALDIST<=8.0;
+  b.disabled=!(safe && locOk && r.action_server && goalOk && !g.active);
+  b.title=!safe?'先勾「场地无人 / 急停在手」'
+    :!locOk?'定位不够可信（先「全图重定位」）'
+    :!r.action_server?'Nav2 还没就绪（等「一键启动」第 ② 步）'
+    :!GOALP?'先在地图上点一个目标'
+    :!goalOk?'目标距离要在 0.25~8 m 之间':'';
+}
+
+function toggleGoalMode(){
+  if(!GOALMODE && !MAPMETA){ toast('还没有地图数据，先点「加载地图」', true); return; }
+  if(GOALMODE){ GOALMODE=false; GOAL_DRAG=null; }
+  else{
+    if(POSMODE) togglePosMode();          // 和「定位」互斥
+    GOALMODE=true;
+  }
+  $('#btnGoalMode').classList.toggle('on',GOALMODE);
+  $('#mapcv').style.cursor=(GOALMODE||POSMODE)?'crosshair':'default';
+  drawOverlay();
+}
+
+function clearGoal(){
+  GOALP=null; GOAL_DRAG=null; GOALDIST=null;
+  updateGoalInfo(); drawOverlay();
+}
+
+function drawGoal(ctx){
+  if(!GOALP||!MAPMETA) return;
+  const p=worldToPx(GOALP.x,GOALP.y); if(!p) return;
+  const m=MAPMETA;
+  const loc=(NAVS&&NAVS.loc)||{};
+  const rx=loc.x!=null?loc.x:m.robot_x, ry=loc.y!=null?loc.y:m.robot_y;
+  if(rx!=null&&ry!=null){
+    const q=worldToPx(rx,ry);
+    if(q){
+      ctx.beginPath(); ctx.moveTo(q[0],q[1]); ctx.lineTo(p[0],p[1]);
+      ctx.setLineDash([6,6]); ctx.strokeStyle='rgba(34,197,94,.85)';
+      ctx.lineWidth=2; ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+  const L=Math.max(12, 0.45/m.resolution*m.scale);
+  const c=Math.cos(GOALP.yaw), s=Math.sin(GOALP.yaw);
+  const tip=[p[0]+L*c, p[1]-L*s];
+  const bl=[p[0]+L*0.6*Math.cos(GOALP.yaw+2.6), p[1]-L*0.6*Math.sin(GOALP.yaw+2.6)];
+  const br=[p[0]+L*0.6*Math.cos(GOALP.yaw-2.6), p[1]-L*0.6*Math.sin(GOALP.yaw-2.6)];
+  ctx.beginPath(); ctx.moveTo(tip[0],tip[1]); ctx.lineTo(bl[0],bl[1]); ctx.lineTo(br[0],br[1]);
+  ctx.closePath(); ctx.fillStyle='rgba(34,197,94,.9)'; ctx.fill();
+  ctx.strokeStyle='#ffffff'; ctx.lineWidth=2; ctx.stroke();
+}
+
+async function navWait(cond, timeoutMs, label){
+  const t0=Date.now();
+  while(Date.now()-t0<timeoutMs){
+    if(!NAVFLOW) return null;              // 被「停止」打断
+    const r=await api('/api/nav/state').catch(()=>null);
+    if(r&&r.ok){
+      NAVS=r; renderNav();
+      setFlowMsg(label+'… '+((Date.now()-t0)/1000).toFixed(0)+' s');
+      if(cond(r)) return r;
+    }
+    await new Promise(s=>setTimeout(s,1500));
+  }
+  return null;
+}
+
+async function startNavFlow(){
+  if(NAVFLOW){ toast('已经在启动流程里了', true); return; }
+  NAVFLOW={cancel:false};
+  const btn=$('#btnNavStart'); if(btn) btn.disabled=true;
+  showNavWarn('');
+  try{
+    let r=await api('/api/nav/state').catch(()=>null);
+    if(!r||!r.ok) throw new Error('控制台连不上，先看连接状态');
+    NAVS=r; renderNav();
+
+    let navStarted=false;
+    if(!r.nav_running){
+      navStarted=true;
+      if(r.car_running){
+        if(!confirm('底盘现在是「car.sh」起的。\n\n'
+          +'Nav2 要用整套 nav.sh（自带底盘 + 雷达），得先停掉 car.sh。\n'
+          +'继续吗？（车不会动，约 10~60 s 后重新拉起）')) {
+          setFlowMsg('已取消：底盘还是 car.sh');
+          navStarted=false;
+          return;
+        }
+        setFlowMsg('① 停掉 car.sh，准备换成 nav.sh…');
+        await api('/api/stop/car',{method:'POST'}).catch(()=>null);
+        await new Promise(s=>setTimeout(s,2500));
+      }
+      setFlowMsg('① 启动底盘 + Nav2（约 10~60 s）…');
+      const a=await api('/api/start/nav',{method:'POST'});
+      if(!a||!a.ok) throw new Error('启动 Nav2 失败：'+((a&&a.msg)||'未知错误'));
+    }else{
+      setFlowMsg('① 底盘 + Nav2 已经在跑');
+    }
+
+    // 底盘重启会让 odom 归零：旧的 map→odom 增量失效，位姿会漂。
+    // 所以记住「重启前可信的位姿」，重启定位时沿用它（只在小窗口内匹配）。
+    let known=null;
+    if(navStarted && r.loc && r.loc.running && r.loc.x!=null
+       && !r.loc.waiting && !r.loc.stale && +r.loc.score<=0.10){
+      known=(+r.loc.x).toFixed(3)+','+(+r.loc.y).toFixed(3)+','
+        +((+r.loc.yaw*180/Math.PI).toFixed(1));
+    }
+
+    const r2=await navWait(x=>x.action_server, 90000, '② 等 Nav2 action server 就绪');
+    if(!r2) throw new Error('② Nav2 90 s 内没就绪：看「程序与日志」里 nav.sh 的日志'
+      +'（常见原因：地图没加载、端口/节点残留）。');
+
+    if(navStarted && r2.loc_running){
+      setFlowMsg('③ 底盘重启过，重启定位'+(known?('（沿用位姿 '+known+'）'):'(重新全图搜索)'));
+      await api('/api/stop/loc',{method:'POST'}).catch(()=>null);
+      await new Promise(s=>setTimeout(s,3000));
+    }
+    const now1=await api('/api/nav/state').catch(()=>null);
+    if(!(now1&&now1.ok&&now1.loc_running)){
+      setFlowMsg('③ 启动定位…');
+      const a=await api('/api/start/loc'
+        +(known?('?start='+encodeURIComponent(known)):''),{method:'POST'});
+      if(!a||!a.ok) throw new Error('启动定位失败：'+((a&&a.msg)||'未知错误'));
+    }
+
+    const r3=await navWait(x=>x.loc && x.loc.running, 25000, '③ 等定位节点起来');
+    if(!r3) throw new Error('③ 定位 25 s 内没起来：看 log 里「自带定位」的输出');
+
+    if(!(r3.loc && r3.loc.x!=null && !r3.loc.waiting
+         && +r3.loc.score<=0.06 && (+r3.loc.good||0)>=0.60)){
+      setFlowMsg('④ 全图定位（扫整张地图，约 1~5 s）…');
+      const q=await api('/api/loc/relocalize',{method:'POST'}).catch(e=>({ok:false,msg:String(e)}));
+      if(q&&q.loc){ NAVS=Object.assign({},NAVS,{loc:q.loc}); }
+      if(!q||!q.ok){
+        showNavWarn('④ 全图定位没成功：'+((q&&q.msg)||'未知原因')
+          +'\n车在场地里的话，也可以在地图上点一次车位 →「应用（重新定位）」。');
+      }else{
+        setFlowMsg('④ '+q.msg);
+      }
+    }
+    const r4=await navWait(x=>x.loc && x.loc.x!=null && !x.loc.waiting
+      && !x.loc.stale && +x.loc.score<=0.08, 20000, '④ 等位姿收敛');
+    if(r4){
+      const l=r4.loc;
+      setFlowMsg('就绪：位姿 ('+(+l.x).toFixed(2)+', '+(+l.y).toFixed(2)+', '
+        +((+l.yaw*180/Math.PI).toFixed(0))+'°) · score '+(+l.score).toFixed(3));
+      if(!(NAVS&&NAVS.goal&&NAVS.goal.active)) setFlowMsg('就绪，可以在地图上点目标发车');
+    }else{
+      showNavWarn('④ 位姿一直没收敛到可信范围：先在 RViz 里看激光是否压在墙上；'
+        +'如果车不在图里（场地换了），点「全图重定位」或手点车位。');
+    }
+  }catch(e){
+    showNavWarn(e.message||String(e));
+  }finally{
+    NAVFLOW=null;
+    if(btn) btn.disabled=false;
+    refreshNav();
+  }
+}
+
+async function sendGoal(){
+  if(!GOALP){ toast('先在地图上点一个目标', true); return; }
+  if(!$('#goalSafe').checked){ toast('先勾「场地无人 / 急停在手」', true); return; }
+  const d=GOALDIST;
+  if(d==null){ toast('还没有位姿，算不出距离（先「全图重定位」）', true); return; }
+  if(d<0.25 || d>8){ toast('目标距离 '+d.toFixed(2)+' m 不合适（要 0.25~8 m）', true); return; }
+  if(!confirm('发车去 ('+GOALP.x.toFixed(2)+', '+GOALP.y.toFixed(2)+')？\n\n'
+    +'距离 '+d.toFixed(2)+' m。确认场地无人、急停随时可按。')) return;
+  const q='x='+GOALP.x.toFixed(3)+'&y='+GOALP.y.toFixed(3)
+    +'&yaw='+(GOALP.yaw*180/Math.PI).toFixed(1)+'&safe=1';
+  let r;
+  try{ r=await api('/api/nav/goal?'+q,{method:'POST'}); }
+  catch(e){ toast('发车失败：'+e, true); return; }
+  if(!r||!r.ok){ toast((r&&r.msg)||'发车失败', true); return; }
+  toast('已发车：'+((r&&r.msg)||''));
+  if(r.goal) NAVS=Object.assign({},NAVS,{goal:r.goal});
+  $('#goalSafe').checked=false;                 // 每次发车都要重新勾
+  showNavWarn('');
+  renderNav();
+  startNavPoll();
+}
+
+async function cancelNavGoal(){
+  let r=null;
+  try{ r=await api('/api/nav/cancel',{method:'POST'}); }
+  catch(e){ toast('停车失败：'+e, true); return; }
+  toast((r&&r.msg)||'已发停车', !(r&&r.ok));
+  if(r&&r.goal) NAVS=Object.assign({},NAVS,{goal:r.goal});
+  renderNav(); refreshNav();
+}
+
+async function relocalizeNow(){
+  const b=$('#btnReloc'); const old=b?b.textContent:'';
+  if(b){ b.disabled=true; b.textContent='搜索中…'; }
+  try{
+    const r=await api('/api/loc/relocalize',{method:'POST'});
+    toast((r&&r.msg)||'重定位结束', !(r&&r.ok));
+    if(r&&r.loc) NAVS=Object.assign({},NAVS,{loc:r.loc});
+    if(r&&!r.ok) showNavWarn((r.msg||'全图重定位没成功'));
+    else showNavWarn('');
+    renderNav(); loadMap(true);
+  }catch(e){ toast('重定位失败：'+e, true); }
+  finally{ if(b){ b.disabled=false; b.textContent=old||'全图重定位'; } }
+}
+
+async function toggleAutoReloc(){
+  const on=!!$('#navAutoReloc').checked;
+  const r=await api('/api/loc/auto?on='+(on?'1':'0'),{method:'POST'}).catch(()=>null);
+  if(!r||!r.ok){ toast((r&&r.msg)||'切换自动重定位失败', true); }
+  else toast(on?'自动重定位已开：车被推动后会自己找回位姿'
+               :'自动重定位已关（仍可手动点「全图重定位」）');
+  refreshNav();
 }
 
 /* ---- 跑车 ---- */
@@ -4761,6 +5152,18 @@ function renderLoc(s){
 (function bindMapPointer(){
   const cv=$('#mapcv'); if(!cv) return;
   cv.addEventListener('pointerdown', e=>{
+    if(GOALMODE && MAPMETA){
+      const p=evPx(e); const w=pxToWorld(p[0],p[1]); if(!w) return;
+      const loc=(NAVS&&NAVS.loc)||{};
+      const rx=loc.x!=null?loc.x:MAPMETA.robot_x;
+      const ry=loc.y!=null?loc.y:MAPMETA.robot_y;
+      const yaw=(rx!=null&&ry!=null)?Math.atan2(w[1]-ry, w[0]-rx):0;
+      GOALP={x:w[0], y:w[1], yaw:yaw};
+      GOAL_DRAG={px:p[0], py:p[1]};
+      try{ cv.setPointerCapture(e.pointerId); }catch(_){}
+      updateGoalInfo(); drawOverlay();
+      return;
+    }
     if(!POSMODE||!MAPMETA) return;
     const p=evPx(e); const w=pxToWorld(p[0],p[1]); if(!w) return;
     PEND={x:w[0], y:w[1], yaw:PEND?PEND.yaw:0};
@@ -4769,6 +5172,14 @@ function renderLoc(s){
     syncPoseInputs(); drawOverlay();
   });
   cv.addEventListener('pointermove', e=>{
+    if(GOAL_DRAG && GOALP){
+      const p=evPx(e);
+      const dx=p[0]-GOAL_DRAG.px, dy=p[1]-GOAL_DRAG.py;
+      if(Math.hypot(dx,dy)<4) return;
+      GOALP.yaw=Math.atan2(-dy,dx);        // 拖一下定到达朝向
+      updateGoalInfo(); drawOverlay();
+      return;
+    }
     if(!DRAG||!PEND) return;
     const p=evPx(e);
     const dx=p[0]-DRAG.px, dy=p[1]-DRAG.py;
@@ -4780,8 +5191,8 @@ function renderLoc(s){
     $('#posYawTxt').textContent=deg.toFixed(1)+'°';
     drawOverlay();
   });
-  cv.addEventListener('pointerup', ()=>{ DRAG=null; queuePoseOff(); });
-  cv.addEventListener('pointercancel', ()=>{ DRAG=null; });
+  cv.addEventListener('pointerup', ()=>{ DRAG=null; GOAL_DRAG=null; queuePoseOff(); });
+  cv.addEventListener('pointercancel', ()=>{ DRAG=null; GOAL_DRAG=null; });
   $('#mapimg').addEventListener('load', syncCanvas);
   ['posX','posY','posYawNum'].forEach(id=>$('#'+id).addEventListener('input', poseFromInputs));
   $('#posYaw').addEventListener('input', e=>{

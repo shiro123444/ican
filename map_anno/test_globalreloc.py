@@ -112,7 +112,20 @@ def main():
         tsc, tgd = m.score(pts, x, y, yaw)
         good = err < 0.15 and abs(eyaw) < 6.0
         # 和 map_localizer 的采用策略一致：歧义/不达标 → 拒绝（宁可不定位也不跳错）
-        ambiguous = second < 8.0 and bsc > 0.7 * second
+        same_place = (len(res) > 1
+                      and math.hypot(res[1][0] - bx, res[1][1] - by) < 0.60
+                      and abs(SM.wrap(res[1][2] - bw)) < math.radians(20))
+        ambiguous = second < 8.0 and bsc > 0.7 * second and not same_place
+        if ambiguous:
+            # 和 map_localizer 一致：歧义时用全部点复核前几名
+            ranked = sorted((m.score(pts, c[0], c[1], c[2], keep=1.0)[0], c)
+                            for c in res[:4])
+            if ranked[0][0] <= 0.12 and ranked[0][0] < 0.7 * ranked[1][0]:
+                bx, by, bw, bsc, bgd = ranked[0][1]
+                err = math.hypot(bx - x, by - y)
+                eyaw = math.degrees(SM.wrap(bw - yaw))
+                good = err < 0.15 and abs(eyaw) < 6.0
+                ambiguous = False
         refused = bsc > 0.12 or bgd < 0.4 or ambiguous
         if good and not refused:
             verdict = "✔ 采用且正确"

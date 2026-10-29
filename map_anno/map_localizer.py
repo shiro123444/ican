@@ -19,6 +19,7 @@ slam_toolbox 的 localization 模式又需要 .posegraph（车上没有）。所
 只读 + 只发 TF，不发任何运动指令。
 """
 import argparse
+import json
 import math
 import os
 import sys
@@ -66,7 +67,8 @@ class Localizer(Node):
     def __init__(self, matcher, start, rate, span_xy, span_yaw, status_file="",
                  freeze=False, freeze_flag="", auto_reloc=True,
                  reloc_min_score=0.25, reloc_frames=6, reloc_max_score=0.12,
-                 reloc_cooldown=10.0, reloc_margin=0.70):
+                 reloc_cooldown=10.0, reloc_margin=0.70,
+                 auto_off_flag="/tmp/loc_auto_off"):
         super().__init__("map_localizer")
         self.m = matcher
         self.pose = start                      # map <- base；None = 等 /initialpose
@@ -84,6 +86,7 @@ class Localizer(Node):
         self.n_still = 0
         self.last_score = 9.9
         self.last_good = 0.0
+        self.last_score_all = 9.9
         self.map_odom = None
         self.n_ok = 0
         self.n_bad = 0
@@ -106,6 +109,9 @@ class Localizer(Node):
         self.last_reloc_t = -1e9
         self.last_static_score_t = 0.0
         self.last_reloc_msg = ""
+        self.last_big_t = 0.0           # 上次「中窗口」找回的时刻（限流用）
+        # 运行时开关：文件存在 = 关掉自动重定位（网页「自动重定位」勾选框直接写它）
+        self.auto_off_flag = auto_off_flag or ""
 
         self.buf = tf2_ros.Buffer()
         self.listener = tf2_ros.TransformListener(self.buf, self)
@@ -135,10 +141,11 @@ class Localizer(Node):
             self.get_logger().info("锁位姿：启动即冻结（--freeze）")
         self.get_logger().info(
             "全图重定位：%s（差评阈值 %.2f×%d 次，采用阈值 %.2f/好 %.0f%%，冷却 %.0fs）"
-            "  服务 /localizer/relocalize"
+            "  服务 /localizer/relocalize  运行时开关 %s"
             % ("自动+手动" if self.auto_reloc else "仅手动", self.reloc_min_score,
                self.reloc_frames, self.reloc_max_score,
-               (1 - self.reloc_margin) * 100, self.reloc_cooldown))
+               (1 - self.reloc_margin) * 100, self.reloc_cooldown,
+               (self.auto_off_flag or "-") + " (存在=关自动)"))
 
     # ---------------------------------------------------------------- 全图重定位
     def on_relocalize(self, _req, resp):
@@ -177,11 +184,39 @@ class Localizer(Node):
         near_cur = (old is not None
                     and math.hypot(bx - old[0], by - old[1]) < 0.50
                     and abs(SM.wrap(bw - old[2])) < math.radians(20))
-        if second < 8.0 and bsc > self.reloc_margin * second and not near_cur:
-            self.last_reloc_msg = ("全图搜索有歧义（%s）：最好 (%.2f, %.2f, %.1f°) score=%.3f，"
-                                   "次优 score=%.3f（要求好 %.0f%%）— 没有采用，位姿保持不变"
-                                   % (why, bx, by, math.degrees(bw), bsc, second,
-                                      (1 - self.reloc_margin) * 100))
+        ambiguous = (second < 8.0 and bsc > self.reloc_margin * second
+                     and not near_cur)
+        # 「同地」例外：前两名只差几厘米/几度时，其实指的是同一个地方
+        # （只是粗搜网格的细微差别），这种「歧义」没有风险，可以放心采用。
+        same_place = (len(res) > 1
+                      and math.hypot(bx - res[1][0], by - res[1][1]) < 0.60
+                      and abs(SM.wrap(bw - res[1][2])) < math.radians(20))
+        if ambiguous and not same_place:
+            # score70 只取最好的 70% 点，对“空旷场地里位置整体偏了”不够敏感。
+            # 歧义时用**全部点**把前几名复核一遍：那个分数才是真正能分出对错的。
+            ranked = []
+            for c in res[:4]:
+                s_all, _g_all = self.m.score(self.last_pts, c[0], c[1], c[2],
+                                             keep=1.0)
+                ranked.append((s_all, c))
+            ranked.sort(key=lambda t: t[0])
+            b_all = ranked[0][0]
+            s_all2 = ranked[1][0] if len(ranked) > 1 else 9.9
+            if b_all <= self.reloc_max_score and b_all < self.reloc_margin * s_all2:
+                bx, by, bw, bsc, bgd = ranked[0][1]
+                ambiguous = False
+                self.get_logger().info(
+                    "歧义复核：全部点 %.3f < 次优 %.3f × %.2f → 采用 (%.2f, %.2f, %.1f°)"
+                    % (b_all, s_all2, self.reloc_margin, bx, by, math.degrees(bw)))
+        if ambiguous and not same_place:
+            sx, sy, sw = res[1][0], res[1][1], res[1][2]
+            self.last_reloc_msg = (
+                "全图搜索有歧义（%s）：最好 (%.2f, %.2f, %.1f°) score=%.3f，"
+                "次优 (%.2f, %.2f, %.1f°) score=%.3f（要求好 %.0f%%）"
+                "— 没有采用，位姿保持不变"
+                % (why, bx, by, math.degrees(bw), bsc,
+                   sx, sy, math.degrees(sw), second,
+                   (1 - self.reloc_margin) * 100))
             self.get_logger().warn(self.last_reloc_msg)
             return False, self.last_reloc_msg
         self.pose = (bx, by, SM.wrap(bw))
@@ -192,15 +227,33 @@ class Localizer(Node):
         self.n_reloc += 1
         self.bad_streak = 0
         self.last_score, self.last_good = bsc, bgd
+        try:
+            self.last_score_all = self.m.score(self.last_pts, bx, by, bw,
+                                               keep=1.0)[0]
+        except Exception:  # noqa: BLE001
+            self.last_score_all = bsc
         self.publish(None)
         self.last_reloc_msg = (
             "已重定位（%s）：(%.2f, %.2f, %.1f°)  score=%.3f good=%.0f%%  次优=%.3f  %.1fs"
             % (why, bx, by, math.degrees(bw), bsc, bgd * 100, second, dt))
+        if ambiguous:
+            self.last_reloc_msg += "  [前两名同地，按最佳采用]"
         if old is not None:
             self.last_reloc_msg += "  原 (%.2f, %.2f, %.1f°)" % (
                 old[0], old[1], math.degrees(old[2]))
         self.get_logger().warn(self.last_reloc_msg)
         return True, self.last_reloc_msg
+
+    def auto_active(self):
+        """自动重定位现在有没有开（启动参数 + 运行时开关文件）。"""
+        if not self.auto_reloc:
+            return False
+        if self.auto_off_flag:
+            try:
+                return not os.path.exists(self.auto_off_flag)
+            except OSError:
+                return True
+        return True
 
     def _check_lost(self, sc, allow=True):
         """连续多帧对不上 → 认为定位丢了；静止且自动模式下跑一次全图重定位。"""
@@ -208,7 +261,7 @@ class Localizer(Node):
             self.bad_streak += 1
         else:
             self.bad_streak = 0
-        if not allow or not self.auto_reloc or self.bad_streak < self.reloc_frames:
+        if not allow or not self.auto_active() or self.bad_streak < self.reloc_frames:
             return
         if time.time() - self.last_reloc_t < self.reloc_cooldown:
             return
@@ -258,19 +311,24 @@ class Localizer(Node):
         if not self.status_file:
             return
         try:
+            d = {
+                "t": round(time.time(), 2),
+                "waiting": self.pose is None,
+                "frozen": self.frozen(),
+                "auto": self.auto_active(),
+                "x": 0.0 if self.pose is None else round(self.pose[0], 3),
+                "y": 0.0 if self.pose is None else round(self.pose[1], 3),
+                "yaw": 0.0 if self.pose is None else round(self.pose[2], 4),
+                "score": round(self.last_score, 4),
+                "good": round(self.last_good, 3),
+                "all": round(self.last_score_all, 4),
+                "ok": self.n_ok, "bad": self.n_bad, "reset": self.n_reset,
+                "reloc": self.n_reloc, "lost": self.bad_streak,
+                # 最近一次重定位的结论（网页刷新后也能看到上次结果）
+                "msg": self.last_reloc_msg,
+            }
             with open(self.status_file, "w", encoding="utf-8") as fh:
-                fh.write('{"t": %.2f, "waiting": %s, "frozen": %s, '
-                         '"x": %.3f, "y": %.3f, "yaw": %.4f, '
-                         '"score": %.4f, "good": %.3f, "ok": %d, "bad": %d, "reset": %d, '
-                         '"reloc": %d, "lost": %d}\n'
-                         % (time.time(),
-                            "true" if self.pose is None else "false",
-                            "true" if self.frozen() else "false",
-                            0.0 if self.pose is None else self.pose[0],
-                            0.0 if self.pose is None else self.pose[1],
-                            0.0 if self.pose is None else self.pose[2],
-                            self.last_score, self.last_good, self.n_ok, self.n_bad,
-                            self.n_reset, self.n_reloc, self.bad_streak))
+                fh.write(json.dumps(d, ensure_ascii=False) + "\n")
         except OSError:
             pass
 
@@ -343,7 +401,7 @@ class Localizer(Node):
 
         # 还没位姿：自动模式直接全图找一次（不用人手点位置）
         if self.pose is None:
-            if self.auto_reloc and time.time() - self.last_reloc_t > 5.0:
+            if self.auto_active() and time.time() - self.last_reloc_t > 5.0:
                 self.relocalize("自动·等初始位姿")
             return
 
@@ -391,8 +449,25 @@ class Localizer(Node):
 
         x, y, yaw, sc, gd = self.m.match(pts, prior, span_xy=self.span_xy,
                                          span_yaw=self.span_yaw)
+        # 车转得快 / 里程计不准时，小窗口（±10 cm/±3.4°）会跟不上，位姿就滑走了。
+        # 这时先在「中窗口」再找一次（±45 cm/±17°，约 0.3~0.8 s），
+        # 明显更贴合就用它 —— 比全图搜索快 10 倍，也不会跳到半张图外。
+        big = False
+        now_m = time.time()
+        if sc > 0.15 and now_m - self.last_big_t > 0.6:
+            self.last_big_t = now_m
+            x2, y2, yaw2, sc2, gd2 = self.m.match(
+                pts, prior, span_xy=0.45, span_yaw=0.30,
+                step_xy=0.05, step_yaw=0.04)
+            if sc2 < sc:
+                x, y, yaw, sc, gd = x2, y2, yaw2, sc2, gd2
+                big = True
         self.last_score, self.last_good = sc, gd
-        if sc > 0.20:
+        # 全部点复核：score70 会丢掉最差的 30%，空旷场地里“整体偏了一点”也能蒙过去。
+        # 用全部点算一遍，太差就不更新（防止位姿沿着长墙慢慢滑走）。
+        sc_all, _ = self.m.score(pts, x, y, yaw, keep=1.0)
+        self.last_score_all = sc_all
+        if sc > 0.20 or sc_all > 0.30:
             # 匹配不上（地图不对/被挡住/打滑/贴着墙）：保持原位姿，别乱跳。
             # 阈值 0.20：正常场地 score 是 0.01~0.03；新场地拿旧地图跑时 score ≈0.24，
             # 这时宁可信人手点的位姿，也不要让它把人点的位置慢慢拖走。
@@ -406,7 +481,10 @@ class Localizer(Node):
         # 单帧跳太远也不信：允许量 = 6 cm + 1.5×odom 本帧位移。
         # 否则一旦匹配落到旁边一条“看起来也像”的走廊，位姿会被拖走。
         shift = math.hypot(x - prior[0], y - prior[1])
-        if shift > 0.06 + 1.5 * od_step:
+        limit = 0.06 + 1.5 * od_step
+        if big and sc < 0.10:
+            limit = max(limit, 0.60)      # 中窗口明显更贴合：允许一次较大纠正
+        if shift > limit:
             self.n_bad += 1
             if self.n_bad % 10 == 1:
                 self.get_logger().warn(
@@ -466,6 +544,8 @@ def main():
                     help="两次全图重定位最短间隔 s（默认 10）")
     ap.add_argument("--reloc-margin", type=float, default=0.70,
                     help="最佳候选的 score 要小于次优的这个倍数才采用（默认 0.70；防对称歧义）")
+    ap.add_argument("--auto-off-flag", default="/tmp/loc_auto_off",
+                    help="运行时关自动重定位的开关文件：存在=关（网页勾选框写它）")
     a, _ = ap.parse_known_args()
 
     yml = a.map
@@ -483,7 +563,8 @@ def main():
                   freeze=a.freeze, freeze_flag=a.freeze_flag,
                   auto_reloc=a.auto_reloc, reloc_min_score=a.reloc_min_score,
                   reloc_frames=a.reloc_frames, reloc_max_score=a.reloc_max_score,
-                  reloc_cooldown=a.reloc_cooldown, reloc_margin=a.reloc_margin)
+                  reloc_cooldown=a.reloc_cooldown, reloc_margin=a.reloc_margin,
+                  auto_off_flag=a.auto_off_flag)
     n.get_logger().info("地图 %s  表面距离场 %.2f s" % (os.path.basename(pgm), __import__("time").time() - t0))
     try:
         rclpy.spin(n)

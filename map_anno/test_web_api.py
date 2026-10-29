@@ -10,6 +10,7 @@
 """
 
 import json
+import math
 import os
 import shutil
 import sys
@@ -152,6 +153,51 @@ class FakeBridge:
         if callable(self.scan_net):
             return self.scan_net(center, half)
         return self.scan_net
+
+    # ---- 单点导航 / 全图重定位（离车测试的假实现）----
+    map = None
+    nav_ok = False
+    nav = None
+    reloc_ok = True
+    reloc_msg = "已重定位（手动）：(1.53, -1.21, -91.7°)  score=0.045 good=76%  次优=0.092"
+
+    def has_map(self):
+        return bool(self.map)
+
+    def map_free_at(self, x, y, slack=1):
+        if not self.map:
+            return None
+        m = self.map
+        res = float(m["resolution"])
+        c = int(round(float(x) / res))
+        r = int(round(float(y) / res))
+        if not (0 <= c < m["width"] and 0 <= r < m["height"]):
+            return False
+        return m["data"][r * m["width"] + c] < 50
+
+    def nav_ready(self):
+        return bool(self.nav_ok)
+
+    def nav_state(self):
+        return dict(self.nav or {"state": "idle", "active": False})
+
+    def send_nav_goal(self, x, y, yaw):
+        self.sent_goal = (x, y, yaw)
+        if not self.nav_ok:
+            return False, "Nav2 还没就绪（/navigate_to_pose 没有 action server）"
+        self.nav = {"state": "executing", "active": True,
+                    "x": x, "y": y, "yaw": yaw,
+                    "distance_remaining": 1.0, "elapsed": 0.0,
+                    "message": "行驶中"}
+        return True, "已发送"
+
+    def cancel_nav_goal(self, why="手动停车"):
+        self.nav = {"state": "canceled", "active": False, "message": why}
+        return True, "已取消（补零速 3 帧）"
+
+    def relocalize_call(self, timeout=15.0):
+        self.reloc_calls = getattr(self, "reloc_calls", 0) + 1
+        return self.reloc_ok, self.reloc_msg
 
 
 def call(path, method="GET", body=None, raw=False):
@@ -468,6 +514,86 @@ def main():
         st, r = call("/api/nav_steer_comp?enabled=0", "POST")
         ok(st == 200 and r["ok"] and r["comp"]["config"]["enabled"] is False,
            "关闭转向补偿：%s %s" % (st, r))
+
+        # 9. 单点导航 / 自动定位接口
+        W.LOC_AUTO_OFF_FILE = os.path.join(root, "loc_auto_off")
+        st, r = call("/api/nav/state")
+        ok(st == 200 and r["ok"] and "goal" in r and "loc" in r,
+           "导航状态：%s %s" % (st, r))
+        ok(r["action_server"] is False, "假桥默认没有 action server：%s" % r)
+
+        st, r = call("/api/nav/goal?x=1&y=2&yaw=0", "POST")
+        ok(st == 409 and r.get("need_confirm") is True,
+           "没勾「场地无人」应拒绝：%s %s" % (st, r))
+        st, r = call("/api/nav/goal?x=abc&y=2", "POST")
+        ok(st == 400, "非数字坐标应 400：%s %s" % (st, r))
+        st, r = call("/api/nav/goal?x=1&y=2&yaw=0&safe=1", "POST")
+        ok(st == 409 and "action server" in r.get("msg", ""),
+           "Nav2 没起来应拒绝：%s %s" % (st, r))
+
+        # 定位没跑 → 拒绝
+        bridge.nav_ok = True
+        st, r = call("/api/nav/goal?x=1&y=2&yaw=0&safe=1", "POST")
+        ok(st == 409 and "定位" in r.get("msg", ""),
+           "定位没跑应拒绝：%s %s" % (st, r))
+
+        # 临时把定位状态换成“可信”
+        orig_loc = W.read_loc_status
+        W.read_loc_status = lambda: {
+            "running": True, "waiting": False, "frozen": False, "stale": False,
+            "x": 0.0, "y": 0.0, "yaw": 0.0, "score": 0.03, "good": 0.8,
+            "reloc": 1, "lost": 0, "auto": True, "msg": ""}
+        try:
+            st, r = call("/api/nav/state")
+            ok(st == 200 and r["action_server"] is True and r["loc"]["score"] == 0.03,
+               "状态应带定位与 action server：%s %s" % (st, r))
+
+            st, r = call("/api/nav/goal?x=1&y=2&yaw=90&safe=1", "POST")
+            ok(st == 200 and r["ok"] and r["goal"]["state"] == "executing",
+               "发目标：%s %s" % (st, r))
+            ok(abs(bridge.sent_goal[2] - math.radians(90)) < 1e-6,
+               "yaw 应转成弧度：%s" % (bridge.sent_goal,))
+
+            st, r = call("/api/nav/cancel", "POST")
+            ok(st == 200 and r["goal"]["state"] == "canceled",
+               "取消目标：%s %s" % (st, r))
+
+            # 目标点在地图障碍里 → 拒绝（假地图：2x2，分辨率 1 m，全 100 = 障碍）
+            bridge.map = {"width": 2, "height": 2, "resolution": 1.0,
+                          "origin_x": 0.0, "origin_y": 0.0,
+                          "data": bytes([100, 100, 100, 100])}
+            st, r = call("/api/nav/goal?x=1&y=1&yaw=0&safe=1", "POST")
+            ok(st == 409 and "可通行" in r.get("msg", ""),
+               "障碍点应拒绝：%s %s" % (st, r))
+            bridge.map = None
+
+            st, r = call("/api/loc/relocalize", "POST")
+            ok(st == 200 and r["ok"] and bridge.reloc_calls == 1,
+               "全图重定位：%s %s" % (st, r))
+            bridge.reloc_ok = False
+            bridge.reloc_msg = "全图搜索有歧义（自动）：最好 (0.5,0.5,0°) score=0.033，次优 score=0.038"
+            st, r = call("/api/loc/relocalize", "POST")
+            ok(st == 409 and "歧义" in r["msg"], "重定位失败应 409：%s %s" % (st, r))
+
+            st, r = call("/api/loc/auto?on=0", "POST")
+            ok(st == 200 and r["auto"] is False
+               and os.path.exists(W.LOC_AUTO_OFF_FILE),
+               "关自动重定位应写开关文件：%s %s" % (st, r))
+            st, r = call("/api/loc/auto?on=1", "POST")
+            ok(st == 200 and r["auto"] is True
+               and not os.path.exists(W.LOC_AUTO_OFF_FILE),
+               "开自动重定位应删开关文件：%s %s" % (st, r))
+        finally:
+            W.read_loc_status = orig_loc
+            bridge.nav_ok = False
+            bridge.reloc_ok = True
+
+        # 远程未授权时，发目标必须被挡（和遥控同级）
+        W.set_remote(False)
+        st, r = call("/api/nav/goal?x=1&y=2&yaw=0&safe=1", "POST")
+        ok(st == 403 and r.get("remote_blocked") is True,
+           "远程未授权应拒绝发目标：%s %s" % (st, r))
+        W.set_remote(True, 300)
 
         print("全部 HTTP 接口测试通过")
     finally:

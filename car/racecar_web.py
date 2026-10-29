@@ -1473,6 +1473,23 @@ class RosBridge:
         self._data_lock = threading.Lock()
         self.last_error = None
 
+        # ---- 单点导航（Nav2 action）/ 全图重定位（Trigger 服务）/ 速度看门狗 ----
+        # 这几个对象在 ROS 初始化成功后才建；HTTP 侧只读共享字典，不阻塞 executor。
+        self.nav_cli = None
+        self.reloc_cli = None
+        self._nav_lock = threading.Lock()
+        self.nav_goal = {
+            "state": "idle",          # idle/sending/accepted/executing/succeeded/aborted/canceled/rejected/failed
+            "x": None, "y": None, "yaw": None,
+            "distance_remaining": None,
+            "message": "",
+            "sent_at": 0.0, "done_at": 0.0,
+            "handle": None,           # 不对外序列化
+        }
+        self.cmd_vel_t = 0.0          # 最近一次 /car_cmd_vel 非零的时刻（看门狗用）
+        self.cmd_vel_lin = 0.0
+        self.nav_watchdog_sec = float(CONFIG.get("nav_watchdog_sec", 6.0))
+
         try:
             import rclpy
             from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
@@ -1514,6 +1531,27 @@ class RosBridge:
             # 直行自测用：IMU 航向（主）+ 激光里程计航向（交叉核对）
             self.node.create_subscription(Imu, "/imu_data", self._on_imu, 20)
             self.node.create_subscription(Odometry, "/odom_rf2o", self._on_odom, 10)
+            # 单点导航：Nav2 action 客户端（server_is_ready() 就是「bt_navigator 已 active」）
+            try:
+                from action_msgs.msg import GoalStatus
+                from nav2_msgs.action import NavigateToPose
+                from rclpy.action import ActionClient
+                self.GoalStatus = GoalStatus
+                self.NavigateToPose = NavigateToPose
+                self.nav_cli = ActionClient(self.node, NavigateToPose,
+                                            "/navigate_to_pose")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[nav] 单点导航不可用（{exc}）")
+            # 全图重定位：调 map_localizer 的 /localizer/relocalize
+            try:
+                from std_srvs.srv import Trigger
+                self.Trigger = Trigger
+                self.reloc_cli = self.node.create_client(Trigger,
+                                                         "/localizer/relocalize")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[loc] 重定位服务客户端不可用（{exc}）")
+            # 速度看门狗：Nav2 发目标后要能在 /car_cmd_vel 看到非零，否则自动取消
+            self.node.create_subscription(Twist, "/car_cmd_vel", self._on_car_cmd, 10)
             self.buffer = tf2_ros.Buffer()
             self.listener = tf2_ros.TransformListener(self.buffer, self.node)
             self.node.create_timer(0.05, self._tick)
@@ -2274,6 +2312,9 @@ class RosBridge:
             m.angular.z = float(pub_ang)
             self.pub.publish(m)
 
+        # 单点导航看门狗（Nav2 接了目标却不发速度时自动取消）
+        self._nav_tick()
+
     @staticmethod
     def _is_neutral(lin, ang):
         return abs(lin - 1500.0) <= 1.0 and abs(ang - 90.0) <= 1.0
@@ -2577,6 +2618,243 @@ class RosBridge:
                 break
             time.sleep(0.05)
         return n
+
+    # ------------------------------------------------------------------
+    # 单点导航（Nav2 /navigate_to_pose）
+    # ------------------------------------------------------------------
+    def _on_car_cmd(self, msg):
+        """记录最近一次「真的有速度」的 /car_cmd_vel（Nav2 停车也会发 0，不能算活）。"""
+        try:
+            v = float(msg.linear.x)
+        except Exception:  # noqa: BLE001
+            return
+        if abs(v) > 0.01:
+            with self._nav_lock:
+                self.cmd_vel_t = time.time()
+                self.cmd_vel_lin = v
+
+    def nav_ready(self):
+        """action server 在 ≈ bt_navigator 已 active（比逐个查 lifecycle 快得多）。"""
+        try:
+            return bool(self.nav_cli is not None and self.nav_cli.server_is_ready())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def nav_state(self):
+        now = time.time()
+        with self._nav_lock:
+            g = {k: v for k, v in self.nav_goal.items() if k != "handle"}
+            alive = self.cmd_vel_t
+        g["elapsed"] = (round((g["done_at"] or now) - g["sent_at"], 1)
+                        if g["sent_at"] else 0.0)
+        g["cmd_vel_age"] = round(now - alive, 1) if alive else None
+        g["active"] = g["state"] in ("sending", "accepted", "executing", "canceling")
+        return g
+
+    def send_nav_goal(self, x, y, yaw):
+        """发一个 Nav2 目标。返回 (ok, msg)。"""
+        if not self.available or self.nav_cli is None:
+            return False, "ROS / Nav2 客户端不可用"
+        if not self.nav_ready():
+            return False, "Nav2 还没就绪（/navigate_to_pose 没有 action server）"
+        with self._nav_lock:
+            if self.nav_goal["state"] in ("sending", "accepted", "executing"):
+                return False, "已经有目标在跑，先「停车」"
+            self.nav_goal.update({
+                "state": "sending", "x": round(float(x), 3),
+                "y": round(float(y), 3), "yaw": round(math.degrees(yaw), 1),
+                "distance_remaining": None, "message": "已发送，等 Nav2 接收",
+                "sent_at": time.time(), "done_at": 0.0, "handle": None,
+            })
+        try:
+            goal = self.NavigateToPose.Goal()
+            goal.pose.header.frame_id = "map"
+            goal.pose.header.stamp = self.node.get_clock().now().to_msg()
+            goal.pose.pose.position.x = float(x)
+            goal.pose.pose.position.y = float(y)
+            goal.pose.pose.orientation.z = math.sin(yaw / 2.0)
+            goal.pose.pose.orientation.w = math.cos(yaw / 2.0)
+            fut = self.nav_cli.send_goal_async(goal,
+                                               feedback_callback=self._nav_feedback)
+            fut.add_done_callback(self._nav_goal_response)
+        except Exception as exc:  # noqa: BLE001
+            with self._nav_lock:
+                self.nav_goal.update({"state": "failed",
+                                      "message": "发目标失败：%s" % exc,
+                                      "done_at": time.time()})
+            return False, "发目标失败：%s" % exc
+        return True, "已发送 (%.2f, %.2f, %.0f°)" % (x, y, math.degrees(yaw))
+
+    def _nav_goal_response(self, fut):
+        try:
+            handle = fut.result()
+        except Exception as exc:  # noqa: BLE001
+            with self._nav_lock:
+                self.nav_goal.update({"state": "failed",
+                                      "message": "Nav2 没有响应：%s" % exc,
+                                      "done_at": time.time()})
+            print("[nav] 发目标失败：%s" % exc, flush=True)
+            return
+        if handle is None or not handle.accepted:
+            with self._nav_lock:
+                self.nav_goal.update({"state": "rejected",
+                                      "message": "Nav2 拒绝了目标",
+                                      "done_at": time.time()})
+            print("[nav] 目标被拒绝", flush=True)
+            return
+        with self._nav_lock:
+            self.nav_goal["state"] = "accepted"
+            self.nav_goal["message"] = "Nav2 已接受，等开始行驶"
+            self.nav_goal["handle"] = handle
+        try:
+            handle.get_result_async().add_done_callback(self._nav_result)
+        except Exception as exc:  # noqa: BLE001
+            print("[nav] 订阅结果失败：%s" % exc, flush=True)
+
+    def _nav_feedback(self, fb):
+        d = None
+        try:
+            d = float(fb.feedback.distance_remaining)
+        except Exception:  # noqa: BLE001
+            pass
+        with self._nav_lock:
+            if self.nav_goal["state"] in ("accepted", "executing"):
+                self.nav_goal["state"] = "executing"
+                self.nav_goal["message"] = "行驶中"
+            if d is not None:
+                self.nav_goal["distance_remaining"] = round(d, 3)
+
+    def _nav_result(self, fut):
+        status, msg = None, ""
+        try:
+            res = fut.result()
+            status = int(getattr(res, "status", 0))
+        except Exception as exc:  # noqa: BLE001
+            msg = "取结果失败：%s" % exc
+        named = {
+            2: ("executing", "在执行（这不该出现）"),
+            4: ("succeeded", "已到达目标"),
+            5: ("canceled", "已取消"),
+            6: ("aborted", "导航失败（aborted）"),
+        }
+        st, text = named.get(status, ("failed", "未知结果 %s" % status))
+        with self._nav_lock:
+            self.nav_goal.update({
+                "state": st,
+                "message": msg or text,
+                "distance_remaining": (0.0 if st == "succeeded" else
+                                       self.nav_goal.get("distance_remaining")),
+                "done_at": time.time(),
+                "handle": None,
+            })
+        print("[nav] 目标结束：%s %s" % (st, msg or text), flush=True)
+
+    def cancel_nav_goal(self, why="手动停车"):
+        """取消当前目标并补零速。"""
+        with self._nav_lock:
+            handle = self.nav_goal.get("handle")
+            st = self.nav_goal["state"]
+            if handle is None and not self.nav_goal["active"]:
+                return False, "现在没有目标在跑"
+            self.nav_goal["state"] = "canceling"
+            self.nav_goal["message"] = why
+        zeros = self.stop_cmd(3)
+        if handle is not None:
+            try:
+                handle.cancel_goal_async()
+            except Exception as exc:  # noqa: BLE001
+                print("[nav] 取消失败：%s" % exc, flush=True)
+        return True, "已取消（补零速 %d 帧）" % zeros
+
+    def _nav_tick(self):
+        """看门狗：Nav2 接了目标却迟迟不发速度 → 自动取消（防「路径有了车不动」）。"""
+        now = time.time()
+        with self._nav_lock:
+            st = self.nav_goal["state"]
+            sent = self.nav_goal["sent_at"]
+            alive = self.cmd_vel_t
+            has_handle = self.nav_goal.get("handle") is not None
+        if st == "sending" and sent and now - sent > 20.0:
+            with self._nav_lock:
+                self.nav_goal.update({"state": "failed",
+                                      "message": "发目标 20 s 没有响应（Nav2 卡住？）",
+                                      "done_at": now})
+            print("[nav] 发目标 20 s 无响应，放弃", flush=True)
+            return
+        if st == "canceling" and sent and now - sent > 8.0:
+            # 取消后 Nav2 有时不回 result（节点卡住）：界面不能一直转圈
+            with self._nav_lock:
+                self.nav_goal.update({"state": "canceled",
+                                      "message": self.nav_goal.get("message")
+                                      or "已取消",
+                                      "done_at": now, "handle": None})
+            print("[nav] 取消后 8 s 没回结果，按已取消处理", flush=True)
+            return
+        if (st in ("accepted", "executing") and has_handle and sent
+                and now - sent > self.nav_watchdog_sec and alive < sent):
+            print("[nav] 目标已接受 %.0f s 但 /car_cmd_vel 没有非零 → 自动取消"
+                  % (now - sent), flush=True)
+            self.cancel_nav_goal(
+                "Nav2 接了目标但 %.0f s 内 /car_cmd_vel 全为零，已自动取消；"
+                "看 controller_server 日志（上次是避障误判）" % (now - sent))
+
+    # ------------------------------------------------------------------
+    # 全图重定位（map_localizer 的 /localizer/relocalize）
+    # ------------------------------------------------------------------
+    def relocalize_call(self, timeout=15.0):
+        """同步等服务返回（全图搜索车上 1~3 s）；只在 HTTP 线程里调，别在 executor 里调。"""
+        if self.reloc_cli is None:
+            return False, "重定位客户端没起来（std_srvs/Trigger 不可用）"
+        try:
+            if not self.reloc_cli.service_is_ready() and not \
+                    self.reloc_cli.wait_for_service(timeout_sec=0.5):
+                return False, "定位没在跑：/localizer/relocalize 服务不在（先「启动定位」）"
+            fut = self.reloc_cli.call_async(self.Trigger.Request())
+        except Exception as exc:  # noqa: BLE001
+            return False, "调用重定位服务失败：%s" % exc
+        t0 = time.time()
+        while not fut.done() and time.time() - t0 < timeout:
+            time.sleep(0.05)
+        if not fut.done():
+            return False, "重定位超时（%.0f s 没返回，板子负载太高？）" % timeout
+        try:
+            res = fut.result()
+        except Exception as exc:  # noqa: BLE001
+            return False, "重定位失败：%s" % exc
+        if res is None:
+            return False, "重定位没有返回（定位节点可能刚退出）"
+        return bool(res.success), str(res.message)
+
+    def map_free_at(self, x, y, slack=1):
+        """目标点是不是可通行。返回 True/False；没有地图时 None（不判断）。"""
+        m = self.map_snapshot()
+        if not m:
+            return None
+        try:
+            res = float(m["resolution"])
+            w, h = int(m["width"]), int(m["height"])
+            data = m["data"]
+            col = int(round((float(x) - float(m["origin_x"])) / res))
+            row = int(round((float(y) - float(m["origin_y"])) / res))
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            return None
+
+        def cell(c, r):
+            if not (0 <= c < w and 0 <= r < h):
+                return None
+            return data[r * w + c]        # bytes → 0..255（-1 未知变成 255）
+
+        def blocked(v):
+            return v is None or 50 <= v <= 100
+
+        if blocked(cell(col, row)):
+            return False
+        c0 = max(0, int(slack))
+        for dr in range(-c0, c0 + 1):
+            for dc in range(-c0, c0 + 1):
+                if blocked(cell(col + dc, row + dr)):
+                    return False
+        return True
 
 
 # ---------------------------------------------------------------------------
@@ -3727,6 +4005,8 @@ def record_autosave_loop():
 
 LOC_HOLD_FILE = "/tmp/loc_hold"
 LOC_HOLD_WANT = "/tmp/loc_hold_wanted"
+# 自动全图重定位的运行时开关：文件在 = 关闭（默认开）。map_localizer 直接读它。
+LOC_AUTO_OFF_FILE = "/tmp/loc_auto_off"
 
 
 def loc_hold_apply(on):
@@ -3954,6 +4234,24 @@ def action_signature(cmd):
     return None
 
 
+def loc_action_cmd(ws, start=None):
+    """自带定位的启动命令。start="x,y,yaw度"；None = 等 /initialpose（冷启动全图搜索）。"""
+    mapdir = os.path.join(ws, "src/racecar/map")
+    return ["bash", "-lc",
+            'source /opt/ros/humble/setup.bash 2>/dev/null; '
+            f'source "{ws}/install/setup.bash" 2>/dev/null; '
+            'MAP="$(cat ' + os.path.join(ws, ACTIVE_MAP_FILE) + ' 2>/dev/null)"; '
+            '[ -n "$MAP" ] || MAP=' + DEFAULT_MAP + '; '
+            '[ -f "' + mapdir + '/$MAP.yaml" ] || MAP=' + DEFAULT_MAP + '; '
+            'rm -f /tmp/loc_hold; '
+            '[ -f /tmp/loc_hold_wanted ] && touch /tmp/loc_hold; '
+            'exec python3 -u ' + os.path.join(ws, "src/racecar/scripts/map_localizer.py") +
+            ' --map "' + mapdir + '/$MAP.yaml"'
+            ' --start=' + (start or "none") +
+            ' --rate 3.0 --status-file /tmp/loc_status.json'
+            ' --freeze-flag /tmp/loc_hold']
+
+
 def build_actions(ws):
     def sh(name, *args):
         return ["bash", os.path.join(ws, name), *args]
@@ -3973,17 +4271,8 @@ def build_actions(ws):
           'exec bash "%s/map_static.sh" "%s/src/racecar/map/$MAP.yaml"'
           % (ws, ACTIVE_MAP_FILE, DEFAULT_MAP, ws, DEFAULT_MAP, ws, ws)],
          "把当前地图（.active_map，默认 test_map）发到 /map，给地图页画图用（不导航）"),
-        ("loc", "自带定位 (map_localizer)", ros(
-            'MAP="$(cat ' + os.path.join(ws, ACTIVE_MAP_FILE) + ' 2>/dev/null)"; '
-            '[ -n "$MAP" ] || MAP=' + DEFAULT_MAP + '; '
-            '[ -f "' + os.path.join(ws, "src/racecar/map") + '/$MAP.yaml" ] || MAP=' + DEFAULT_MAP + '; '
-            'rm -f /tmp/loc_hold; '
-            '[ -f /tmp/loc_hold_wanted ] && touch /tmp/loc_hold; '
-            'exec python3 -u ' + os.path.join(ws, "src/racecar/scripts/map_localizer.py") +
-            ' --map "' + os.path.join(ws, "src/racecar/map") + '/$MAP.yaml"'
-            ' --start=none --rate 3.0 --status-file /tmp/loc_status.json'
-            ' --freeze-flag /tmp/loc_hold'),
-         "扫描匹配定位；启动后等地图页点位置（/initialpose）；地图用当前地图"),
+        ("loc", "自带定位 (map_localizer)", loc_action_cmd(ws),
+         "扫描匹配定位；启动后自动全图找位姿（也可在地图页点位置）；地图用当前地图"),
         ("nav_one", "单点导航 (nav_one.sh)", sh("nav_one.sh"), "Cartographer 里程计 + Nav2"),
         ("gmapping", "GMapping 建图", sh("gmapping.sh"), "RF2O + GMapping"),
         ("gmapping_rviz", "GMapping 建图 + RViz", sh("gmapping.sh", "--rviz"), "同上，带 rviz"),
@@ -6221,6 +6510,35 @@ def make_handler(camera, bridge):
                 "boot_id": _boot_id(),
             }
 
+        def _nav_state_obj(self):
+            """单点导航/自动定位卡片用：一次拿全（只读，不触发任何动作）。"""
+            alive = bool(bridge and bridge.available)
+            sens = self._sensors() if alive else {}
+            st = (bridge.nav_state() if alive else
+                  {"state": "idle", "active": False, "message": "ROS 不可用"})
+            navp = PROCESSES.get("nav")
+            locp = PROCESSES.get("loc")
+            carp = PROCESSES.get("car")
+            return {
+                "ok": True,
+                "ros": alive,
+                "nav_running": bool(navp and (navp.running()
+                                              or navp.external_running())),
+                "car_running": bool(carp and (carp.running()
+                                              or carp.external_running())),
+                "loc_running": bool(locp and (locp.running()
+                                              or locp.external_running())),
+                "driver_ready": bool(alive and bridge.subscribers() > 0),
+                "scan": int(sens.get("scan", 0) or 0),
+                "relay_running": cached("relay_run", 2.0,
+                                        lambda: proc_running("relay.py")),
+                "action_server": bool(alive and bridge.nav_ready()),
+                "goal": st,
+                "loc": read_loc_status(),
+                "map_ready": bool(alive and bridge.has_map()),
+                "steer_comp": cached("nav_steer_comp", 1.0, read_nav_comp),
+            }
+
         def do_GET(self):
             path = self.path.split("?", 1)[0]
 
@@ -6251,6 +6569,8 @@ def make_handler(camera, bridge):
                 return self._json({"ok": True, "mode": "car", "version": UI_VERSION})
             if path == "/api/status":
                 return self._json(self._status_obj())
+            if path == "/api/nav/state":
+                return self._json(self._nav_state_obj())
             if path == "/api/switches":
                 return self._json({"ok": True,
                                    "switches": switch_snapshot(),
@@ -7130,6 +7450,112 @@ def make_handler(camera, bridge):
                 st = read_loc_status()
                 return self._json({"ok": True, "frozen": on,
                                    "running": bool(st.get("running"))})
+            if path == "/api/loc/relocalize":
+                # 全图重定位：同步等结果（全图搜索车上 1~3 s），把服务返回原样给前端
+                if not bridge or not bridge.available:
+                    return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+                st = read_loc_status()
+                if not st.get("running"):
+                    return self._json({"ok": False, "msg": "定位没在跑，先点「启动定位」"}, 409)
+                if st.get("frozen"):
+                    return self._json({"ok": False, "msg": "定位已冻结（锁定位姿），先解除锁定"}, 409)
+                g = bridge.nav_state()
+                if g.get("active"):
+                    return self._json({"ok": False,
+                                       "msg": "导航目标在跑，先「停车」再重定位"}, 409)
+                ok, msg = bridge.relocalize_call()
+                after = read_loc_status()
+                return self._json({"ok": ok, "msg": msg, "loc": after},
+                                  200 if ok else 409)
+            if path == "/api/loc/auto":
+                # 运行时开关自动全图重定位（map_localizer 认 /tmp/loc_auto_off）
+                on = self._q().get("on", "1") not in ("0", "false", "off")
+                try:
+                    if on:
+                        if os.path.exists(LOC_AUTO_OFF_FILE):
+                            os.remove(LOC_AUTO_OFF_FILE)
+                    else:
+                        with open(LOC_AUTO_OFF_FILE, "w", encoding="utf-8") as fh:
+                            fh.write("off\n")
+                except OSError as exc:
+                    return self._json({"ok": False, "msg": "写 %s 失败：%s"
+                                       % (LOC_AUTO_OFF_FILE, exc)}, 500)
+                return self._json({"ok": True, "auto": on})
+            if path == "/api/nav/goal":
+                q = self._q()
+                try:
+                    x = float(q["x"])
+                    y = float(q["y"])
+                    yaw = math.radians(float(q.get("yaw") or 0.0))
+                except (KeyError, ValueError):
+                    return self._json({"ok": False,
+                                       "msg": "要 x,y[,yaw]（yaw 单位：度）"}, 400)
+                if not (math.isfinite(x) and math.isfinite(y)
+                        and math.isfinite(yaw)):
+                    return self._json({"ok": False, "msg": "坐标不是有效数字"}, 400)
+                if q.get("safe") != "1":
+                    return self._json(
+                        {"ok": False, "need_confirm": True,
+                         "msg": "发车前请勾选「场地无人 / 急停在手」"}, 409)
+                r = self._gate(True, "发送导航目标")
+                if r:
+                    return r
+                if not bridge or not bridge.available:
+                    return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+                if not bridge.nav_ready():
+                    return self._json(
+                        {"ok": False,
+                         "msg": "Nav2 还没就绪（/navigate_to_pose 没有 action server）"
+                                "—— 等「一键启动」到第 ② 步"}, 409)
+                st = read_loc_status()
+                if not st.get("running"):
+                    return self._json(
+                        {"ok": False, "msg": "定位没在跑，先点「启动定位」"}, 409)
+                if st.get("waiting"):
+                    return self._json(
+                        {"ok": False, "msg": "定位还在等初始位姿 —— 先「全图重定位」"}, 409)
+                if st.get("stale"):
+                    return self._json(
+                        {"ok": False,
+                         "msg": "定位状态超过 4 s 没更新（节点卡了？）"}, 409)
+                score = float(st.get("score") or 9.9)
+                good = float(st.get("good") or 0.0)
+                if score > 0.06 or good < 0.60:
+                    return self._json(
+                        {"ok": False, "loc_score": score, "loc_good": good,
+                         "msg": "定位不够可信（score %.3f / good %.0f%%）"
+                                " —— 先点「全图重定位」" % (score, good * 100)}, 409)
+                pose = bridge.lookup_2d("map", "base_footprint")
+                if pose:
+                    d = math.hypot(x - pose[0], y - pose[1])
+                    if d < 0.25:
+                        return self._json(
+                            {"ok": False, "dist": round(d, 2),
+                             "msg": "目标离车只有 %.2f m，太近（<0.25 m）" % d}, 409)
+                    if d > 8.0:
+                        return self._json(
+                            {"ok": False, "dist": round(d, 2),
+                             "msg": "目标离车 %.1f m，太远（>8 m）" % d}, 409)
+                free = bridge.map_free_at(x, y)
+                if free is False:
+                    return self._json(
+                        {"ok": False,
+                         "msg": "目标点在地图上不是可通行区域（墙里/未知区）"}, 409)
+                ok, msg = bridge.send_nav_goal(x, y, yaw)
+                print("[nav] 网页目标 (%.2f, %.2f, %.0f°): %s"
+                      % (x, y, math.degrees(yaw), msg), flush=True)
+                return self._json({"ok": ok, "msg": msg,
+                                   "goal": bridge.nav_state()},
+                                  200 if ok else 409)
+            if path == "/api/nav/cancel":
+                r = self._gate(True, "取消导航目标")
+                if r:
+                    return r
+                if not bridge or not bridge.available:
+                    return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+                ok, msg = bridge.cancel_nav_goal("网页停车")
+                return self._json({"ok": True, "msg": msg,
+                                   "goal": bridge.nav_state()})
             if path == "/api/follow/start":
                 q = self._q()
                 dry = q.get("dry", "0") == "1"
@@ -7390,6 +7816,19 @@ def make_handler(camera, bridge):
                         {"ok": False, "conflict": True,
                          "msg": "建图还在跑（%s）—— 先「停止建图」再启动它。"
                                 % "、".join(slam_running_keys())}, 409)
+                if key == "loc":
+                    # 可选：?start=x,y,yaw（度）——底盘重启后沿用旧位姿重启，避免 odom 归零把位姿带偏
+                    start = (self._q().get("start") or "").strip()
+                    if start:
+                        try:
+                            vals = start.split(",")
+                            if len(vals) != 3:
+                                raise ValueError
+                            [float(v) for v in vals]
+                        except ValueError:
+                            return self._json({"ok": False,
+                                               "msg": "start 要 x,y,yaw（度），例如 1.53,-1.21,-91.7"}, 400)
+                    p.cmd = loc_action_cmd(CONFIG["workspace"], start or None)
                 ok, msg = p.start()
                 return self._json({"ok": ok, "msg": msg})
             if path == "/api/cleanup":
