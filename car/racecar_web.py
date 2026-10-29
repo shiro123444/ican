@@ -1489,6 +1489,8 @@ class RosBridge:
         self.cmd_vel_t = 0.0          # 最近一次 /car_cmd_vel 非零的时刻（看门狗用）
         self.cmd_vel_lin = 0.0
         self.nav_watchdog_sec = float(CONFIG.get("nav_watchdog_sec", 6.0))
+        self._nav_loc_check_t = 0.0   # 上次查定位质量的时刻
+        self._nav_loc_bad = 0         # 连续几次定位失真
 
         try:
             import rclpy
@@ -2774,6 +2776,24 @@ class RosBridge:
             sent = self.nav_goal["sent_at"]
             alive = self.cmd_vel_t
             has_handle = self.nav_goal.get("handle") is not None
+        # 定位失真保护：边跑边查 loc 状态，明显偏了就停车（别让它拿着错位姿盲开）
+        if st in ("accepted", "executing") and now - self._nav_loc_check_t > 1.0:
+            self._nav_loc_check_t = now
+            ls = read_loc_status()
+            bad = (not ls.get("stale")
+                   and ((float(ls.get("all") or 0.0) > 0.40)
+                        or (float(ls.get("score") or 0.0) > 0.35)))
+            self._nav_loc_bad = self._nav_loc_bad + 1 if bad else 0
+            if self._nav_loc_bad >= 2:
+                self._nav_loc_bad = 0
+                print("[nav] 定位失真（all=%.2f score=%.2f）→ 自动停车"
+                      % (float(ls.get("all") or 0.0), float(ls.get("score") or 0.0)),
+                      flush=True)
+                self.cancel_nav_goal(
+                    "定位失真（all=%.2f / score=%.2f），已自动停车；"
+                    "先点「全图重定位」再发车"
+                    % (float(ls.get("all") or 0.0), float(ls.get("score") or 0.0)))
+                return
         if st == "sending" and sent and now - sent > 20.0:
             with self._nav_lock:
                 self.nav_goal.update({"state": "failed",
@@ -7525,6 +7545,12 @@ def make_handler(camera, bridge):
                         {"ok": False, "loc_score": score, "loc_good": good,
                          "msg": "定位不够可信（score %.3f / good %.0f%%）"
                                 " —— 先点「全图重定位」" % (score, good * 100)}, 409)
+                sc_all = float(st.get("all") or 0.0)
+                if sc_all > 0.18:
+                    return self._json(
+                        {"ok": False, "loc_all": sc_all,
+                         "msg": "定位已经偏了（全部点分数 %.2f > 0.18）"
+                                " —— 先点「全图重定位」，别发车" % sc_all}, 409)
                 pose = bridge.lookup_2d("map", "base_footprint")
                 if pose:
                     d = math.hypot(x - pose[0], y - pose[1])

@@ -265,7 +265,7 @@ POST /api/nav_steer_comp?enabled=1&left=306&right=215&left_max=400&right_max=300
 | 场地确认 | 每次都要勾选 |
 | 远程动作 | 和遥控同级：`_gate`（只影响从本机 ssh 发起的调用） |
 | Nav2 | `/navigate_to_pose` action server 在 |
-| 定位 | 在跑、不是 waiting、状态 <4 s、`score ≤ 0.06`、`good ≥ 60%` |
+| 定位 | 在跑、不是 waiting、状态 <4 s、`score ≤ 0.06`、`good ≥ 60%`、**`all ≤ 0.18`** |
 | 距离 | `0.25 m ≤ d ≤ 8 m` |
 | 目标格 | 地图上可通行（不是墙/未知区） |
 
@@ -273,6 +273,9 @@ POST /api/nav_steer_comp?enabled=1&left=306&right=215&left_max=400&right_max=300
 
 **看门狗**：Nav2 接受目标后 **6 s** 内 `/car_cmd_vel` 一直没有非零，就自动取消并提示
 「Nav2 没发速度，看 controller_server 日志」——专门治上次「路径画出来了、车不动」。
+
+**定位失真自动停车**：行驶中每秒查一次定位质量，连续 2 次 `all>0.40` 或 `score>0.35`
+就直接取消目标 + 零速（不让它拿着错位姿盲开），提示先「全图重定位」。
 
 ### 接口（排障用）
 

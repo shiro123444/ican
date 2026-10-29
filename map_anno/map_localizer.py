@@ -102,6 +102,7 @@ class Localizer(Node):
         self.reloc_min_score = float(reloc_min_score)   # 连续这么差就认为丢了
         self.reloc_frames = int(reloc_frames)           # 连续几次算“丢了”
         self.reloc_max_score = float(reloc_max_score)   # 全图搜索要搜到这么贴合才采用
+        self.reloc_all_bad = 0.30                       # 全部点分数超过它 = 定位丢了
         self.reloc_cooldown = float(reloc_cooldown)
         self.reloc_margin = float(reloc_margin)         # 最佳要比次优好这么多倍才采用
         self.bad_streak = 0
@@ -255,9 +256,16 @@ class Localizer(Node):
                 return True
         return True
 
-    def _check_lost(self, sc, allow=True):
-        """连续多帧对不上 → 认为定位丢了；静止且自动模式下跑一次全图重定位。"""
-        if sc > self.reloc_min_score:
+    def _check_lost(self, sc, sc_all=None, allow=True):
+        """连续多帧对不上 → 认为定位丢了；静止且自动模式下跑一次全图重定位。
+
+        sc_all = 全部点的分数。score70 会丢掉最差的 30%：圆角/空旷场地里
+        位姿明明偏了，score70 仍能给出 0.05~0.08（而且帧间忽高忽低，永远攒不够
+        连续次数）。所以「丢了」的判据要用全部点。
+        """
+        bad = sc > self.reloc_min_score or (
+            sc_all is not None and sc_all > self.reloc_all_bad)
+        if bad:
             self.bad_streak += 1
         else:
             self.bad_streak = 0
@@ -441,8 +449,11 @@ class Localizer(Node):
             if now - self.last_static_score_t > 1.5:
                 self.last_static_score_t = now
                 sc, gd = self.m.score(pts, self.pose[0], self.pose[1], self.pose[2])
+                sc_all, _ = self.m.score(pts, self.pose[0], self.pose[1],
+                                         self.pose[2], keep=1.0)
                 self.last_score, self.last_good = sc, gd
-                self._check_lost(sc, allow=True)
+                self.last_score_all = sc_all
+                self._check_lost(sc, sc_all, allow=True)
             self.n_ok += 1
             self.publish(msg.header.stamp)
             return
@@ -474,7 +485,7 @@ class Localizer(Node):
             self.n_bad += 1
             # 行进中不自动重定位（跳一下会让控制器跟着跳），只累计偏差；
             # 停车后的静止评分会接手触发。
-            self._check_lost(sc, allow=False)
+            self._check_lost(sc, sc_all, allow=False)
             if self.n_bad % 10 == 1:
                 self.get_logger().warn("匹配不佳 score=%.2f good=%.0f%%，保持原位姿" % (sc, gd * 100))
             return
