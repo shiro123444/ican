@@ -68,7 +68,7 @@ class Localizer(Node):
                  freeze=False, freeze_flag="", auto_reloc=True,
                  reloc_min_score=0.25, reloc_frames=6, reloc_max_score=0.12,
                  reloc_cooldown=10.0, reloc_margin=0.70,
-                 auto_off_flag="/tmp/loc_auto_off"):
+                 auto_off_flag="/tmp/loc_auto_off", reloc_max_jump=1.2):
         super().__init__("map_localizer")
         self.m = matcher
         self.pose = start                      # map <- base；None = 等 /initialpose
@@ -94,7 +94,7 @@ class Localizer(Node):
         self.n_pts = 0
         self.n_reset = 0
         self.status_file = status_file
-        self.laser_off = (-0.07, 0.0, 0.0)     # base_footprint <- laser_link
+        self.laser_off = (0.07, 0.0, 0.0)      # base_footprint <- laser_link（TF: +0.070）
 
         # ---- 全图重定位（车被搬动/定位跑飞后自动找回）----
         self.last_pts = None
@@ -102,7 +102,8 @@ class Localizer(Node):
         self.reloc_min_score = float(reloc_min_score)   # 连续这么差就认为丢了
         self.reloc_frames = int(reloc_frames)           # 连续几次算“丢了”
         self.reloc_max_score = float(reloc_max_score)   # 全图搜索要搜到这么贴合才采用
-        self.reloc_all_bad = 0.30                       # 全部点分数超过它 = 定位丢了
+        self.reloc_good_min = 0.40                      # good 低于它 = 定位丢了
+        self.reloc_max_jump = float(reloc_max_jump)     # 热启动时允许的最大位移（米）
         self.reloc_cooldown = float(reloc_cooldown)
         self.reloc_margin = float(reloc_margin)         # 最佳要比次优好这么多倍才采用
         self.bad_streak = 0
@@ -173,26 +174,19 @@ class Localizer(Node):
         bx, by, bw, bsc, bgd = res[0]
         second = res[1][3] if len(res) > 1 else 9.9
         self.last_reloc_t = time.time()
-        if bsc > self.reloc_max_score or bgd < 0.4:
+        # 冷启动（还没有位姿）才用「全局最佳」做门槛；热启动下面按「附近候选」判断，
+        # 否则全局最佳质量差会把一个本来能用的附近细化也一起否掉。
+        if self.pose is None and (bsc > self.reloc_max_score or bgd < 0.4):
             self.last_reloc_msg = ("全图搜索不理想（%s）：最好 score=%.3f good=%.0f%% "
                                    "位置 (%.2f, %.2f, %.1f°) — 没有采用，位姿保持不变"
                                    % (why, bsc, bgd * 100, bx, by, math.degrees(bw)))
             self.get_logger().warn(self.last_reloc_msg)
             return False, self.last_reloc_msg
-        # 歧义保护：赛道对称时可能出现「另一个位置分数几乎一样好」。
-        # 只有一个候选明显更优（或它就落在当前位姿附近）才采用，否则宁可不动。
+        # 选候选：策略在 scan_match.pick_reloc_candidate（纯函数，离线可测）
         old = self.pose
-        near_cur = (old is not None
-                    and math.hypot(bx - old[0], by - old[1]) < 0.50
-                    and abs(SM.wrap(bw - old[2])) < math.radians(20))
-        ambiguous = (second < 8.0 and bsc > self.reloc_margin * second
-                     and not near_cur)
-        # 「同地」例外：前两名只差几厘米/几度时，其实指的是同一个地方
-        # （只是粗搜网格的细微差别），这种「歧义」没有风险，可以放心采用。
-        same_place = (len(res) > 1
-                      and math.hypot(bx - res[1][0], by - res[1][1]) < 0.60
-                      and abs(SM.wrap(bw - res[1][2])) < math.radians(20))
-        if ambiguous and not same_place:
+        cand, pick = SM.pick_reloc_candidate(
+            res, old, self.reloc_max_score, self.reloc_max_jump, self.reloc_margin)
+        if cand is None and pick == "ambiguous":
             # score70 只取最好的 70% 点，对“空旷场地里位置整体偏了”不够敏感。
             # 歧义时用**全部点**把前几名复核一遍：那个分数才是真正能分出对错的。
             ranked = []
@@ -204,22 +198,45 @@ class Localizer(Node):
             b_all = ranked[0][0]
             s_all2 = ranked[1][0] if len(ranked) > 1 else 9.9
             if b_all <= self.reloc_max_score and b_all < self.reloc_margin * s_all2:
-                bx, by, bw, bsc, bgd = ranked[0][1]
-                ambiguous = False
+                cand = ranked[0][1]
+                pick = "cold-all"
                 self.get_logger().info(
                     "歧义复核：全部点 %.3f < 次优 %.3f × %.2f → 采用 (%.2f, %.2f, %.1f°)"
-                    % (b_all, s_all2, self.reloc_margin, bx, by, math.degrees(bw)))
-        if ambiguous and not same_place:
-            sx, sy, sw = res[1][0], res[1][1], res[1][2]
-            self.last_reloc_msg = (
-                "全图搜索有歧义（%s）：最好 (%.2f, %.2f, %.1f°) score=%.3f，"
-                "次优 (%.2f, %.2f, %.1f°) score=%.3f（要求好 %.0f%%）"
-                "— 没有采用，位姿保持不变"
-                % (why, bx, by, math.degrees(bw), bsc,
-                   sx, sy, math.degrees(sw), second,
-                   (1 - self.reloc_margin) * 100))
+                    % (b_all, s_all2, self.reloc_margin,
+                       cand[0], cand[1], math.degrees(cand[2])))
+        if cand is None:
+            if pick == "empty":
+                self.last_reloc_msg = "全图搜索没有候选（地图里没有自由格？）"
+            elif pick == "bad":
+                self.last_reloc_msg = (
+                    "全图搜索不理想（%s）：最好 score=%.3f good=%.0f%% "
+                    "位置 (%.2f, %.2f, %.1f°) — 没有采用，位姿保持不变"
+                    % (why, bsc, bgd * 100, bx, by, math.degrees(bw)))
+            elif pick == "far":
+                d = math.hypot(bx - old[0], by - old[1])
+                self.last_reloc_msg = (
+                    "全图搜索（%s）：最好的候选 (%.2f, %.2f, %.1f°) 在 %.2f m 外，"
+                    "超过 %.1f m 不跳（对称场地容易翻到房间另一头）；"
+                    "位姿保持不变。确实搬动过车就手点一次车位 / RViz 2D Pose Estimate。"
+                    % (why, bx, by, math.degrees(bw), d, self.reloc_max_jump))
+            else:
+                sx, sy, sw = res[1][0], res[1][1], res[1][2]
+                self.last_reloc_msg = (
+                    "全图搜索有歧义（%s）：最好 (%.2f, %.2f, %.1f°) score=%.3f，"
+                    "次优 (%.2f, %.2f, %.1f°) score=%.3f（要求好 %.0f%%）"
+                    "— 没有采用，位姿保持不变"
+                    % (why, bx, by, math.degrees(bw), bsc,
+                       sx, sy, math.degrees(sw), second,
+                       (1 - self.reloc_margin) * 100))
             self.get_logger().warn(self.last_reloc_msg)
             return False, self.last_reloc_msg
+        bx, by, bw, bsc, bgd = cand
+        warm = (pick == "warm")
+        if warm:
+            self.get_logger().info(
+                "热启动细化（%s）：(%.2f, %.2f, %.1f°) score=%.3f（离原位置 %.2f m）"
+                % (why, bx, by, math.degrees(bw), bsc,
+                   math.hypot(bx - old[0], by - old[1])))
         self.pose = (bx, by, SM.wrap(bw))
         self.last_odom = None
         self.map_odom = None
@@ -235,8 +252,9 @@ class Localizer(Node):
             self.last_score_all = bsc
         self.publish(None)
         self.last_reloc_msg = (
-            "已重定位（%s）：(%.2f, %.2f, %.1f°)  score=%.3f good=%.0f%%  次优=%.3f  %.1fs"
-            % (why, bx, by, math.degrees(bw), bsc, bgd * 100, second, dt))
+            "已重定位（%s%s）：(%.2f, %.2f, %.1f°)  score=%.3f good=%.0f%%  次优=%.3f  %.1fs"
+            % (why, "·附近细化" if warm else "", bx, by, math.degrees(bw),
+               bsc, bgd * 100, second, dt))
         if ambiguous:
             self.last_reloc_msg += "  [前两名同地，按最佳采用]"
         if old is not None:
@@ -256,15 +274,17 @@ class Localizer(Node):
                 return True
         return True
 
-    def _check_lost(self, sc, sc_all=None, allow=True):
+    def _check_lost(self, sc, gd=None, allow=True):
         """连续多帧对不上 → 认为定位丢了；静止且自动模式下跑一次全图重定位。
 
-        sc_all = 全部点的分数。score70 会丢掉最差的 30%：圆角/空旷场地里
-        位姿明明偏了，score70 仍能给出 0.05~0.08（而且帧间忽高忽低，永远攒不够
-        连续次数）。所以「丢了」的判据要用全部点。
+        判据用 **good**（有多少比例的点离墙 <15 cm），不用 score/all：
+        - score70 会丢掉最差的 30%，圆角/空旷场地里位姿偏了它照样 0.05~0.08；
+        - all（平均距离）会被“从门口/缝隙射出去、本来就打不到墙”的点污染，
+          本站实测：位姿完全正确时 all 也有 0.23。
+        good 区分度最好：正确 0.62~0.90，明显偏了 0.09~0.30。
         """
         bad = sc > self.reloc_min_score or (
-            sc_all is not None and sc_all > self.reloc_all_bad)
+            gd is not None and gd < self.reloc_good_min)
         if bad:
             self.bad_streak += 1
         else:
@@ -453,7 +473,7 @@ class Localizer(Node):
                                          self.pose[2], keep=1.0)
                 self.last_score, self.last_good = sc, gd
                 self.last_score_all = sc_all
-                self._check_lost(sc, sc_all, allow=True)
+                self._check_lost(sc, gd, allow=True)
             self.n_ok += 1
             self.publish(msg.header.stamp)
             return
@@ -479,15 +499,18 @@ class Localizer(Node):
         sc_all, _ = self.m.score(pts, x, y, yaw, keep=1.0)
         self.last_score_all = sc_all
         if sc > 0.20 or sc_all > 0.30:
-            # 匹配不上（地图不对/被挡住/打滑/贴着墙）：保持原位姿，别乱跳。
-            # 阈值 0.20：正常场地 score 是 0.01~0.03；新场地拿旧地图跑时 score ≈0.24，
-            # 这时宁可信人手点的位姿，也不要让它把人点的位置慢慢拖走。
+            # 匹配不可信（挡住/打滑/贴墙/换场地）：不采用这次纠正，
+            # **但必须把 odom 增量吃进去**。以前这里直接 return，车走了位姿还停在原地，
+            # 下一帧的先验就永远落后，越跑越偏；连续几帧差评就直接甩出去几十厘米。
+            self.pose = (prior[0], prior[1], wrap(prior[2]))
             self.n_bad += 1
             # 行进中不自动重定位（跳一下会让控制器跟着跳），只累计偏差；
             # 停车后的静止评分会接手触发。
-            self._check_lost(sc, sc_all, allow=False)
+            self._check_lost(sc, gd, allow=False)
             if self.n_bad % 10 == 1:
-                self.get_logger().warn("匹配不佳 score=%.2f good=%.0f%%，保持原位姿" % (sc, gd * 100))
+                self.get_logger().warn("匹配不佳 score=%.2f all=%.2f good=%.0f%%，只走里程计"
+                                       % (sc, sc_all, gd * 100))
+            self.publish(msg.header.stamp)
             return
         # 单帧跳太远也不信：允许量 = 6 cm + 1.5×odom 本帧位移。
         # 否则一旦匹配落到旁边一条“看起来也像”的走廊，位姿会被拖走。
@@ -496,12 +519,22 @@ class Localizer(Node):
         if big and sc < 0.10:
             limit = max(limit, 0.60)      # 中窗口明显更贴合：允许一次较大纠正
         if shift > limit:
-            self.n_bad += 1
-            if self.n_bad % 10 == 1:
-                self.get_logger().warn(
-                    "匹配跳变 %.2f m（本帧 odom 只走 %.2f m），保持原位姿"
-                    % (shift, od_step))
-            return
+            # 例外：如果「跳过去」明显比「留在原地」更贴合（同一个地方的两个极小值，
+            # 比如车停下后差 15~20 cm），允许原地纠偏。否则会永远卡在差的那个极小值上
+            # —— 之前就看到 0.18 m 的跳变每帧被拒、score 在 0.05/0.18 之间来回跳。
+            sc_cur, gd_cur = self.m.score(pts, self.pose[0], self.pose[1],
+                                          self.pose[2])
+            if shift < 0.40 and sc < sc_cur - 0.05:
+                self.get_logger().info(
+                    "原地纠偏 %.2f m（score %.2f→%.2f）" % (shift, sc_cur, sc))
+            else:
+                self.n_bad += 1
+                self.last_score, self.last_good = sc_cur, gd_cur
+                if self.n_bad % 10 == 1:
+                    self.get_logger().warn(
+                        "匹配跳变 %.2f m（本帧 odom 只走 %.2f m），保持原位姿"
+                        % (shift, od_step))
+                return
         self.n_ok += 1
         self.bad_streak = 0
         # 轻滤波，减少抖动
@@ -557,6 +590,8 @@ def main():
                     help="最佳候选的 score 要小于次优的这个倍数才采用（默认 0.70；防对称歧义）")
     ap.add_argument("--auto-off-flag", default="/tmp/loc_auto_off",
                     help="运行时关自动重定位的开关文件：存在=关（网页勾选框写它）")
+    ap.add_argument("--reloc-max-jump", type=float, default=1.2,
+                    help="热启动重定位时允许的最大位移 m（默认 1.2；防对称场地翻到另一头）")
     a, _ = ap.parse_known_args()
 
     yml = a.map
@@ -575,7 +610,7 @@ def main():
                   auto_reloc=a.auto_reloc, reloc_min_score=a.reloc_min_score,
                   reloc_frames=a.reloc_frames, reloc_max_score=a.reloc_max_score,
                   reloc_cooldown=a.reloc_cooldown, reloc_margin=a.reloc_margin,
-                  auto_off_flag=a.auto_off_flag)
+                  auto_off_flag=a.auto_off_flag, reloc_max_jump=a.reloc_max_jump)
     n.get_logger().info("地图 %s  表面距离场 %.2f s" % (os.path.basename(pgm), __import__("time").time() - t0))
     try:
         rclpy.spin(n)

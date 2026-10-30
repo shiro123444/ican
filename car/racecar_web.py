@@ -1484,6 +1484,7 @@ class RosBridge:
             "distance_remaining": None,
             "message": "",
             "sent_at": 0.0, "done_at": 0.0,
+            "feedback_t": 0.0,
             "handle": None,           # 不对外序列化
         }
         self.cmd_vel_t = 0.0          # 最近一次 /car_cmd_vel 非零的时刻（看门狗用）
@@ -2667,6 +2668,7 @@ class RosBridge:
                 "y": round(float(y), 3), "yaw": round(math.degrees(yaw), 1),
                 "distance_remaining": None, "message": "已发送，等 Nav2 接收",
                 "sent_at": time.time(), "done_at": 0.0, "handle": None,
+                "feedback_t": 0.0,
             })
         try:
             goal = self.NavigateToPose.Goal()
@@ -2720,11 +2722,15 @@ class RosBridge:
         except Exception:  # noqa: BLE001
             pass
         with self._nav_lock:
-            if self.nav_goal["state"] in ("accepted", "executing"):
+            # 收到 feedback 就说明目标已被接受。DDS 里万一有两个 action server
+            # （重启 nav 后残留的发现条目），goal response 会被 rclpy 丢掉，
+            # 这时只有 feedback 能证明“已经在跑”，否则界面会一直卡在“发送中”。
+            if self.nav_goal["state"] in ("sending", "accepted", "executing"):
                 self.nav_goal["state"] = "executing"
                 self.nav_goal["message"] = "行驶中"
             if d is not None:
                 self.nav_goal["distance_remaining"] = round(d, 3)
+            self.nav_goal["feedback_t"] = time.time()
 
     def _nav_result(self, fut):
         status, msg = None, ""
@@ -2756,7 +2762,8 @@ class RosBridge:
         with self._nav_lock:
             handle = self.nav_goal.get("handle")
             st = self.nav_goal["state"]
-            if handle is None and not self.nav_goal["active"]:
+            if handle is None and st not in ("sending", "accepted",
+                                             "executing", "canceling"):
                 return False, "现在没有目标在跑"
             self.nav_goal["state"] = "canceling"
             self.nav_goal["message"] = why
@@ -2781,18 +2788,20 @@ class RosBridge:
             self._nav_loc_check_t = now
             ls = read_loc_status()
             bad = (not ls.get("stale")
-                   and ((float(ls.get("all") or 0.0) > 0.40)
+                   and ((float(ls.get("all") or 0.0) > 0.55)
+                        or (float(ls.get("good") or 1.0) < 0.30)
                         or (float(ls.get("score") or 0.0) > 0.35)))
             self._nav_loc_bad = self._nav_loc_bad + 1 if bad else 0
             if self._nav_loc_bad >= 2:
                 self._nav_loc_bad = 0
-                print("[nav] 定位失真（all=%.2f score=%.2f）→ 自动停车"
-                      % (float(ls.get("all") or 0.0), float(ls.get("score") or 0.0)),
-                      flush=True)
+                print("[nav] 定位失真（score=%.2f good=%.0f%%）→ 自动停车"
+                      % (float(ls.get("score") or 0.0),
+                         float(ls.get("good") or 0.0) * 100), flush=True)
                 self.cancel_nav_goal(
-                    "定位失真（all=%.2f / score=%.2f），已自动停车；"
+                    "定位失真（score=%.2f / good=%.0f%%），已自动停车；"
                     "先点「全图重定位」再发车"
-                    % (float(ls.get("all") or 0.0), float(ls.get("score") or 0.0)))
+                    % (float(ls.get("score") or 0.0),
+                       float(ls.get("good") or 0.0) * 100))
                 return
         if st == "sending" and sent and now - sent > 20.0:
             with self._nav_lock:
@@ -2817,11 +2826,29 @@ class RosBridge:
             self.cancel_nav_goal(
                 "Nav2 接了目标但 %.0f s 内 /car_cmd_vel 全为零，已自动取消；"
                 "看 controller_server 日志（上次是避障误判）" % (now - sent))
+            return
+        # 兜底：feedback 停了、速度也停了、又迟迟没有最终结果 ——
+        # 常见于 DDS 里有残留的 action server（重启 nav 后），rclpy 会把 response 丢掉。
+        if st == "executing" and sent and now - sent > 3.0:
+            with self._nav_lock:
+                fb_t = self.nav_goal.get("feedback_t") or 0.0
+                remain = self.nav_goal.get("distance_remaining")
+            if now - fb_t > 6.0 and now - alive > 3.0:
+                ok = remain is not None and float(remain) <= 0.30
+                with self._nav_lock:
+                    self.nav_goal.update({
+                        "state": "succeeded" if ok else "aborted",
+                        "message": ("已到达（没收到最终结果，按反馈距离判断）" if ok
+                                    else "控制器停了但没收到最终结果；看 nav 日志"),
+                        "done_at": now, "handle": None})
+                print("[nav] 6 s 没有 feedback/结果，按 %s 收尾"
+                      % ("已到达" if ok else "失败"), flush=True)
+                return
 
     # ------------------------------------------------------------------
     # 全图重定位（map_localizer 的 /localizer/relocalize）
     # ------------------------------------------------------------------
-    def relocalize_call(self, timeout=15.0):
+    def relocalize_call(self, timeout=20.0):
         """同步等服务返回（全图搜索车上 1~3 s）；只在 HTTP 线程里调，别在 executor 里调。"""
         if self.reloc_cli is None:
             return False, "重定位客户端没起来（std_srvs/Trigger 不可用）"
@@ -7540,16 +7567,16 @@ def make_handler(camera, bridge):
                          "msg": "定位状态超过 4 s 没更新（节点卡了？）"}, 409)
                 score = float(st.get("score") or 9.9)
                 good = float(st.get("good") or 0.0)
-                if score > 0.06 or good < 0.60:
+                if score > 0.10 or good < 0.50:
                     return self._json(
                         {"ok": False, "loc_score": score, "loc_good": good,
                          "msg": "定位不够可信（score %.3f / good %.0f%%）"
                                 " —— 先点「全图重定位」" % (score, good * 100)}, 409)
                 sc_all = float(st.get("all") or 0.0)
-                if sc_all > 0.18:
+                if sc_all > 0.45:
                     return self._json(
                         {"ok": False, "loc_all": sc_all,
-                         "msg": "定位已经偏了（全部点分数 %.2f > 0.18）"
+                         "msg": "定位已经偏了（全部点平均 %.2f m > 0.45）"
                                 " —— 先点「全图重定位」，别发车" % sc_all}, 409)
                 pose = bridge.lookup_2d("map", "base_footprint")
                 if pose:

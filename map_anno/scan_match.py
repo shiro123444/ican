@@ -104,6 +104,46 @@ def wrap(a):
     return a
 
 
+def pick_reloc_candidate(res, old=None, max_score=0.12, max_jump=1.2,
+                         margin=0.70, yaw_max_deg=40.0):
+    """从全图搜索结果里挑一个可采用的位姿（纯函数，方便离线测）。
+
+    res: [(x, y, yaw, score, good), ...]，按 score 升序。
+    old: 当前位姿 (x, y, yaw) 或 None（冷启动）。
+
+    返回 (cand 或 None, why)：
+      cold       冷启动：全局最佳，质量够、不歧义
+      warm       热启动：只接受离当前位置 <= max_jump、<= yaw_max 附近的候选
+      bad        全局最佳本身就不合格
+      far        热启动但附近没有合格候选（多半是车真被搬走了/对称场地）
+      ambiguous  冷启动且前两名一样好（房间对称，可能翻到另一头）
+      empty      没有候选
+
+    为什么热启动要做「不跳远」：空椭圆房间/长走廊里，房间另一头转 180° 的
+    候选分数几乎一样好；跳过去一旦赌错，车就朝反方向开。
+    """
+    if not res:
+        return None, "empty"
+    best = res[0]
+    if old is None:
+        if best[3] > max_score or best[4] < 0.4:
+            return None, "bad"
+        if len(res) < 2 or best[3] <= margin * res[1][3]:
+            return best, "cold"
+        # 「同地」例外：前两名只差几厘米/几度 = 同一个地方，没有风险
+        if (math.hypot(best[0] - res[1][0], best[1] - res[1][1]) < 0.60
+                and abs(wrap(best[2] - res[1][2])) < math.radians(20)):
+            return best, "cold"
+        return None, "ambiguous"
+    near = [c for c in res
+            if math.hypot(c[0] - old[0], c[1] - old[1]) <= max_jump
+            and abs(wrap(c[2] - old[2])) <= math.radians(yaw_max_deg)
+            and c[3] <= max_score and c[4] >= 0.4]
+    if not near:
+        return None, "far"
+    return near[0], "warm"
+
+
 class Matcher:
     def __init__(self, pgm_path, yaml_path):
         self.w, self.h, self.data = read_pgm(pgm_path)
@@ -229,11 +269,15 @@ class Matcher:
                            span_yaw=refine_yaw, step_xy=0.05, step_yaw=0.04)
             refined.append(r)
         refined.sort(key=lambda t: t[3])
-        # 最后再用正常的小窗口收一次，精度到 ~1.5 cm
+        # 最后再用一次稍大的窗口收一次（±20 cm / ±0.10 rad，步长 3 cm）。
+        # 只收「第一名」不够：粗搜网格 + NMS 有时会把真值附近那个种子挤掉，
+        # 而真值恰好落在第 2/3 名的 ±20 cm 内（实测 seed16：第一名 0.035，
+        # 真值 0.021 却没被找到）。所以前 3 名都收一遍。
         if refined:
-            bx, by, bw, _bs, _bg = refined[0]
-            refined[0] = self.match(pts, (bx, by, bw), span_xy=0.08,
-                                    span_yaw=0.06, step_xy=0.02, step_yaw=0.02)
+            wide = [self.match(pts, (c[0], c[1], c[2]), span_xy=0.20,
+                               span_yaw=0.10, step_xy=0.03, step_yaw=0.03)
+                    for c in refined[:3]]
+            refined = wide + refined[3:]
             refined.sort(key=lambda t: t[3])
         return refined
 

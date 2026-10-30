@@ -48,10 +48,10 @@ def fake_scan(m, x, y, yaw, rays=180, rmax=6.0, step=0.02, noise=0.02):
         if noise:
             hit = (hit[0] + random.uniform(-noise, noise),
                    hit[1] + random.uniform(-noise, noise))
-        # 世界系命中点 → 机器人系（base 原点在车中心，雷达前移 0.07）
+        # 世界系命中点 → base 系（和 map_localizer 送进匹配器的点一致）
         c, s = math.cos(yaw), math.sin(yaw)
         rx, ry = hit[0] - x, hit[1] - y
-        pts.append((c * rx + s * ry + 0.07, -s * rx + c * ry))
+        pts.append((c * rx + s * ry, -s * rx + c * ry))
     return pts
 
 
@@ -79,7 +79,11 @@ def main():
     ap.add_argument("--step", type=float, default=0.20, help="粗搜网格 m")
     ap.add_argument("--yaw", type=float, default=15.0, help="粗搜朝向步长 度")
     ap.add_argument("--top", type=int, default=6)
+    ap.add_argument("--seed", type=int, default=None,
+                    help="随机种子（复现某次噪声；默认随机）")
     args = ap.parse_args()
+    if args.seed is not None:
+        random.seed(args.seed)
 
     t0 = time.time()
     m = SM.Matcher(os.path.join(MAPS, args.map + ".pgm"),
@@ -111,30 +115,36 @@ def main():
         second = res[1][3] if len(res) > 1 else 9.9
         tsc, tgd = m.score(pts, x, y, yaw)
         good = err < 0.15 and abs(eyaw) < 6.0
-        # 和 map_localizer 的采用策略一致：歧义/不达标 → 拒绝（宁可不定位也不跳错）
-        same_place = (len(res) > 1
-                      and math.hypot(res[1][0] - bx, res[1][1] - by) < 0.60
-                      and abs(SM.wrap(res[1][2] - bw)) < math.radians(20))
-        ambiguous = second < 8.0 and bsc > 0.7 * second and not same_place
-        if ambiguous:
-            # 和 map_localizer 一致：歧义时用全部点复核前几名
+        # 和 map_localizer 用同一个策略函数（cold 路径）
+        cand, pick = SM.pick_reloc_candidate(res, None, 0.12, 1.2, 0.7)
+        if cand is None and pick == "ambiguous":
             ranked = sorted((m.score(pts, c[0], c[1], c[2], keep=1.0)[0], c)
                             for c in res[:4])
             if ranked[0][0] <= 0.12 and ranked[0][0] < 0.7 * ranked[1][0]:
-                bx, by, bw, bsc, bgd = ranked[0][1]
-                err = math.hypot(bx - x, by - y)
-                eyaw = math.degrees(SM.wrap(bw - yaw))
-                good = err < 0.15 and abs(eyaw) < 6.0
-                ambiguous = False
-        refused = bsc > 0.12 or bgd < 0.4 or ambiguous
-        if good and not refused:
+                cand = ranked[0][1]
+                pick = "cold-all"
+        if cand is not None:
+            bx, by, bw, bsc, bgd = cand
+            err = math.hypot(bx - x, by - y)
+            eyaw = math.degrees(SM.wrap(bw - yaw))
+            good = err < 0.15 and abs(eyaw) < 6.0
+        if cand is not None and good:
             verdict = "✔ 采用且正确"
             ok += 1
-        elif refused:
-            verdict = "○ 拒绝（%s，安全）" % ("歧义" if ambiguous else "分数不够")
+        elif cand is None:
+            verdict = "○ 拒绝（%s，安全）" % pick
         else:
             verdict = "!! 采用但偏了"
             unsafe += 1
+        # ---- 热启动策略：车已经有个（可能错的）位姿时，不许跳远 ----
+        for label, old in (("热·真值", (x, y, yaw)),
+                           ("热·对侧 2m", (x + 2.0 * math.cos(yaw + math.pi / 2),
+                                          y + 2.0 * math.sin(yaw + math.pi / 2),
+                                          SM.wrap(yaw + math.pi)))):
+            c2, p2 = SM.pick_reloc_candidate(res, old, 0.12, 1.2, 0.7)
+            if c2 is not None:
+                jump = math.hypot(c2[0] - old[0], c2[1] - old[1])
+                assert jump <= 1.2001, "热启动跳了 %.2f m（%s）" % (jump, label)
         print("点 %3d 真值(%.2f,%.2f,%.0f°) → 最佳(%.2f,%.2f,%.0f°) 误差 %.2fm/%+.1f°"
               "  score=%.3f good=%.0f%%  次优=%.3f  真值处=%.3f  %.1fs  %s"
               % (idx, x, y, math.degrees(yaw), bx, by, math.degrees(bw),

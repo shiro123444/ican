@@ -4713,7 +4713,7 @@ function renderNav(){
   if(loc.running && loc.x!=null && !loc.stale && !loc.waiting){
     const sc=+loc.score, gd=+loc.good||0;
     const all=(loc.all!=null)?+loc.all:null;
-    const good=sc<=0.06 && gd>=0.6 && (all==null || all<=0.18);
+    const good=sc<=0.10 && gd>=0.5 && (all==null || all<=0.45);
     setStep('nsPose','score '+sc.toFixed(3)+' · '+(gd*100).toFixed(0)+'%'
       +(all!=null?(' · all '+all.toFixed(2)):''), good?'ok':'warn');
     const el=$('#nsPose');
@@ -4790,8 +4790,8 @@ function syncGoalButtons(){
   const r=NAVS||{}, loc=r.loc||{}, g=r.goal||{};
   const safe=!!($('#goalSafe')&&$('#goalSafe').checked);
   const locOk=!!(loc.running && !loc.waiting && !loc.stale
-    && +loc.score<=0.06 && (+loc.good||0)>=0.60
-    && (loc.all==null || +loc.all<=0.18));
+    && +loc.score<=0.10 && (+loc.good||0)>=0.50
+    && (loc.all==null || +loc.all<=0.45));
   const goalOk=GOALP && GOALDIST!=null && GOALDIST>=0.25 && GOALDIST<=8.0;
   b.disabled=!(safe && locOk && r.action_server && goalOk && !g.active);
   b.title=!safe?'先勾「场地无人 / 急停在手」'
