@@ -414,6 +414,35 @@ def live_scale(cfg):
     return True, "%g" % val
 
 
+def phase_map(car):
+    """地图页要 /map：确保 nav2_map_server（mapstatic）在跑。不参与控制。"""
+    hr("加载地图给地图页（map_server）")
+    try:
+        m = car.get("/api/maps")
+    except RuntimeError as exc:
+        log("  ⚠ 读 /api/maps 失败：%s（地图页可能看不到底图）" % exc)
+        return
+    if m.get("mapstatic") and int(m.get("live") or 0) > 0:
+        log("  ✔ 地图已在 /map（%s）" % (m.get("active") or "?"))
+        return
+    r = car.post("/api/start/mapstatic")
+    if not r.get("ok"):
+        log("  ⚠ 启动 mapstatic 失败：%s（循迹不受影响，但地图页没有底图）"
+            % (r.get("msg") or r))
+        return
+    for _ in range(15):
+        time.sleep(1.5)
+        try:
+            m = car.get("/api/maps")
+        except RuntimeError:
+            continue
+        if m.get("mapstatic") and int(m.get("live") or 0) > 0:
+            log("  ✔ 地图已发布：%s（%s）"
+                % (m.get("active") or "?", "mapstatic"))
+            return
+    log("  ⚠ mapstatic 起了但 /map 还没数据；看车端 mapstatic 日志")
+
+
 def phase_loc(car):
     hr("2/4 起定位（用车上版本，不上传本地文件）")
     r = car.post("/api/start/loc")
@@ -669,6 +698,7 @@ def prep_only(car, cfg):
         die("车的 ROS 没起来（web 连不上 ROS）。先看车端 web.log / 重启控制台。")
     phase_clean(car)
     phase_prep(car, cfg)
+    phase_map(car)
     phase_loc(car)
     phase_manual(car)
 
@@ -697,6 +727,7 @@ def run_all(car, cfg, vcruise, skip_3m):
 
     phase_clean(car)
     phase_prep(car, cfg)
+    phase_map(car)
     phase_loc(car)
     phase_manual(car)
 
