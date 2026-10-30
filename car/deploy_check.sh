@@ -7,8 +7,18 @@ bash web_start.sh >/dev/null 2>&1
 sleep 9
 W=http://127.0.0.1:8088
 echo "=== 文件 MD5 ==="
-md5sum ~/racecar/racecar_web.py ~/racecar/racecar_ui.html ~/racecar/teleop_record.py | awk '{print "  "$1"  "$2}'
+md5sum ~/racecar/racecar_web.py ~/racecar/racecar_ui.html ~/racecar/teleop_record.py \
+       ~/racecar/motion_math.py ~/racecar/replayd.py ~/racecar/blackboxd.py 2>/dev/null \
+  | awk '{print "  "$1"  "$2}'
 curl -s "$W/" | md5sum | awk '{print "  "$1"  (served /)"}'
+echo
+echo "=== 常驻服务 ==="
+curl -s -m 2 http://127.0.0.1:8791/health | head -c 300; echo
+curl -s -m 2 http://127.0.0.1:8792/health | head -c 300; echo
+pgrep -af "replayd[.]py|blackboxd[.]py" | head -4
+echo
+echo "=== 黑匣子状态 ==="
+curl -s -m 5 "$W/api/blackbox/status" | head -c 500; echo
 echo
 echo "=== 进程 ==="
 pgrep -af "racecar_web[.]py" | head -3

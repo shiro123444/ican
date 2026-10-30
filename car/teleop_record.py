@@ -877,7 +877,9 @@ class ReplayPlayer:
 
     def start(self, blocks, from_i=1, to_i=None, time_scale=1.0,
               on_block="pause", beat_timeout=3.0, include_first_gap=False,
-              name="", forced=False):
+              name="", forced=False, drop_jitter=None):
+        # drop_jitter 是给 daemon 代理用的：它自己会读文件并剔除抖动。
+        # 进程内回放由调用方先 filter_jitter 过，这里收到也不重复处理。
         steps, total, move_total, gap_total, fi, ti, scale = build_timeline(
             blocks, from_i, to_i, time_scale, include_first_gap)
         if total > self.max_sec + 1e-6:

@@ -10,8 +10,13 @@ UI 参考 DeepSeek 开放平台的视觉规范（白底页 + 浅灰卡 + 墨黑�
 
 | 文件 | 在哪 | 作用 |
 |------|------|------|
-| `racecar_web.py` | 车 `~/racecar/` | 服务端：进程管理 / 遥控 / **动作库（录制+回放）** / 摄像头 / 地图渲染 / **雷达扫描图** / **视觉近障** / **系统负载（`/api/sys`、`/api/top`）** / UDP 发现 / CORS + `/api/ping` |
+| `racecar_web.py` | 车 `~/racecar/` | 服务端：进程管理 / 遥控 / **动作库（录制+回放）** / **常驻回放代理** / **黑匣子代理** / 摄像头 / 地图渲染 / **雷达扫描图** / **视觉近障** / **系统负载（`/api/sys`、`/api/top`）** / UDP 发现 / CORS + `/api/ping` |
 | `teleop_record.py` | 车 `~/racecar/` | 录制/回放核心（纯标准库）：RLE、自动分段、动作表校验、时间线、回放线程 |
+| `motion_math.py` | 车 `~/racecar/` | 网页/回放共享的雷达扇区、净距、避障判定、PWM/舵角夹紧（纯标准库） |
+| `replayd.py` | 车 `~/racecar/` | **常驻动作回放**：20 Hz 直接发 `/teleop_cmd_vel`，网页重启不断流；本机 `127.0.0.1:8791` |
+| `blackboxd.py` | 车 `~/racecar/` | **常驻黑匣子**：只读记录位姿/指令/雷达净距/状态到 CSV；网页重启继续录；`127.0.0.1:8792` |
+| `replay_start.sh` / `replay_stop.sh` / `replay_restart.sh` | 车 `~/racecar/` | 常驻回放服务启停/升级（start 只 ensure，不 restart） |
+| `blackbox_start.sh` / `blackbox_stop.sh` / `blackbox_restart.sh` | 车 `~/racecar/` | 常驻黑匣子启停/升级 |
 | `relay.py` | 车 `~/racecar/` | Nav2 转发器：`/cmd_vel → /car_cmd_vel`；读 `nav_steer_comp.json` 做左右转向补偿（默认关闭） |
 | `nav_steer_comp.py` | 车 `~/racecar/` | Nav2 单边转向补偿纯函数（左右 PWM/(rad/s)、上下限、失败透传） |
 | `nav_steer_comp.json` | 车 `~/racecar/` | 补偿配置（Web 卡片写；relay 自动重载；删掉 = 关闭） |
@@ -430,7 +435,8 @@ POST /api/start/loc?start=x,y,yaw度       # 带位姿重启定位（底盘重�
 录制时会顺带记：安全限时截断、避障拦停、主动刹车、低于死区的速度段、定时器卡顿（>0.3s）。
 这些会显示在动作库的警告里。
 
-> ⚠ 录制中**不要重启控制台**：当前录制还在内存里，重启会丢；先点「停止并保存」。
+> ⚠ 动作宏录制中**不要重启控制台**：当前录制还在内存里，重启会丢；先点「停止并保存」。
+> （黑匣子是独立常驻进程，不受网页重启影响，见「四·D」。）
 > 到 300s 上限会自动保存，之后可以继续手动开，但那段不会录进去。
 
 ### 剔除抖动：录制全留，回放时决定
@@ -608,6 +614,94 @@ GET  /api/steer_limits                        左/右舵上限（返回 limits +
 POST /api/steer_limits?left=36&right=26       保存左/右舵上限（落盘 steer_limits.json）
 GET  /api/nav_steer_comp                       Nav2 转向补偿（配置 + scale + relay 状态）
 POST /api/nav_steer_comp?enabled=1&left=306&right=215&left_max=400&right_max=300
+```
+
+## 四·D、常驻回放与黑匣子（2026-10-30 新增）
+
+动作宏回放和黑匣子记录现在各是一个**独立常驻进程**，不再跟着网页进程一起重启：
+
+```
+browser ── racecar_web.py ──┬─ replayd    127.0.0.1:8791   → /teleop_cmd_vel
+                            ├─ blackboxd  127.0.0.1:8792   → CSV
+                            └─ 手动遥控   → /teleop_cmd_vel
+```
+
+| 功能 | 跨网页重启 | 说明 |
+|---|---|---|
+| 黑匣子记录 | ✅ 连续 | `blackboxd` 继续写同一个 `.part`，网页重连后显示「记录中」 |
+| 动作宏回放 | ✅ 连续 | `replayd` 继续 20 Hz 发速度；网页重连后顶部横条恢复进度 |
+| 动作宏录制 | ❌ 不跨 | 仍随网页进程；重启前先「停止并保存」 |
+| 手动遥控 | ❌ 不跨 | 仍在网页进程；回放期间先接管 |
+| 导航 / 建图 | 不涉及 | 仍由现有进程管理，互锁逻辑不变 |
+
+### 回放所有权（同一时刻只有一个发布者）
+
+`/teleop_cmd_vel` 没有多发布者仲裁，所以：
+
+- **开始回放**：网页先 `quiet()`（发一次中位并停止发布）→ 等 0.35 s → `POST /start`；
+- **手动接管**：网页 `POST /takeover` → `replayd` 停发 → 网页补中位再发手动指令；
+- 即使网页状态缓存慢了一拍，`replayd` 自己也会在 `/teleop_cmd_vel` 上看到外来的非中值指令并立刻让出；
+- **立即停车**：`POST /api/teleop/stop` 会先停回放，再发中位；CLI 紧急停用 `bash replay_stop.sh`。
+
+### 断线保护
+
+回放默认 **15 秒** 收不到网页转发的心跳就自动停（动作库里可选 0/3/5/10/15/30）：
+
+- 网页重启通常 3–5 秒，小于 15 秒，回放**不断流**；
+- 浏览器关闭 / 网页进程死超过 15 秒 → 回放自动停；
+- 选「继续跑完（0）」= 只能靠物理急停或 `bash replay_stop.sh`，风险最高；
+- 底盘驱动本身还有 0.5 秒指令超时停车，是 `replayd` 崩溃时的最终兜底。
+
+### 黑匣子
+
+位置：**「程序与日志」页顶部 → 黑匣子 · 只读记录**。
+
+- **只读**：不发布任何控制话题、不调用停车，导航/回放/建图/遥控/比赛模式下都能开；
+- 默认 **20 Hz**（可选 10/50），记录位姿、`/car_cmd_vel`、`/teleop_cmd_vel`、四向净距、
+  安全锁/避障/回放状态、导航状态、系统负载；
+- 不录原始 `/scan`、不录视频；
+- 文件：`~/racecar/blackbox/bb_YYYYmmdd_HHMMSS_<备注>_pNN.csv` + 同名 `.json`；
+- 30 分钟自动分段，会话持续；写入中是 `.csv.part`，停止/分段时 rename；
+- 保留 **500 MB / 50 个**，超限删最旧；剩余空间 **< 300 MB** 自动停；
+- 网页重启期间继续记录；`blackboxd` 异常退出后，下次启动会把 `.part` 收尾成可读 CSV
+  并在 JSON 里标 `incomplete: true`；
+- 勾选「导航/回放开始时自动记录」后，服务端在 nav/go/循迹/回放启动成功时自动开一份。
+
+> 黑匣子和「动作宏录制」是两件事：动作宏录的是**人下的遥控命令**，用来精确回放；
+> 黑匣子录的是**整车的实际状态**，用来事后查“当时到底发生了什么”。
+
+### 启停 / 升级
+
+| 操作 | 命令 |
+|---|---|
+| 启动网页（自动 ensure 两个常驻服务，不重启它们） | `bash web_start.sh` |
+| 停止网页（**不杀**常驻服务） | `bash web_stop.sh` |
+| 停止回放（紧急） | `bash replay_stop.sh` |
+| 停止黑匣子（会先收尾当前文件） | `bash blackbox_stop.sh` |
+| 升级 replayd / blackboxd | `bash replay_restart.sh` / `bash blackbox_restart.sh` |
+
+- 网页里的「回放服务未运行 / 黑匣子服务未运行」横条可以一键启动；
+- 回放回退：`python3 racecar_web.py --replay-service=local` 回到原来的进程内回放
+  （网页重启会中断，仅用于验证/回滚）；默认 `auto` = 有常驻服务就用它，没有就回退本地；
+- 常驻服务只绑 `127.0.0.1`，浏览器不能直接访问，全部通过网页代理。
+
+### 接口（排障用）
+
+```
+GET  /api/replay/status               回放状态（含 online/service）
+POST /api/replay/start|stop|pause|resume|beat
+POST /api/replay/service/start|restart
+
+GET  /api/blackbox/status             黑匣子状态（含 online/elapsed/rows/drops/disk_free_mb）
+GET  /api/blackbox/list               文件列表
+GET  /api/blackbox/download?name=     下载 CSV/JSON（64 KB 分块流式）
+POST /api/blackbox/start?hz=&note=
+POST /api/blackbox/stop
+POST /api/blackbox/mark?label=&note=
+POST /api/blackbox/delete?name=
+GET  /api/blackbox/prefs              自动记录偏好
+POST /api/blackbox/prefs?auto=1
+POST /api/blackbox/service/start|restart
 ```
 
 ## 五、Web 端建图可视化

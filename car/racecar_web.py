@@ -39,9 +39,20 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+try:
+    # 共享雷达/夹紧数学（纯标准库）。replayd.py 也用这一份，避免避障判据分叉。
+    import motion_math as MM
+    MM_ERROR = None
+except Exception as _mm_exc:  # noqa: BLE001
+    MM = None
+    MM_ERROR = str(_mm_exc)
+    print(f"[motion] motion_math.py 不可用：{MM_ERROR}", flush=True)
 
 try:
     # 录制/回放核心（纯标准库）。文件在 racecar_web.py 同目录，由 deploy.ps1 一起传。
@@ -84,7 +95,7 @@ except ImportError:      # pragma: no cover - Windows 上跑不到
 # ---------------------------------------------------------------------------
 # 全局配置（main 里填充）
 # ---------------------------------------------------------------------------
-UI_VERSION = 7          # 7=运行开关持久化/有效期；6=动作库/草稿时间线；5=地图页建图/存图；4=遥控动作录制/回放；3=/api/sys /api/top
+UI_VERSION = 8          # 8=黑匣子/常驻回放；7=运行开关持久化/有效期；6=动作库/草稿时间线；5=地图页建图/存图；4=遥控动作录制/回放；3=/api/sys /api/top
 
 CONFIG = {
     "workspace": os.path.expanduser("~/racecar"),
@@ -120,12 +131,19 @@ CONFIG = {
     "record_max_sec": 300.0,       # 单次录制上限
     "replay_max_sec": 120.0,       # 单次回放总时长上限（局部运行可以只跑一段）
     "replay_pause_max_sec": 60.0,  # 遇障/手动暂停最长等待，超时中止
+    # ---- 常驻服务 ----
+    "replay_service": "auto",      # auto / daemon / local
+    "replayd_url": "http://127.0.0.1:8791",
+    "blackboxd_url": "http://127.0.0.1:8792",
+    "blackbox_dir": "",            # 空 = <workspace>/blackbox
+    "daemon_autostart": True,
     "started_at": time.time(),
 }
 
 # 录制器 / 回放器在 main() 里创建；_tick 会读它们
 REC = None
 REPLAY = None
+BLACKBOX = None
 BRIDGE = None      # main() 里填充；给不经过 HTTP handler 的开关恢复逻辑用
 
 IS_POSIX = hasattr(os, "setsid")
@@ -717,36 +735,34 @@ def clamp_teleop(lin, ang):
     PWM 1089–1911 → 角度 53–127°。所以这里夹到 1330–1680 / 54–126。
     再叠加「左 / 右舵上限」（默认 36/36，等价于 54..126）。
     """
-    if TR is not None:
-        lin, ang = TR.clamp_lin_ang(lin, ang)
-    else:
-        try:
-            lin = float(lin)
-        except (TypeError, ValueError):
-            lin = 1500.0
-        try:
-            ang = float(ang)
-        except (TypeError, ValueError):
-            ang = 90.0
-        lin = max(1330.0, min(1680.0, lin))
-        ang = max(54.0, min(126.0, ang))
     lo, hi = steer_ang_range()
-    return (lin, max(lo, min(hi, ang)))
+    if MM is not None:
+        return MM.clamp_lin_ang(lin, ang, lo, hi)
+    try:
+        lin = max(1330.0, min(1680.0, float(lin)))
+    except (TypeError, ValueError):
+        lin = 1500.0
+    try:
+        ang = max(lo, min(hi, float(ang)))
+    except (TypeError, ValueError):
+        ang = 90.0
+    return (lin, ang)
 
 
 def clamp_publish(lin, ang, trim=0.0):
     """发布前的最后一道夹紧（trim 和左右上限都要算进去）。"""
+    lo, hi = steer_ang_range()
+    if MM is not None:
+        return MM.clamp_command(lin, ang, trim, lo, hi)
     try:
-        lin = float(lin)
+        lin = max(1330.0, min(1680.0, float(lin)))
     except (TypeError, ValueError):
         lin = 1500.0
     try:
-        ang = float(ang) + float(trim)
+        ang = max(lo, min(hi, float(ang) + float(trim)))
     except (TypeError, ValueError):
         ang = 90.0
-    lo, hi = steer_ang_range()
-    return (max(1330.0, min(1680.0, lin)),
-            max(lo, min(hi, ang)))
+    return (lin, ang)
 
 
 def local_ip():
@@ -1522,6 +1538,9 @@ class RosBridge:
             self.String = String
             # 道路感知：既能读别人发的 /road_perception，也能自己发（网页端识别时）
             self.road_pub = self.node.create_publisher(String, "/road_perception", 10)
+            # 网页内部状态（5 Hz）：给 blackboxd 记录安全锁/避障/回放/进程，
+            # 也让 replayd 知道“视觉近障有没有拦下”。
+            self.console_pub = self.node.create_publisher(String, "/racecar_console", 10)
             # /map 同时挂 volatile 和 transient_local 两个订阅，兼容所有地图发布者
             qos_map = QoSProfile(depth=1)
             qos_map_tl = QoSProfile(depth=1)
@@ -1653,6 +1672,17 @@ class RosBridge:
         self.road_pub.publish(msg)
         return True
 
+    def publish_console(self, payload_json):
+        if not self.available or getattr(self, "console_pub", None) is None:
+            return False
+        try:
+            msg = self.String()
+            msg.data = payload_json
+            self.console_pub.publish(msg)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def pub_count(self, topic):
         try:
             return int(self.node.count_publishers(topic)) if self.node else -1
@@ -1733,6 +1763,12 @@ class RosBridge:
         scan = snap if snap is not None else self._snap()
         if not scan:
             return None
+        if MM is not None:
+            return MM.sector_min(
+                scan, center_deg, half_deg,
+                angles=self._angles(len(scan["ranges"]),
+                                    scan["angle_increment"],
+                                    scan["angle_min"]))
         rng = scan["ranges"]
         angs = self._angles(len(rng), scan["angle_increment"], scan["angle_min"])
         rmin = scan["range_min"]
@@ -1804,6 +1840,12 @@ class RosBridge:
         if not scan:
             return 0, None
         off = self.off[self._side_of(center_deg)]
+        if MM is not None:
+            return MM.sector_net(
+                scan, center_deg, half_deg, dist, off,
+                angles=self._angles(len(scan["ranges"]),
+                                    scan["angle_increment"],
+                                    scan["angle_min"]))
         rng = scan["ranges"]
         angs = self._angles(len(rng), scan["angle_increment"], scan["angle_min"])
         rmin = scan["range_min"]
@@ -1835,23 +1877,32 @@ class RosBridge:
         scan = snap if snap is not None else self._snap()
         if not scan:
             return None
-        rng = scan["ranges"]
-        angs = self._angles(len(rng), scan["angle_increment"], scan["angle_min"])
-        rmin = scan["range_min"]
-        rmax = min(scan["range_max"], 6.0)
-        best = None
-        for i, r in enumerate(rng):
-            try:
-                r = float(r)
-            except (TypeError, ValueError):
-                continue
-            if not (rmin <= r <= rmax):
-                continue
-            if best is None or r < best[0]:
-                best = (r, angs[i])
-        if best is None:
-            return None
-        d, a_radar = best
+        if MM is not None:
+            ret = MM.nearest_return(
+                scan, angles=self._angles(len(scan["ranges"]),
+                                          scan["angle_increment"],
+                                          scan["angle_min"]))
+            if not ret:
+                return None
+            d, a_radar = ret["dist"], ret["radar_deg"]
+        else:
+            rng = scan["ranges"]
+            angs = self._angles(len(rng), scan["angle_increment"], scan["angle_min"])
+            rmin = scan["range_min"]
+            rmax = min(scan["range_max"], 6.0)
+            best = None
+            for i, r in enumerate(rng):
+                try:
+                    r = float(r)
+                except (TypeError, ValueError):
+                    continue
+                if not (rmin <= r <= rmax):
+                    continue
+                if best is None or r < best[0]:
+                    best = (r, angs[i])
+            if best is None:
+                return None
+            d, a_radar = best
         car_deg = (a_radar - self.guard_yaw_offset) % 360.0
         return {"dist": round(d, 2),
                 "radar_deg": round(a_radar % 360.0, 1),
@@ -2324,6 +2375,14 @@ class RosBridge:
 
     # ---- 外部接口 ----
     def set_command(self, lin, ang):
+        # 常驻回放中收到手动指令：先让 replayd 让出 /teleop_cmd_vel。
+        # 正常情况下 HTTP 层已经调过 /takeover；这里是兜底（缓存慢一拍也不会两路抢）。
+        if (REPLAY is not None and getattr(REPLAY, "is_daemon", False)
+                and REPLAY.running()):
+            try:
+                REPLAY.abort("手动接管", takeover=True)
+            except Exception:  # noqa: BLE001
+                pass
         lin, ang = clamp_teleop(lin, ang)
         neutral = self._is_neutral(lin, ang)
         motor_neutral = abs(float(lin) - 1500.0) <= 1.0
@@ -2364,6 +2423,30 @@ class RosBridge:
 
     def stop_command(self):
         self.set_command(1500.0, 90.0)
+
+    def quiet(self):
+        """回放开始前让网页侧闭嘴：发一次中位，然后立刻停止发布。
+
+        和 stop_command 的区别：stop_command 会保持 0.35s 的发布窗口，
+        可能和 replayd 抢；quiet 只发一帧就退出。
+        """
+        now = time.monotonic()
+        with self._lock:
+            self._script_token += 1
+            self.script_mode = False
+            self._lin, self._ang = 1500.0, 90.0
+            self._last_cmd = now
+            self._move_start = 0.0
+            self._pub_until = 0.0
+        if self.available and getattr(self, "pub", None) is not None:
+            try:
+                lin, ang = clamp_publish(1500.0, 90.0, self.steer_trim)
+                m = self.Twist()
+                m.linear.x = float(lin)
+                m.angular.z = float(ang)
+                self.pub.publish(m)
+            except Exception:  # noqa: BLE001
+                pass
 
     def force_relock(self):
         """到期/恢复默认时强制回锁并回中：和 _tick 里的到期处理一致。"""
@@ -2430,21 +2513,36 @@ class RosBridge:
         """独立于当前指令的避障检查（回放暂停时 _guard 会是空的，不能用它）。"""
         if not self.guard:
             return None
-        cnt, near = self._sector_net(
-            self._car_ang(0.0 if fwd else 180.0),
-            self.guard_angle, self.guard_dist)
-        hard = CONFIG.get("guard_hard_dist", 0.4) or 0.0
-        hard_hit = bool(hard) and near is not None and near <= hard
-        if cnt >= self.guard_min_points or hard_hit:
-            if hard_hit and cnt < self.guard_min_points:
-                why = ("最近净距 %.2fm 进了 %.2fm 硬停圈（雷达只回了 %d 个点）"
-                       % (near, hard, cnt))
-            else:
-                why = "%.2fm 阈值内 %d 个回波点（净距）" % (self.guard_dist, cnt)
-            return {"dir": "前" if fwd else "后",
-                    "dist": round(near, 2) if near is not None else None,
-                    "points": cnt, "angle": self.guard_angle,
-                    "net": True, "why": why}
+        blocked = None
+        if MM is not None:
+            scan = self._snap()
+            blocked = MM.blocked_reason(
+                scan, fwd, guard_angle=self.guard_angle,
+                guard_dist=self.guard_dist, offsets=self.off,
+                yaw_offset=self.guard_yaw_offset,
+                hard_dist=CONFIG.get("guard_hard_dist", 0.4),
+                min_points=self.guard_min_points,
+                angles=(self._angles(len(scan["ranges"]),
+                                     scan["angle_increment"],
+                                     scan["angle_min"]) if scan else None))
+        else:
+            cnt, near = self._sector_net(
+                self._car_ang(0.0 if fwd else 180.0),
+                self.guard_angle, self.guard_dist)
+            hard = CONFIG.get("guard_hard_dist", 0.4) or 0.0
+            hard_hit = bool(hard) and near is not None and near <= hard
+            if cnt >= self.guard_min_points or hard_hit:
+                if hard_hit and cnt < self.guard_min_points:
+                    why = ("最近净距 %.2fm 进了 %.2fm 硬停圈"
+                           "（雷达只回了 %d 个点）" % (near, hard, cnt))
+                else:
+                    why = "%.2fm 阈值内 %d 个回波点（净距）" % (self.guard_dist, cnt)
+                blocked = {"dir": "前" if fwd else "后",
+                           "dist": round(near, 2) if near is not None else None,
+                           "points": cnt, "angle": self.guard_angle,
+                           "net": True, "why": why}
+        if blocked:
+            return blocked
         if fwd and NEARFIELD is not None and NEARFIELD.blocks():
             st = NEARFIELD.status()
             return {"dir": "前", "dist": None, "points": 0,
@@ -3611,6 +3709,66 @@ def recordings_dir():
     return os.path.abspath(os.path.expanduser(d))
 
 
+def blackbox_dir():
+    d = CONFIG.get("blackbox_dir") or os.path.join(CONFIG["workspace"], "blackbox")
+    return os.path.abspath(os.path.expanduser(d))
+
+
+def blackbox_prefs_file():
+    return os.path.join(CONFIG.get("workspace", "."), "blackbox_prefs.json")
+
+
+def load_blackbox_prefs():
+    out = {"auto": False, "triggers": ["nav", "replay"]}
+    try:
+        with open(blackbox_prefs_file(), "r", encoding="utf-8") as fh:
+            d = json.load(fh)
+        if isinstance(d, dict):
+            out["auto"] = bool(d.get("auto"))
+            tr = d.get("triggers")
+            if isinstance(tr, list):
+                out["triggers"] = [str(x) for x in tr if str(x)]
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def save_blackbox_prefs(d):
+    out = load_blackbox_prefs()
+    if "auto" in d:
+        out["auto"] = bool(d.get("auto"))
+    if "triggers" in d:
+        tr = d.get("triggers")
+        if isinstance(tr, str):
+            tr = [x.strip() for x in tr.split(",") if x.strip()]
+        if isinstance(tr, list):
+            out["triggers"] = [str(x) for x in tr if str(x)]
+    try:
+        with open(blackbox_prefs_file(), "w", encoding="utf-8") as fh:
+            json.dump(out, fh, ensure_ascii=False, indent=1)
+    except OSError as exc:
+        print("[blackbox] 保存偏好失败：%s" % exc, flush=True)
+    return out
+
+
+def maybe_blackbox_autostart(trigger):
+    """导航/回放开始时自动开黑匣子（默认关，UI 里勾选后生效）。"""
+    prefs = load_blackbox_prefs()
+    if not prefs.get("auto") or trigger not in (prefs.get("triggers") or []):
+        return
+    if BLACKBOX is None:
+        return
+    try:
+        st = BLACKBOX.status()
+        if not st.get("online") or st.get("running"):
+            return
+        BLACKBOX.start("auto_" + str(trigger), 20.0,
+                       "自动记录：%s 开始" % trigger)
+        print("[blackbox] 自动开始记录（%s）" % trigger, flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print("[blackbox] 自动开始失败：%s" % exc, flush=True)
+
+
 def sanitize_recording_name(name):
     if TR is not None:
         return TR.sanitize_name(name)
@@ -3831,6 +3989,11 @@ def replay_preflight(q, br):
     if TR is None:
         out["msg"] = "录制/回放模块不可用：%s" % (TR_ERROR or "缺 teleop_record.py")
         return out
+    if REPLAY is not None and getattr(REPLAY, "is_daemon", False):
+        try:
+            REPLAY.refresh(0.5)
+        except Exception:  # noqa: BLE001
+            pass
     name = sanitize_recording_name(q.get("name"))
     try:
         doc = load_recording_doc(name)
@@ -4021,6 +4184,383 @@ def replay_preflight(q, br):
         out["msg"] = hw_msg
     return out
 
+
+
+
+# ---------------------------------------------------------------------------
+# 常驻服务客户端（replayd / blackboxd）
+# ---------------------------------------------------------------------------
+class DaemonError(RuntimeError):
+    pass
+
+
+class HttpDaemon:
+    """127.0.0.1 上的小 HTTP 服务客户端（只用于本机常驻服务）。"""
+
+    def __init__(self, name, base, script_dir="", start_script="",
+                 restart_script=""):
+        self.name = name
+        self.base = base.rstrip("/")
+        self.script_dir = script_dir or os.path.dirname(os.path.abspath(__file__))
+        self.start_script = start_script
+        self.restart_script = restart_script
+
+    def _url(self, path):
+        return self.base + (path if path.startswith("/") else "/" + path)
+
+    def request(self, path, method="GET", payload=None, timeout=1.0):
+        data = None
+        headers = {}
+        if payload is not None:
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            headers["Content-Type"] = "application/json; charset=utf-8"
+        req = urllib.request.Request(self._url(path), data=data,
+                                     headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read()
+        except urllib.error.HTTPError as exc:
+            try:
+                body = json.loads(exc.read().decode("utf-8"))
+                msg = body.get("msg") or body.get("error") or str(exc)
+            except Exception:  # noqa: BLE001
+                msg = str(exc)
+            raise DaemonError(msg)
+        except Exception as exc:  # noqa: BLE001
+            raise DaemonError("%s 连不上：%s" % (self.name, exc))
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            raise DaemonError("%s 返回的不是 JSON" % self.name)
+        if isinstance(obj, dict) and obj.get("ok") is False:
+            raise DaemonError(obj.get("msg") or "%s 操作失败" % self.name)
+        return obj if isinstance(obj, dict) else {}
+
+    def get(self, path, timeout=0.8):
+        return self.request(path, "GET", None, timeout)
+
+    def post(self, path, payload=None, timeout=2.0):
+        return self.request(path, "POST", payload or {}, timeout)
+
+    def health(self, timeout=0.4):
+        try:
+            d = self.get("/health", timeout)
+            return bool(d.get("ok"))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def run_script(self, name):
+        path = os.path.join(self.script_dir, name)
+        if not os.path.exists(path):
+            return False, "缺脚本 %s" % name
+        try:
+            kw = {}
+            if IS_POSIX:
+                kw["start_new_session"] = True
+            subprocess.Popen(["bash", path], cwd=self.script_dir,
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, **kw)
+            return True, ""
+        except Exception as exc:  # noqa: BLE001
+            return False, str(exc)
+
+    def ensure(self, wait=5.0):
+        if self.health():
+            return True, ""
+        if not self.start_script:
+            return False, "%s 没在跑" % self.name
+        ok, msg = self.run_script(self.start_script)
+        if not ok:
+            return False, msg
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < wait:
+            if self.health(0.3):
+                return True, ""
+            time.sleep(0.25)
+        return False, "%s 启动超时" % self.name
+
+    def restart(self):
+        if self.restart_script:
+            ok, msg = self.run_script(self.restart_script)
+            if not ok:
+                return False, msg
+        else:
+            self.run_script("replay_stop.sh")
+            self.run_script(self.start_script)
+        time.sleep(0.4)
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 6.0:
+            if self.health(0.3):
+                return True, ""
+            time.sleep(0.25)
+        return False, "%s 重启超时" % self.name
+
+
+class ReplayProxy:
+    """和 teleop_record.ReplayPlayer 同接口，但把回放交给常驻 replayd。"""
+
+    is_daemon = True
+
+    def __init__(self, bridge, daemon, max_sec=120.0, pause_max_sec=60.0):
+        self.bridge = bridge
+        self.daemon = daemon
+        self.max_sec = float(max_sec)
+        self.pause_max_sec = float(pause_max_sec)
+        self._lock = threading.Lock()
+        self._status = {"running": False, "state": "idle", "online": False,
+                        "service": "daemon", "available": False,
+                        "msg": "回放服务未连接"}
+        self._status_t = 0.0
+        self._stop_poll = False
+        threading.Thread(target=self._poll_loop, daemon=True).start()
+
+    # ---- 状态 ----
+    def _poll_loop(self):
+        while not self._stop_poll:
+            try:
+                self.refresh(0.6)
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.5)
+
+    def refresh(self, timeout=0.8):
+        try:
+            st = self.daemon.get("/status", timeout)
+            st.pop("ok", None)
+            st["service"] = "daemon"
+            st["online"] = True
+            st["available"] = True
+        except Exception as exc:  # noqa: BLE001
+            with self._lock:
+                prev = dict(self._status)
+            st = {"running": False, "state": "offline", "service": "daemon",
+                  "online": False, "available": False,
+                  "error": str(exc), "msg": str(exc),
+                  "name": prev.get("name", ""),
+                  "reason": prev.get("reason", "")}
+        with self._lock:
+            self._status = st
+            self._status_t = time.monotonic()
+        return st
+
+    def status(self, light=False):
+        with self._lock:
+            st = dict(self._status)
+            age = time.monotonic() - self._status_t
+        if age > 2.0:
+            st = self.refresh(0.5)
+        if light:
+            keys = ("running", "state", "reason", "name", "from", "to",
+                    "block", "block_total", "elapsed", "total", "progress",
+                    "on_block", "beat_timeout", "last_beat_age", "phase",
+                    "speed", "steer", "forced", "online", "service", "error",
+                    "msg", "version", "available")
+            return {k: st.get(k) for k in keys if k in st}
+        return st
+
+    def running(self):
+        with self._lock:
+            return bool(self._status.get("running"))
+
+    @property
+    def online(self):
+        with self._lock:
+            return bool(self._status.get("online"))
+
+    # ---- 配置 ----
+    def _config_snapshot(self):
+        b = self.bridge
+        lim = steer_limits()
+        return {
+            "guard": {
+                "on": bool(getattr(b, "guard", True)),
+                "dist": float(getattr(b, "guard_dist", 0.8)),
+                "angle": float(getattr(b, "guard_angle", 35.0)),
+                "min_points": int(getattr(b, "guard_min_points", 2)),
+                "hard_dist": float(CONFIG.get("guard_hard_dist", 0.4) or 0.0),
+                "yaw_offset": float(getattr(b, "guard_yaw_offset", 0.0)),
+                "off": dict(getattr(b, "off", {}) or {}),
+            },
+            "brake": {
+                "on": bool(getattr(b, "brake_on", True)),
+                "pwm": float(getattr(b, "brake_pwm", 150.0)),
+                "sec": float(getattr(b, "brake_sec", 0.3)),
+                "min_cmd": float(getattr(b, "brake_min_cmd", 100.0)),
+            },
+            "steer": {
+                "trim": float(getattr(b, "steer_trim", 0.0)),
+                "left_limit": float(lim.get("left", 26.0)),
+                "right_limit": float(lim.get("right", 26.0)),
+            },
+        }
+
+    def set_config(self, cfg=None):
+        try:
+            return self.daemon.post("/config",
+                                    {"config": cfg or self._config_snapshot()},
+                                    timeout=0.8)
+        except Exception as exc:  # noqa: BLE001
+            print("[replay] 推送配置失败：%s" % exc, flush=True)
+            return None
+
+    # ---- 控制 ----
+    def start(self, blocks, from_i=1, to_i=None, time_scale=1.0,
+              on_block="pause", beat_timeout=15.0, include_first_gap=False,
+              name="", forced=False, drop_jitter=True):
+        if self.running():
+            raise RuntimeError("已经在回放")
+        # 1) 网页先闭嘴：发一次中位，停止网页侧发布
+        try:
+            self.bridge.quiet()
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(0.35)
+        payload = {
+            "name": name or sanitize_recording_name(name),
+            "recordings_dir": recordings_dir(),
+            "from": int(from_i or 1),
+            "to": int(to_i) if to_i else None,
+            "scale": float(time_scale or 1.0),
+            "include_gap": bool(include_first_gap),
+            "drop_jitter": bool(drop_jitter),
+            "on_block": on_block or "pause",
+            "beat_timeout": float(beat_timeout or 0.0),
+            "forced": bool(forced),
+            "manual_quiet_sec": 0.30,
+            "config": self._config_snapshot(),
+        }
+        out = self.daemon.post("/start", payload, timeout=4.0)
+        out.pop("ok", None)
+        with self._lock:
+            self._status.update({
+                "running": True, "state": "playing", "online": True,
+                "service": "daemon", "available": True,
+                "name": out.get("name") or payload["name"],
+                "from": out.get("from"), "to": out.get("to"),
+                "block": out.get("from"), "block_total": out.get("blocks"),
+                "total": out.get("total"), "elapsed": 0.0, "progress": 0.0,
+                "on_block": out.get("on_block"), "beat_timeout": out.get("beat_timeout"),
+                "reason": "",
+            })
+            self._status_t = time.monotonic()
+        return out
+
+    def stop(self, reason="用户停止"):
+        try:
+            self.daemon.post("/stop", {"reason": str(reason)}, timeout=6.0)
+        except Exception as exc:  # noqa: BLE001
+            print("[replay] 停止失败：%s" % exc, flush=True)
+        self.refresh(0.5)
+        return True
+
+    def abort(self, reason="手动接管", takeover=True):
+        path = "/takeover" if takeover else "/stop"
+        try:
+            self.daemon.post(path, {"reason": str(reason)},
+                             timeout=(1.2 if takeover else 6.0))
+        except Exception as exc:  # noqa: BLE001
+            print("[replay] 接管/中止失败：%s" % exc, flush=True)
+        with self._lock:
+            self._status.update({"running": False, "state": "aborted",
+                                 "reason": str(reason)})
+            self._status_t = time.monotonic()
+        return True
+
+    def force_stop(self, reason="强制停止", brake=True):
+        return self.abort(reason, takeover=False)
+
+    def pause(self):
+        try:
+            out = self.daemon.post("/pause", {}, timeout=1.0)
+            self.refresh(0.4)
+            return bool(out.get("ok", True)), out.get("msg", "")
+        except Exception as exc:  # noqa: BLE001
+            return False, str(exc)
+
+    def resume(self):
+        try:
+            out = self.daemon.post("/resume", {}, timeout=1.0)
+            self.refresh(0.4)
+            return bool(out.get("ok", True)), out.get("msg", "")
+        except Exception as exc:  # noqa: BLE001
+            return False, str(exc)
+
+    def beat(self):
+        try:
+            out = self.daemon.post("/beat", {}, timeout=0.5)
+            return bool(out.get("ok"))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def ensure(self):
+        return self.daemon.ensure()
+
+
+class BlackboxProxy:
+    """网页 → blackboxd 的代理（状态/启停/标记/列表）。"""
+
+    def __init__(self, daemon, data_dir=""):
+        self.daemon = daemon
+        self.data_dir = data_dir
+        self._lock = threading.Lock()
+        self._status = {"running": False, "online": False,
+                        "available": False, "msg": "黑匣子服务未连接"}
+        self._status_t = 0.0
+        self._stop_poll = False
+        threading.Thread(target=self._poll_loop, daemon=True).start()
+
+    def _poll_loop(self):
+        while not self._stop_poll:
+            try:
+                self.refresh(0.7)
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(1.0)
+
+    def refresh(self, timeout=0.8):
+        try:
+            st = self.daemon.get("/status", timeout)
+            st.pop("ok", None)
+            st["online"] = True
+            st["available"] = True
+        except Exception as exc:  # noqa: BLE001
+            st = {"running": False, "online": False, "available": False,
+                  "error": str(exc), "msg": str(exc)}
+        with self._lock:
+            self._status = st
+            self._status_t = time.monotonic()
+        return st
+
+    def status(self):
+        with self._lock:
+            st = dict(self._status)
+            age = time.monotonic() - self._status_t
+        if age > 3.0:
+            st = self.refresh(0.5)
+        return st
+
+    def start(self, name="", hz=20, note=""):
+        out = self.daemon.post("/start", {"name": name, "hz": hz,
+                                          "note": note}, timeout=2.0)
+        out.pop("ok", None)
+        self.refresh(0.5)
+        return out
+
+    def stop(self):
+        out = self.daemon.post("/stop", {}, timeout=6.0)
+        out.pop("ok", None)
+        self.refresh(0.5)
+        return out
+
+    def mark(self, label="", note=""):
+        return self.daemon.post("/mark", {"label": label, "note": note},
+                                timeout=1.0)
+
+    def list(self):
+        return self.daemon.get("/list", 1.5).get("items") or []
+
+    def ensure(self):
+        return self.daemon.ensure()
 
 
 def record_autosave_loop():
@@ -6273,6 +6813,14 @@ def make_handler(camera, bridge):
             except (OSError, ValueError, UnicodeDecodeError):
                 return None
 
+        def _refresh_replay(self):
+            """关键闸门前刷新一次常驻回放状态，避免 0.5s 缓存造成误判。"""
+            if REPLAY is not None and getattr(REPLAY, "is_daemon", False):
+                try:
+                    REPLAY.refresh(0.5)
+                except Exception:  # noqa: BLE001
+                    pass
+
         def _ws_send(self, opcode, payload=b""):
             if getattr(self, "_ws_closed", False):
                 return
@@ -6532,10 +7080,17 @@ def make_handler(camera, bridge):
                         if REC is not None else
                         {"available": False, "running": False,
                          "error": TR_ERROR or "录制模块未初始化"}),
-                "replay": (dict(REPLAY.status(light=True), available=True)
+                "replay": (dict(REPLAY.status(light=True),
+                                available=bool(getattr(REPLAY, "online", True)))
                            if REPLAY is not None else
                            {"available": False, "running": False, "state": "idle",
                             "error": TR_ERROR or "回放模块未初始化"}),
+                "blackbox": ({**BLACKBOX.status(),
+                              "prefs": load_blackbox_prefs()}
+                             if BLACKBOX is not None else
+                             {"available": False, "running": False,
+                              "online": False, "msg": "黑匣子未初始化",
+                              "prefs": load_blackbox_prefs()}),
                 "camera_paused": bool(camera and getattr(camera, "paused", False)),
                 "race": {
                     "mode": bool(RACE["mode"]),
@@ -6731,6 +7286,65 @@ def make_handler(camera, bridge):
             if path == "/api/replay/preflight":
                 p = replay_preflight(self._q(), bridge)
                 return self._json({**p, "ok": p["doc_ok"], "dry": True})
+            # ---- 黑匣子（常驻 blackboxd） ----
+            if path == "/api/blackbox/status":
+                if BLACKBOX is None:
+                    return self._json({"ok": False, "available": False,
+                                       "online": False,
+                                       "msg": "黑匣子模块未初始化"}, 503)
+                return self._json({"ok": True, **BLACKBOX.status(),
+                                   "prefs": load_blackbox_prefs()})
+            if path == "/api/blackbox/prefs":
+                return self._json({"ok": True, **load_blackbox_prefs()})
+            if path == "/api/blackbox/list":
+                if BLACKBOX is None:
+                    return self._json({"ok": False, "msg": "黑匣子模块未初始化",
+                                       "items": []}, 503)
+                try:
+                    items = BLACKBOX.list()
+                except DaemonError as exc:
+                    return self._json({"ok": False, "msg": str(exc),
+                                       "items": []}, 503)
+                st = BLACKBOX.status()
+                return self._json({"ok": True,
+                                   "dir": st.get("dir") or blackbox_dir(),
+                                   "items": items})
+            if path == "/api/blackbox/download":
+                name = os.path.basename(self._q().get("name", ""))
+                if not re.match(r"^bb_[^/\\\x00]+\.(csv|json)$", name):
+                    return self._send(404, b"bad name", "text/plain")
+                st = BLACKBOX.status() if BLACKBOX is not None else {}
+                bb_dir = st.get("dir") or blackbox_dir()
+                fp = os.path.join(bb_dir, name)
+                try:
+                    fh = open(fp, "rb")
+                    size = os.path.getsize(fp)
+                except OSError:
+                    return self._send(404, b"no file", "text/plain")
+                ctype = ("text/csv; charset=utf-8" if name.endswith(".csv")
+                         else "application/json; charset=utf-8")
+                ascii_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", name) or "blackbox"
+                quoted = urllib.parse.quote(name.encode("utf-8"))
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header(
+                    "Content-Disposition",
+                    'attachment; filename="%s"; filename*=UTF-8\'\'%s'
+                    % (ascii_name, quoted))
+                self.send_header("Content-Length", str(size))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                try:
+                    while True:
+                        chunk = fh.read(64 * 1024)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                finally:
+                    fh.close()
+                return
             if path == "/api/follow.csv":
                 try:
                     with open(FOLLOW_LOG_CSV, "rb") as fh:
@@ -6980,6 +7594,7 @@ def make_handler(camera, bridge):
             if path == "/api/race/mode":
                 q = self._q()
                 on = q.get("on", "1") not in ("0", "false", "off")
+                self._refresh_replay()
                 race_set_mode(on)
                 try:
                     lease = float(q["sec"]) if q.get("sec") else None
@@ -6996,6 +7611,7 @@ def make_handler(camera, bridge):
                     return r
                 task = q.get("task", "1")
                 dry = q.get("dry", "0") == "1"
+                self._refresh_replay()
                 if REPLAY is not None and REPLAY.running():
                     return self._json({"ok": False, "msg": "正在回放，先停回放"}, 409)
                 if REC is not None and REC.running:
@@ -7074,6 +7690,7 @@ def make_handler(camera, bridge):
                     return self._json({"ok": False, "msg": TR_ERROR or "录制模块不可用"}, 503)
                 if REC.running:
                     return self._json({"ok": False, "msg": "已经在录制"}, 409)
+                self._refresh_replay()
                 if REPLAY is not None and REPLAY.running():
                     return self._json({"ok": False, "msg": "正在回放，先停回放"}, 409)
                 if RACE["mode"] or RACE.get("running"):
@@ -7352,6 +7969,8 @@ def make_handler(camera, bridge):
                     return r
                 if REPLAY is None:
                     return self._json({"ok": False, "msg": TR_ERROR or "回放模块不可用"}, 503)
+                if getattr(REPLAY, "is_daemon", False):
+                    REPLAY.refresh()
                 if REPLAY.running():
                     return self._json({"ok": False, "msg": "已经在回放"}, 409)
                 p = replay_preflight(q, bridge)
@@ -7381,9 +8000,11 @@ def make_handler(camera, bridge):
                         blocks = TR.filter_jitter(blocks)
                     summary = REPLAY.start(
                         blocks, p["from"], p["to"], p["scale"],
-                        q.get("on_block", "pause"), q.get("beat", "3"),
+                        q.get("on_block", "pause"),
+                        q.get("beat", "15" if getattr(REPLAY, "is_daemon", False) else "3"),
                         q.get("include_gap") == "1", name=doc.get("name") or "",
-                        forced=forced)
+                        forced=forced,
+                        drop_jitter=bool(p.get("drop_jitter")))
                 except Exception as exc:  # noqa: BLE001
                     return self._json({"ok": False, "msg": str(exc)}, 409)
                 print("[replay] 启动：%s 第 %d-%d 段 %.1fs（遇障=%s 断线=%s%s）"
@@ -7392,6 +8013,7 @@ def make_handler(camera, bridge):
                          ("关" if summary["beat_timeout"] <= 0
                           else "%.0fs" % summary["beat_timeout"]),
                          "，已跳过预检" if forced else ""), flush=True)
+                maybe_blackbox_autostart("replay")
                 return self._json({"ok": True, "preflight": p, **summary})
             if path == "/api/replay/stop":
                 if REPLAY is None:
@@ -7420,6 +8042,95 @@ def make_handler(camera, bridge):
                 ok = REPLAY.beat()
                 return self._json({"ok": ok,
                                    **REPLAY.status(light=True)})
+            # ---- 黑匣子（只读记录，不经过 _gate，不检查运动冲突） ----
+            if path == "/api/blackbox/prefs":
+                q = self._q()
+                d = {}
+                if "auto" in q:
+                    d["auto"] = q.get("auto") not in ("0", "false", "off", "no", "")
+                if "triggers" in q:
+                    d["triggers"] = q.get("triggers")
+                return self._json({"ok": True, **save_blackbox_prefs(d)})
+            if path == "/api/blackbox/start":
+                if BLACKBOX is None:
+                    return self._json({"ok": False, "msg": "黑匣子模块未初始化"}, 503)
+                q = self._q()
+                try:
+                    hz = float(q.get("hz", "20") or 20)
+                except ValueError:
+                    hz = 20.0
+                try:
+                    out = BLACKBOX.start(q.get("name", ""), hz,
+                                         q.get("note", ""))
+                except DaemonError as exc:
+                    return self._json({"ok": False, "msg": str(exc)}, 503)
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": str(exc)}, 409)
+                return self._json({"ok": True, **out})
+            if path == "/api/blackbox/stop":
+                if BLACKBOX is None:
+                    return self._json({"ok": False, "msg": "黑匣子模块未初始化"}, 503)
+                try:
+                    out = BLACKBOX.stop()
+                except DaemonError as exc:
+                    return self._json({"ok": False, "msg": str(exc)}, 503)
+                return self._json({"ok": True, **out})
+            if path == "/api/blackbox/mark":
+                if BLACKBOX is None:
+                    return self._json({"ok": False, "msg": "黑匣子模块未初始化"}, 503)
+                q = self._q()
+                try:
+                    BLACKBOX.mark(q.get("label", ""), q.get("note", ""))
+                except DaemonError as exc:
+                    return self._json({"ok": False, "msg": str(exc)}, 503)
+                return self._json({"ok": True})
+            if path == "/api/blackbox/delete":
+                name = os.path.basename(self._q().get("name", ""))
+                if not re.match(r"^bb_[^/\\\x00]+\.(csv|json)$", name):
+                    return self._json({"ok": False, "msg": "文件名不合法"}, 400)
+                st = BLACKBOX.status() if BLACKBOX is not None else {}
+                bb_dir = st.get("dir") or blackbox_dir()
+                removed = []
+                for fn in (name, re.sub(r"\.(csv|json)$", "", name) + ".json",
+                           re.sub(r"\.(csv|json)$", "", name) + ".csv"):
+                    fp = os.path.join(bb_dir, os.path.basename(fn))
+                    try:
+                        os.remove(fp)
+                        removed.append(os.path.basename(fp))
+                    except OSError:
+                        pass
+                if not removed:
+                    return self._json({"ok": False, "msg": "没有这个文件"}, 404)
+                return self._json({"ok": True, "removed": sorted(set(removed))})
+            if path in ("/api/blackbox/service/start",
+                        "/api/blackbox/service/restart"):
+                if BLACKBOX is None:
+                    return self._json({"ok": False, "msg": "黑匣子模块未初始化"}, 503)
+                try:
+                    if path.endswith("restart"):
+                        ok, msg = BLACKBOX.daemon.restart()
+                    else:
+                        ok, msg = BLACKBOX.ensure()
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": str(exc)}, 503)
+                st = BLACKBOX.refresh(0.8)
+                return self._json({"ok": ok, "msg": msg, **st})
+            if path in ("/api/replay/service/start",
+                        "/api/replay/service/restart"):
+                if REPLAY is None or not getattr(REPLAY, "is_daemon", False):
+                    return self._json({"ok": False,
+                                       "msg": "当前不是常驻回放模式"}, 409)
+                try:
+                    if path.endswith("restart"):
+                        if REPLAY.running():
+                            REPLAY.stop("重启回放服务")
+                        ok, msg = REPLAY.daemon.restart()
+                    else:
+                        ok, msg = REPLAY.ensure()
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": str(exc)}, 503)
+                st = REPLAY.refresh(0.8)
+                return self._json({"ok": ok, "msg": msg, **st})
             if path == "/api/camera":
                 if camera is None:
                     return self._json({"ok": False, "msg": "摄像头未启用"}, 503)
@@ -7617,8 +8328,9 @@ def make_handler(camera, bridge):
                     return r
                 if FOLLOW is None:
                     return self._json({"ok": False, "msg": "循迹没初始化"}, 503)
-                if FOLLOW.running():
+                if FOLLOW is not None and FOLLOW.running():
                     return self._json({"ok": False, "msg": "已经在跑，先停车"}, 409)
+                self._refresh_replay()
                 if REPLAY is not None and REPLAY.running():
                     return self._json({"ok": False, "msg": "正在回放，先停回放"}, 409)
                 if REC is not None and REC.running:
@@ -7632,6 +8344,8 @@ def make_handler(camera, bridge):
                     pass
                 FOLLOW.cmd = follow_cmd(q)
                 started, smsg = FOLLOW.start()
+                if started:
+                    maybe_blackbox_autostart("nav")
                 return self._json({"ok": started, "msg": smsg, "preflight": info,
                                    "cmd": " ".join(FOLLOW.cmd)})
             if path == "/api/follow/stop":
@@ -7841,6 +8555,7 @@ def make_handler(camera, bridge):
                                 "打开「浏览器发布」（10 分钟自动失效）"}, 409)
                 if key in ("nav", "nav_one", "go", "go_one", "line_follow",
                            "explorer", "explorer_save"):
+                    self._refresh_replay()
                     if REPLAY is not None and REPLAY.running():
                         return self._json(
                             {"ok": False, "msg": "正在回放，先停回放再启动"}, 409)
@@ -7883,8 +8598,12 @@ def make_handler(camera, bridge):
                                                "msg": "start 要 x,y,yaw（度），例如 1.53,-1.21,-91.7"}, 400)
                     p.cmd = loc_action_cmd(CONFIG["workspace"], start or None)
                 ok, msg = p.start()
+                if ok and key in ("nav", "nav_one", "go", "go_one",
+                                  "line_follow", "explorer", "explorer_save"):
+                    maybe_blackbox_autostart("nav")
                 return self._json({"ok": ok, "msg": msg})
             if path == "/api/cleanup":
+                self._refresh_replay()
                 if REPLAY is not None and REPLAY.running():
                     return self._json(
                         {"ok": False, "msg": "正在回放：先停回放再清理进程"}, 409)
@@ -7975,6 +8694,13 @@ def make_handler(camera, bridge):
                 r = bridge.set_guard(
                     on=on, dist=dist, angle=angle,
                     brake=brake, brake_pwm=bpwm, brake_sec=bsec)
+                # 回放中改避障/刹车，要立刻同步给 replayd，否则它还用旧阈值
+                if (REPLAY is not None and getattr(REPLAY, "is_daemon", False)
+                        and REPLAY.running()):
+                    try:
+                        REPLAY.set_config()
+                    except Exception:  # noqa: BLE001
+                        pass
                 src = self.client_address[0]
                 if on is not None:
                     switch_remember("guard", on, lease=lease, src=src,
@@ -8018,8 +8744,15 @@ def make_handler(camera, bridge):
             if path == "/api/guard_yaw":
                 deg = self._q().get("deg", "0")
                 if bridge and bridge.available:
-                    return self._json({"ok": True,
-                                       "guard_yaw": bridge.set_guard_yaw(deg)})
+                    val = bridge.set_guard_yaw(deg)
+                    if (REPLAY is not None
+                            and getattr(REPLAY, "is_daemon", False)
+                            and REPLAY.running()):
+                        try:
+                            REPLAY.set_config()
+                        except Exception:  # noqa: BLE001
+                            pass
+                    return self._json({"ok": True, "guard_yaw": val})
                 return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
             if path == "/api/trim":
                 deg = self._q().get("deg", "0")
@@ -8037,6 +8770,12 @@ def make_handler(camera, bridge):
                 q = self._q()
                 lim = set_steer_limits(q.get("left"), q.get("right"))
                 lo, hi = steer_ang_range()
+                if (REPLAY is not None and getattr(REPLAY, "is_daemon", False)
+                        and REPLAY.running()):
+                    try:
+                        REPLAY.set_config()
+                    except Exception:  # noqa: BLE001
+                        pass
                 return self._json({"ok": True, "limits": lim,
                                    "ang_min": lo, "ang_max": hi})
             if path == "/api/nav_steer_comp":
@@ -8129,7 +8868,14 @@ def make_handler(camera, bridge):
                     "left": q.get("left", q.get("l")),
                     "right": q.get("right", q.get("b")),
                 }
-                return self._json({"ok": True, "off": bridge.set_offsets(vals)})
+                off = bridge.set_offsets(vals)
+                if (REPLAY is not None and getattr(REPLAY, "is_daemon", False)
+                        and REPLAY.running()):
+                    try:
+                        REPLAY.set_config()
+                    except Exception:  # noqa: BLE001
+                        pass
+                return self._json({"ok": True, "off": off})
             if path == "/api/offsets/cal":
                 if not (bridge and bridge.available):
                     return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
@@ -8577,6 +9323,131 @@ def restore_runtime_switches():
 # ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
+def console_payload():
+    """给 blackboxd / replayd 的网页内部状态（5 Hz，纯缓存，不扫 /proc）。"""
+    b = BRIDGE
+    lock = {}
+    try:
+        lock = b.lock_state() if b is not None and b.available else {}
+    except Exception:  # noqa: BLE001
+        lock = {}
+    near = None
+    near_blocked = False
+    if NEARFIELD is not None:
+        try:
+            near = NEARFIELD.status()
+            near_blocked = bool(NEARFIELD.blocks())
+        except Exception:  # noqa: BLE001
+            near = None
+    replay = {}
+    if REPLAY is not None:
+        try:
+            replay = REPLAY.status(light=True)
+        except Exception:  # noqa: BLE001
+            replay = {}
+    try:
+        running_procs = [p.key for p in PROCESSES.values() if p.running()]
+    except Exception:  # noqa: BLE001
+        running_procs = []
+    try:
+        follow_running = bool(FOLLOW is not None and FOLLOW.running())
+    except Exception:  # noqa: BLE001
+        follow_running = False
+    nav = {}
+    try:
+        nav = b.nav_state() if b is not None and b.available else {}
+    except Exception:  # noqa: BLE001
+        nav = {}
+    blocked = getattr(b, "_guard", None) if b is not None else None
+    return {
+        "t": round(time.time(), 2),
+        "safety": bool(getattr(b, "safety", False)),
+        "latched": bool(lock.get("latched")),
+        "capped": bool(lock.get("capped")),
+        "script_mode": bool(lock.get("script_mode")),
+        "guard": {
+            "on": bool(getattr(b, "guard", False)),
+            "dist": getattr(b, "guard_dist", None),
+            "angle": getattr(b, "guard_angle", None),
+            "off": dict(getattr(b, "off", {}) or {}),
+            "blocked": (dict(blocked) if isinstance(blocked, dict) else None),
+        },
+        "brake_active": bool(b is not None
+                             and time.monotonic() < getattr(b, "_brake_until", 0.0)),
+        "near": near,
+        "near_blocked": near_blocked,
+        "rec_running": bool(REC is not None and getattr(REC, "running", False)),
+        "race_mode": bool(RACE.get("mode")),
+        "race_running": bool(RACE.get("running")),
+        "follow_running": follow_running,
+        "nav_state": nav.get("state"),
+        "nav_remaining": nav.get("distance_remaining"),
+        "replay": replay,
+        "procs": running_procs,
+    }
+
+
+def console_publish_loop():
+    while True:
+        try:
+            if BRIDGE is not None and BRIDGE.available:
+                BRIDGE.publish_console(
+                    json.dumps(console_payload(), ensure_ascii=False))
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(0.2)
+
+
+def setup_replay_service(bridge):
+    """按 --replay-service 决定用常驻 replayd 还是进程内回放。"""
+    global REPLAY
+    if TR is None:
+        print("[replay] teleop_record 不可用，回放关闭：%s" % TR_ERROR, flush=True)
+        return
+    mode = str(CONFIG.get("replay_service") or "auto").lower()
+    local = TR.ReplayPlayer(bridge, max_sec=CONFIG["replay_max_sec"],
+                            pause_max_sec=CONFIG["replay_pause_max_sec"])
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    daemon = HttpDaemon("replayd", CONFIG["replayd_url"], script_dir,
+                        "replay_start.sh", "replay_restart.sh")
+    if mode == "local":
+        REPLAY = local
+        print("[replay] 进程内回放（--replay-service=local，网页重启会中断）",
+              flush=True)
+        return
+    if CONFIG.get("daemon_autostart", True):
+        ok, msg = daemon.ensure(wait=5.0)
+        if not ok:
+            print("[replay] 常驻回放服务没起来：%s" % msg, flush=True)
+    online = daemon.health()
+    if mode == "daemon" or online:
+        REPLAY = ReplayProxy(bridge, daemon,
+                             max_sec=CONFIG["replay_max_sec"],
+                             pause_max_sec=CONFIG["replay_pause_max_sec"])
+        print("[replay] 常驻回放服务 %s（%s）"
+              % ("在线" if online else "离线，可在网页里启动",
+                 CONFIG["replayd_url"]), flush=True)
+    else:
+        REPLAY = local
+        print("[replay] 常驻回放服务不可用，回退到进程内回放（网页重启会中断）",
+              flush=True)
+
+
+def setup_blackbox_service():
+    global BLACKBOX
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    daemon = HttpDaemon("blackboxd", CONFIG["blackboxd_url"], script_dir,
+                        "blackbox_start.sh", "blackbox_restart.sh")
+    if CONFIG.get("daemon_autostart", True):
+        ok, msg = daemon.ensure(wait=5.0)
+        if not ok:
+            print("[blackbox] 常驻黑匣子没起来：%s" % msg, flush=True)
+    BLACKBOX = BlackboxProxy(daemon, blackbox_dir())
+    print("[blackbox] 黑匣子服务 %s（%s）"
+          % ("在线" if daemon.health() else "离线，可在网页里启动",
+             CONFIG["blackboxd_url"]), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Racecar 车端 Web 控制台")
     ap.add_argument("--host", default="0.0.0.0")
@@ -8608,6 +9479,16 @@ def main():
                     help="单次回放总时长上限（秒，默认 120）")
     ap.add_argument("--replay-pause-max-sec", type=float, default=60.0,
                     help="回放遇障/手动暂停最长等待（秒，默认 60）")
+    ap.add_argument("--replay-service", choices=("auto", "daemon", "local"),
+                    default="auto",
+                    help="回放服务：auto=有常驻服务就用它，daemon=强制常驻，"
+                         "local=进程内回放（回退用）")
+    ap.add_argument("--replayd-url", default="http://127.0.0.1:8791")
+    ap.add_argument("--blackboxd-url", default="http://127.0.0.1:8792")
+    ap.add_argument("--blackbox-dir", default="",
+                    help="黑匣子目录；留空 = <workspace>/blackbox")
+    ap.add_argument("--no-daemon-autostart", action="store_true",
+                    help="不自动拉起 replayd / blackboxd（只连接已有服务）")
     ap.add_argument("--no-discovery", action="store_true")
     ap.add_argument("--kill-on-exit", action="store_true",
                     help="退出时一并停掉由本服务启动的程序（默认不停，便于只重启界面）")
@@ -8634,9 +9515,15 @@ def main():
     CONFIG["record_max_sec"] = max(10.0, args.record_max_sec)
     CONFIG["replay_max_sec"] = max(5.0, args.replay_max_sec)
     CONFIG["replay_pause_max_sec"] = max(5.0, args.replay_pause_max_sec)
+    CONFIG["replay_service"] = args.replay_service
+    CONFIG["replayd_url"] = args.replayd_url.rstrip("/")
+    CONFIG["blackboxd_url"] = args.blackboxd_url.rstrip("/")
+    CONFIG["blackbox_dir"] = (os.path.abspath(os.path.expanduser(args.blackbox_dir))
+                              if args.blackbox_dir else "")
+    CONFIG["daemon_autostart"] = not args.no_daemon_autostart
     load_steer_limits()
 
-    global PROCESSES, PERCEPTION, CAMERA, NEARFIELD, FOLLOW, REC, REPLAY, BRIDGE
+    global PROCESSES, PERCEPTION, CAMERA, NEARFIELD, FOLLOW, REC, REPLAY, BLACKBOX, BRIDGE
     PROCESSES = build_actions(CONFIG["workspace"])
     FOLLOW = ManagedProcess(
         "follow", "循迹跑车",
@@ -8655,9 +9542,7 @@ def main():
 
     if TR is not None:
         REC = TR.TeleopRecorder(max_sec=CONFIG["record_max_sec"])
-        REPLAY = TR.ReplayPlayer(bridge,
-                                 max_sec=CONFIG["replay_max_sec"],
-                                 pause_max_sec=CONFIG["replay_pause_max_sec"])
+        setup_replay_service(bridge)
         threading.Thread(target=record_autosave_loop, daemon=True).start()
         print("[rec] 录制/回放就绪：目录 %s，录制上限 %.0fs，回放上限 %.0fs"
               % (recordings_dir(), CONFIG["record_max_sec"],
@@ -8665,6 +9550,8 @@ def main():
     else:
         print("[rec] 录制/回放关闭：%s" % (TR_ERROR or "缺 teleop_record.py"),
               flush=True)
+
+    setup_blackbox_service()
 
     CAMERA = camera
     PERCEPTION = RoadPerception(bridge=bridge, camera=camera)
@@ -8680,6 +9567,7 @@ def main():
     threading.Thread(target=sensor_watchdog, args=(bridge,), daemon=True).start()
     threading.Thread(target=viz_watchdog, daemon=True).start()
     threading.Thread(target=switch_watchdog, daemon=True).start()
+    threading.Thread(target=console_publish_loop, daemon=True).start()
 
     if not args.no_discovery:
         threading.Thread(target=discovery_responder,

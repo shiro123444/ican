@@ -881,6 +881,7 @@ html[data-theme="dark"]{
         <span class="dot" id="dot"></span><span id="hostTxt">连接中…</span>
       </button>
       <span class="badge hide-sm" id="bUrl">—</span>
+      <button class="badge" id="bbTop" onclick="go('ctl')" title="黑匣子只读记录中" style="display:none"><span class="recDot"></span>BB</button>
       <button class="iconbtn" id="theme" title="切换主题">
         <svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
       </button>
@@ -904,6 +905,12 @@ html[data-theme="dark"]{
       <button class="btn ghost sm" id="replayBannerResume" onclick="recResume()" style="display:none">继续</button>
       <button class="btn danger sm" onclick="recStopRun()">停车</button>
       <button class="btn ghost sm" onclick="go('macro')">动作库</button>
+    </div>
+
+    <div class="warnbox" id="replaySvcBanner" style="display:none">
+      <span><svg class="si" aria-hidden="true"><use href="#i-warn"/></svg>常驻回放服务没在运行：跨网页重启继续回放不可用。</span>
+      <div class="sp"></div>
+      <button class="btn sm" onclick="replaySvcStart()">启动常驻回放</button>
     </div>
 
     <div class="content">
@@ -954,6 +961,32 @@ html[data-theme="dark"]{
 
       <!-- 程序与日志 -->
       <section class="panel" id="p-ctl">
+        <div class="card" id="bbCard" style="margin-bottom:14px">
+          <div class="row wrap">
+            <h3 style="font-size:14px;margin:0">黑匣子 · 只读记录</h3>
+            <span class="tag" id="bbTag">检查中</span>
+            <span class="mut" id="bbService">—</span>
+            <div class="sp"></div>
+            <button class="btn sm" id="bbStartBtn" onclick="bbStart()">开始记录</button>
+            <button class="btn danger sm" id="bbStopBtn" onclick="bbStop()" style="display:none">停止并收尾</button>
+            <button class="btn ghost sm" onclick="bbMark()">标记</button>
+            <button class="btn ghost sm" id="bbSvcBtn" onclick="bbStartService()" style="display:none">启动服务</button>
+          </div>
+          <div class="row wrap" style="margin-top:10px;gap:12px">
+            <label class="mut" style="display:inline-flex;align-items:center;gap:6px">采样率
+              <select id="bbHz"><option value="10">10 Hz</option><option value="20" selected>20 Hz</option><option value="50">50 Hz</option></select>
+            </label>
+            <label class="mut" style="display:inline-flex;align-items:center;gap:6px">备注
+              <input type="text" id="bbNote" style="width:180px" maxlength="40" placeholder="例如 导航三圈">
+            </label>
+            <label class="mut" style="display:inline-flex;align-items:center;gap:6px">
+              <input type="checkbox" id="bbAuto" onchange="bbSetAuto(this.checked)"> 导航/回放开始时自动记录
+            </label>
+          </div>
+          <div class="mut" id="bbLive" style="margin-top:8px">—</div>
+          <div class="hint" style="margin-top:8px">只读：不发布话题、不调用停车，导航/回放/建图/遥控时都能开。独立常驻，网页重启后继续记录；30 分钟自动分段，保留 500 MB / 50 个。</div>
+          <div id="bbList" style="margin-top:10px"><div class="mut">还没有黑匣子文件。</div></div>
+        </div>
         <div class="hint" id="ctlHint">点卡片上的「启动」即可拉起对应程序；日志在页面底部。常用程序默认展开，建图/视觉默认收起。</div>
         <div class="warnbox" id="dupWarn" style="display:none;margin-top:10px">
           <span id="dupMsg">—</span>
@@ -2758,7 +2791,7 @@ async function refresh(){
      () => syncTrim(s), () => syncSteerLimits(s), mapDiag, () => renderRace(s.race), () => dupCheck(s),
      () => renderGuard(s), () => renderDrift(s), () => renderRemote(s), () => renderLoc(s),
      () => renderDash(s), () => renderSettings(s), () => syncCamSwitch(s), () => renderViz(s),
-     () => renderTerm(s), () => renderRec(s), () => renderPresets(s), () => renderNavComp(s),
+     () => renderTerm(s), () => renderRec(s), () => bbRender(s), () => renderPresets(s), () => renderNavComp(s),
      () => renderSwitches(s)]
       .forEach(fn => { try{ fn(); }catch(e){ console.warn('[ui]', e); } });
     const dw=$('#driveWarn'); if(dw) dw.style.display=s.driver_ready?'none':'flex';
@@ -6419,8 +6452,8 @@ function recLoadPrefs(){
   const num=(k,d)=>{ const v=lsGet(k); const n=parseFloat(v); return isFinite(n)?n:d; };
   REC_UI.onBlock=lsGet('rc-rec-onblock')||'pause';
   if(!['pause','abort','auto'].includes(REC_UI.onBlock)) REC_UI.onBlock='pause';
-  REC_UI.beat=lsGet('rc-rec-beat')||'3';
-  if(!['0','3','5','10'].includes(REC_UI.beat)) REC_UI.beat='3';
+  REC_UI.beat=lsGet('rc-rec-beat')||'15';
+  if(!['0','3','5','10','15','30'].includes(REC_UI.beat)) REC_UI.beat='15';
   REC_UI.scale=recClamp(num('rc-rec-scale',1),0.25,2);
   REC_UI.includeGap=lsGet('rc-rec-gap')==='1';
   REC_UI.holdMs=recClamp(num('rc-rec-hold',800),500,1500);
@@ -7631,10 +7664,12 @@ function recRunPanelHTML(compact){
       </label>
       <label class="mut">断线
         <select onchange="recSetPolicy('beat',this.value)"${dis}>
+          <option value="0"${REC_UI.beat==='0'?' selected':''}>继续跑完</option>
           <option value="3"${REC_UI.beat==='3'?' selected':''}>3s 自动停</option>
           <option value="5"${REC_UI.beat==='5'?' selected':''}>5s</option>
           <option value="10"${REC_UI.beat==='10'?' selected':''}>10s</option>
-          <option value="0"${REC_UI.beat==='0'?' selected':''}>继续跑完</option>
+          <option value="15"${REC_UI.beat==='15'?' selected':''}>15s（网页重启不断）</option>
+          <option value="30"${REC_UI.beat==='30'?' selected':''}>30s</option>
         </select>
       </label>
     </div>
@@ -8568,6 +8603,7 @@ function recAfterConnect(){
 function renderRec(s){
   s=s||STATUS||{};
   const rec=s.rec||{}, rp=s.replay||{};
+  renderReplayService(rp);
   REC_UI.available=!!(rec.available&&recCanUse());
   const old=$('#recOld'); if(old) old.style.display=REC_UI.available?'none':'block';
   const oldM=$('#macroOld'); if(oldM) oldM.style.display=REC_UI.available?'none':'block';
@@ -8615,6 +8651,154 @@ function renderRec(s){
     if(d){ d.textContent=!REC_UI.doc?'—':(REC_UI.dirty?'● 未保存':'已保存'); d.style.color=REC_UI.dirty?'var(--warn)':''; }
     const sv=$('#macroSave'); if(sv) sv.disabled=!REC_UI.doc||!REC_UI.dirty||recLocked();
   }
+}
+
+/* ---- 黑匣子 · 只读记录 ---- */
+const BB_UI={lastList:0,busy:false,last:null};
+function bbBytes(n){
+  n=+n||0;
+  if(n<1024) return n+' B';
+  if(n<1048576) return (n/1024).toFixed(1)+' KB';
+  if(n<1073741824) return (n/1048576).toFixed(1)+' MB';
+  return (n/1073741824).toFixed(2)+' GB';
+}
+function bbRender(s){
+  s=s||STATUS||{};
+  const bb=(s.blackbox||{});
+  BB_UI.last=bb;
+  const card=$('#bbCard');
+  if(card) card.style.display=(CONN.version>=8)?'':'none';
+  if(CONN.version<8) return;
+  const tag=$('#bbTag');
+  if(tag){
+    if(!bb.online){ tag.textContent='服务离线'; tag.className='tag bad'; }
+    else if(bb.running){ tag.textContent='记录中'; tag.className='tag bad'; }
+    else { tag.textContent='空闲'; tag.className='tag ok'; }
+  }
+  const svc=$('#bbService');
+  if(svc){
+    if(bb.online){
+      const free=(bb.disk_free_mb!=null)?('剩余 '+bb.disk_free_mb+' MB'):'';
+      svc.textContent='v'+(bb.version||'?')+' · '+(free||'常驻');
+    }else svc.textContent=(bb.msg||bb.error||'常驻服务未启动');
+  }
+  const start=$('#bbStartBtn'), stop=$('#bbStopBtn'), svcBtn=$('#bbSvcBtn');
+  if(start) start.style.display=bb.running?'none':'';
+  if(stop) stop.style.display=bb.running?'':'none';
+  if(svcBtn) svcBtn.style.display=bb.online?'none':'';
+  if(start) start.disabled=!bb.online||BB_UI.busy;
+  if(stop) stop.disabled=!bb.online||BB_UI.busy;
+  const live=$('#bbLive');
+  if(live){
+    if(bb.running){
+      const bits=['记录中 '+recSec(bb.elapsed||0), (bb.rows||0)+' 行', bbBytes(bb.bytes||0), '丢样 '+(bb.drops||0)];
+      if(bb.current&&bb.current.file) bits.push(bb.current.file);
+      live.textContent=bits.join(' · ');
+    }else if(bb.online){
+      live.textContent='空闲 · 目录 '+(bb.dir||'—')+
+        (bb.stop_reason?(' · 上次：'+bb.stop_reason):'');
+    }else{
+      live.textContent=(bb.msg||bb.error||'黑匣子服务没在跑');
+    }
+  }
+  const auto=$('#bbAuto');
+  if(auto && document.activeElement!==auto){
+    auto.checked=!!((bb.prefs||{}).auto);
+  }
+  const top=$('#bbTop'); if(top) top.style.display=bb.running?'':'none';
+  if(CUR_PAGE==='ctl' && Date.now()-BB_UI.lastList>3000) bbRefreshList();
+}
+async function bbRefreshList(force){
+  if(BB_UI.busy) return;
+  const now=Date.now();
+  if(!force && now-BB_UI.lastList<2500) return;
+  BB_UI.lastList=now;
+  let r;
+  try{ r=await api('/api/blackbox/list'); }catch(e){ return; }
+  const box=$('#bbList'); if(!box) return;
+  if(!r || !r.ok){
+    box.innerHTML='<div class="mut">'+(esc((r&&r.msg)||'黑匣子服务未连接'))+'</div>';
+    return;
+  }
+  const items=(r.items||[]).slice(0,20);
+  if(!items.length){ box.innerHTML='<div class="mut">还没有黑匣子文件。开始记录后这里会出现下载链接。</div>'; return; }
+  const rows=items.map(it=>{
+    const name=esc(it.name||'');
+    const base=esc(it.base||'');
+    const dl=String(it.name||'').endsWith('.csv')
+      ? `<a class="btn ghost sm" href="${u('/api/blackbox/download?name='+encodeURIComponent(it.name))}">下载</a>` : '';
+    const flag=it.running?'<span class="recDot"></span> ':(it.incomplete?'<span class="tag warn">未收尾</span> ':'');
+    const dur=(it.duration!=null)?recSec(it.duration):'—';
+    const del=it.running?'':`<button class="btn ghost sm" onclick="bbDelete('${base}')">删除</button>`;
+    return `<tr><td>${flag}${name}</td><td>${esc(it.time||'')}</td><td>${bbBytes(it.size)}</td>`+
+      `<td>${dur}</td><td>${esc(it.note||'')}</td><td style="white-space:nowrap">${dl} ${del}</td></tr>`;
+  }).join('');
+  box.innerHTML=`<table class="proctable"><thead><tr><th>文件</th><th>时间</th><th>大小</th><th>时长</th><th>备注</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+async function bbStart(){
+  if(BB_UI.busy) return;
+  const bb=BB_UI.last||(STATUS.blackbox||{});
+  if(!bb.online) return toast('黑匣子服务没在跑，先点「启动服务」',true);
+  const hz=$('#bbHz')?$('#bbHz').value:'20';
+  const note=$('#bbNote')?$('#bbNote').value.trim():'';
+  if(!confirm('开始黑匣子记录？\n\n只读记录：不发布话题、不调用停车，导航/回放中也能开。')) return;
+  BB_UI.busy=true;
+  let r;
+  try{
+    r=await api('/api/blackbox/start?hz='+encodeURIComponent(hz)+'&note='+encodeURIComponent(note),{method:'POST'});
+  }finally{ BB_UI.busy=false; }
+  if(!r||!r.ok) return toast((r&&r.msg)||'启动失败',true);
+  toast('黑匣子开始记录');
+  bbRefreshList(true); refresh();
+}
+async function bbStop(){
+  if(BB_UI.busy) return;
+  if(!confirm('停止黑匣子并把当前文件收尾？\n\n收尾后可以在下方下载 CSV。')) return;
+  BB_UI.busy=true;
+  let r;
+  try{ r=await api('/api/blackbox/stop',{method:'POST'}); }
+  finally{ BB_UI.busy=false; }
+  if(!r||!r.ok) return toast((r&&r.msg)||'停止失败',true);
+  toast('黑匣子已停止');
+  bbRefreshList(true); refresh();
+}
+async function bbMark(){
+  const bb=BB_UI.last||(STATUS.blackbox||{});
+  if(!bb.running) return toast('现在没有在记录',true);
+  const note=prompt('标记备注（写进 CSV 的 event 列）','');
+  if(note===null) return;
+  const r=await api('/api/blackbox/mark?label=mark&note='+encodeURIComponent(note),{method:'POST'});
+  if(!r||!r.ok) return toast((r&&r.msg)||'标记失败',true);
+  toast('已标记');
+}
+async function bbDelete(base){
+  if(!base) return;
+  if(!confirm('删除黑匣子文件 '+base+' ？\n\n会同时删掉 CSV 和同名 JSON，不能恢复。')) return;
+  const r=await api('/api/blackbox/delete?name='+encodeURIComponent(base+'.csv'),{method:'POST'});
+  if(!r||!r.ok) return toast((r&&r.msg)||'删除失败',true);
+  bbRefreshList(true);
+}
+async function bbSetAuto(on){
+  const r=await api('/api/blackbox/prefs?auto='+(on?'1':'0'),{method:'POST'});
+  if(!r||!r.ok) return toast((r&&r.msg)||'保存失败',true);
+  toast(on?'导航/回放开始时会自动记录':'已关闭自动记录');
+}
+async function bbStartService(){
+  const r=await api('/api/blackbox/service/start',{method:'POST'});
+  if(!r||!r.ok) return toast((r&&r.msg)||'启动失败',true);
+  toast('黑匣子服务已启动');
+  refresh();
+}
+async function replaySvcStart(){
+  const r=await api('/api/replay/service/start',{method:'POST'});
+  if(!r||!r.ok) return toast((r&&r.msg)||'启动失败',true);
+  toast('常驻回放服务已启动');
+  refresh();
+}
+function renderReplayService(rp){
+  const b=$('#replaySvcBanner'); if(!b) return;
+  const show=!!(CONN.version>=8 && rp && rp.service==='daemon' && rp.online===false && !rp.running);
+  b.style.display=show?'flex':'none';
 }
 
 /* ---- 通用确认弹层 ---- */

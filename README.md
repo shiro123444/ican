@@ -11,8 +11,9 @@
 ```
 racecar/
 ├─ TODO.md       待办清单（按优先级）
-├─ car/          车端镜像 → 部署后 = /home/bianbu/racecar（顶层 61 个文件）
+├─ car/          车端镜像 → 部署后 = /home/bianbu/racecar（顶层 60+ 个文件）
 │   ├─ racecar_web.py / racecar_ui.html / favicon.ico / web_start.sh / web_stop.sh
+│   ├─ replayd.py / blackboxd.py / motion_math.py / replay_*.sh / blackbox_*.sh
 │   ├─ deploy_check.sh / verify_*.sh / wrapup.sh / state_check.sh
 │   ├─ *_probe.py / scan_*.py / adc_*.py / servo_*.py / *_test.py
 │   ├─ presets/    参数预设（出厂 / 自定义多档；deploy.ps1 单独复制）
