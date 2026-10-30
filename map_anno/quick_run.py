@@ -44,8 +44,10 @@ RT = os.path.join(HERE, "run_task1.py")
 DEFAULT_WEB_PORT = 8088
 
 SCALE_TARGET = 280.0
-LOC_SCORE_MAX = 0.05
-LOC_GOOD_MIN = 0.70
+# 2026-10-30 定位判据（commit 6dca0f0）：发车 score<=0.10、good>=50%、all<=0.45
+LOC_SCORE_MAX = 0.10
+LOC_GOOD_MIN = 0.50
+LOC_ALL_MAX = 0.45
 M3_OFF_MAX = 0.15
 FULL_OFF_MAX = 0.30
 FOLLOW_HZ_MIN = 10.0
@@ -190,10 +192,13 @@ def loc_ok(st):
         bad.append("还在等初始位姿（全图搜索未完成）")
     score = float(st.get("score") or 9.9)
     good = float(st.get("good") or 0.0)
+    allv = float(st.get("all") or 0.0)
     if score > LOC_SCORE_MAX:
         bad.append("score %.3f > %.2f" % (score, LOC_SCORE_MAX))
     if good < LOC_GOOD_MIN:
         bad.append("good %.0f%% < %.0f%%" % (good * 100, LOC_GOOD_MIN * 100))
+    if allv > LOC_ALL_MAX:
+        bad.append("all %.2f > %.2f" % (allv, LOC_ALL_MAX))
     return (not bad), bad
 
 
@@ -759,8 +764,8 @@ def selftest():
                       "score": 0.03, "good": 0.76})
     add("定位正常通过", ok and not bad)
     ok, bad = loc_ok({"waiting": False, "stale": False,
-                      "score": 0.12, "good": 0.55})
-    add("定位差被拦", (not ok) and len(bad) == 2)
+                      "score": 0.20, "good": 0.30, "all": 0.60})
+    add("定位差被拦", (not ok) and len(bad) == 3)
     ok, bad = loc_ok({"waiting": True, "stale": False,
                       "score": 9.9, "good": 0.0})
     add("等位姿被拦", not ok)
