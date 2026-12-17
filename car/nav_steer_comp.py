@@ -26,6 +26,10 @@ import math
 import os
 import time
 
+PWM_SAFE_MIN = 1100.0
+PWM_SAFE_MAX = 1900.0
+PWM_REL_MAX = 400.0
+
 DEFAULTS = {
     "enabled": False,
     "left_pwm_per_rad_s": 306.0,
@@ -116,11 +120,34 @@ def save_config(path, raw):
     return cfg
 
 
-def apply(z, scale, cfg):
-    """把 Nav2 的 angular.z 换成补偿后的 angular.z。
+def _finite_neutral(neutral_pwm):
+    try:
+        u0 = float(neutral_pwm)
+    except (TypeError, ValueError):
+        return 1500.0
+    if not math.isfinite(u0):
+        return 1500.0
+    return max(1334.0, min(1666.0, u0))
 
-    - cfg.enabled=False / scale 非法 / z 非有限值 → 原样返回（z 非有限时回 0）
-    - 正 z = 左转，用 left_pwm_per_rad_s；负 z = 右转，用 right_pwm_per_rad_s
+
+def mechanical_caps(neutral_pwm=1500.0, cfg=None):
+    """围绕 neutral_pwm 的双层机械保护上限 (left_cap, right_cap)。"""
+    u0 = _finite_neutral(neutral_pwm)
+    left_cap = max(0.0, min(PWM_REL_MAX, PWM_SAFE_MAX - u0))
+    right_cap = max(0.0, min(PWM_REL_MAX, u0 - PWM_SAFE_MIN))
+    if cfg and cfg.get("enabled"):
+        left_cap = min(left_cap, float(cfg.get("left_max_pwm", PWM_REL_MAX)))
+        right_cap = min(right_cap, float(cfg.get("right_max_pwm", PWM_REL_MAX)))
+    return left_cap, right_cap
+
+
+def apply(z, scale, cfg, neutral_pwm=1500.0):
+    """把 Nav2 的 angular.z 换成安全补偿后的 angular.z。
+
+    - z 非有限值 → 0.0
+    - scale 非法 → 原样返回 z
+    - 无论 enabled=True 还是 False，都执行双层机械硬限幅（1100..1900 且相对 neutral_pwm ≤ ±400）
+    - 当 neutral_pwm != 1500 时自动抑制 center_offset_pwm，防止与驱动中位双重补偿
     """
     try:
         z = float(z)
@@ -128,8 +155,6 @@ def apply(z, scale, cfg):
         return 0.0
     if not math.isfinite(z):
         return 0.0
-    if not cfg or not cfg.get("enabled"):
-        return z
     try:
         scale = float(scale)
     except (TypeError, ValueError):
@@ -137,16 +162,24 @@ def apply(z, scale, cfg):
     if not math.isfinite(scale) or scale <= 0:
         return z
 
-    gain = float(cfg["left_pwm_per_rad_s"] if z >= 0 else cfg["right_pwm_per_rad_s"])
-    delta = z * gain + float(cfg.get("center_offset_pwm", 0.0))
-    delta = _clamp(delta, -float(cfg["right_max_pwm"]), float(cfg["left_max_pwm"]))
+    u0 = _finite_neutral(neutral_pwm)
+    left_cap, right_cap = mechanical_caps(u0, cfg)
+    if cfg and cfg.get("enabled"):
+        gain = float(cfg["left_pwm_per_rad_s"] if z >= 0 else cfg["right_pwm_per_rad_s"])
+        center_off = 0.0 if abs(u0 - 1500.0) > 1e-6 else float(cfg.get("center_offset_pwm", 0.0))
+        delta = z * gain + center_off
+    else:
+        delta = z * scale
+    delta = _clamp(delta, -right_cap, left_cap)
     return delta / scale
 
 
-def describe(scale, cfg):
+def describe(scale, cfg, neutral_pwm=1500.0):
     """给日志看的摘要。"""
+    u0 = _finite_neutral(neutral_pwm)
+    l_cap, r_cap = mechanical_caps(u0, cfg)
     if not cfg or not cfg.get("enabled"):
-        return "关闭（原样透传）"
+        return "关闭增益补偿（机械限幅保护 u0=%.0f +%.0f/-%.0f PWM）" % (u0, l_cap, r_cap)
     try:
         scale = float(scale)
     except (TypeError, ValueError):
@@ -154,17 +187,17 @@ def describe(scale, cfg):
 
     def pwm(z):
         try:
-            return 1500.0 + apply(z, scale, cfg) * scale
+            return u0 + apply(z, scale, cfg, neutral_pwm=u0) * scale
         except Exception:  # noqa: BLE001
             return float("nan")
 
+    eff_off = 0.0 if abs(u0 - 1500.0) > 1e-6 else float(cfg.get("center_offset_pwm", 0.0))
     return (
-        "启用 左=%.0f 右=%.0f PWM/(rad/s) 上限=+%.0f/-%.0f 中位偏置=%+.0f "
+        "启用 左=%.0f 右=%.0f PWM/(rad/s) u0=%.0f 上限=+%.0f/-%.0f 中位偏置=%+.0f "
         "scale=%.1f | z=+1→PWM %.0f  z=-1→PWM %.0f"
         % (cfg["left_pwm_per_rad_s"], cfg["right_pwm_per_rad_s"],
-           cfg["left_max_pwm"], cfg["right_max_pwm"],
-           cfg.get("center_offset_pwm", 0.0), scale, pwm(1.0), pwm(-1.0))
+           u0, l_cap, r_cap, eff_off, scale, pwm(1.0), pwm(-1.0))
     )
 
 
-__all__ = ["DEFAULTS", "normalize", "load_config", "save_config", "apply", "describe"]
+__all__ = ["DEFAULTS", "normalize", "load_config", "save_config", "mechanical_caps", "apply", "describe"]

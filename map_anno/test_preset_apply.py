@@ -227,8 +227,8 @@ def main():
     f = P.fix_launch(ws)
     launchp = os.path.join(ws, "src", "racecar", "launch", "Run_car.launch.py")
     src = P.read_text(launchp)
-    check("已注入 tuning.json", f["changed"] and "tuning.json" in src and "_steering_scale" in src)
-    check("驱动节点带参数", "navigation_steering_scale" in src)
+    check("已注入 tuning.json", f["changed"] and "tuning.json" in src and "_driver_params" in src)
+    check("驱动节点带参数", "parameters=[_driver_params]" in src)
     import py_compile
     try:
         py_compile.compile(launchp, doraise=True)
@@ -240,29 +240,44 @@ def main():
     f2 = P.fix_launch(ws)
     check("fix-launch 幂等", f2["changed"] is False)
     st = P.status(ws)
-    check("status 识别已接入", st["launch_reads_tuning"] is True)
+    check("status 识别已接入", st["launch_reads_tuning"] is True and st["launch_reads_trim"] is True)
 
-    # 关键回归：车上 install/share/.../config 是构建时快照，没有 tuning.json。
-    # 只认 share 目录会让驱动静默退回 1300（实车踩过），必须回落到 src/config。
+    # 关键回归：src/config/tuning.json 优先（实时写这里），install/share 作回落；
+    # 同时校验 steer_trim.json 的 neutral_servo_pwm 注入与类型安全。
     block = src[src.index("    # ==== presets:tuning start"):
                 src.index("    return LaunchDescription(")]
     share = os.path.join(ws, "install", "racecar", "share", "racecar")
     os.makedirs(os.path.join(share, "config"))
     probe = os.path.join(ws, "src", "racecar", "launch", "_probe_tuning.py")
     P.write_text_atomic(probe, "import json\nimport os\n\n\ndef probe(racecar_dir):\n" +
-                        block + "    return _steering_scale, _tuning_path\n")
+                        block + "    return _steering_scale, _tuning_path, _driver_params\n")
     import importlib.util
     spec = importlib.util.spec_from_file_location("_probe_tuning", probe)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    scale, used = mod.probe(share)
-    check("share 没有 tuning.json 时回落到 src",
+    scale, used, dp = mod.probe(share)
+    check("share 没有 tuning.json 时回落/使用 src",
           os.path.realpath(used) == os.path.realpath(tunp), used)
-    check("回落读到 280", abs(scale - 280.0) < 1e-9, str(scale))
+    check("读到 src 的 280", abs(scale - 280.0) < 1e-9, str(scale))
+    check("默认 1500 不注入 neutral_servo_pwm", "neutral_servo_pwm" not in dp)
     P.write_text_atomic(os.path.join(share, "config", "tuning.json"),
                         '{"navigation_steering_scale": 900}\n')
-    scale2, unused = mod.probe(share)  # noqa: F841
-    check("share 有 tuning.json 时优先用它", abs(scale2 - 900.0) < 1e-9, str(scale2))
+    scale2, used2, _dp2 = mod.probe(share)
+    check("share 有旧快照时仍优先用 src",
+          os.path.realpath(used2) == os.path.realpath(tunp) and abs(scale2 - 280.0) < 1e-9,
+          "%s %s" % (used2, scale2))
+    trimp = os.path.join(ws, "steer_trim.json")
+    P.write_text_atomic(trimp, '{"neutral_servo_pwm": 1580, "neutral_servo_pwm_type": "integer"}\n')
+    _s3, _u3, dp3 = mod.probe(share)
+    check("integer 类型注入 int neutral_servo_pwm",
+          dp3.get("neutral_servo_pwm") == 1580 and type(dp3.get("neutral_servo_pwm")) is int)
+    P.write_text_atomic(trimp, '{"neutral_servo_pwm": 1580, "neutral_servo_pwm_type": "double"}\n')
+    _s4, _u4, dp4 = mod.probe(share)
+    check("double 类型注入 float neutral_servo_pwm",
+          dp4.get("neutral_servo_pwm") == 1580.0 and isinstance(dp4.get("neutral_servo_pwm"), float))
+    P.write_text_atomic(trimp, '{"neutral_servo_pwm": 1580, "neutral_servo_pwm_type": "unknown"}\n')
+    _s5, _u5, dp5 = mod.probe(share)
+    check("unknown 类型不注入 neutral_servo_pwm", "neutral_servo_pwm" not in dp5)
     os.remove(probe)
 
     # 旧补丁（只认 share 目录）必须能被 fix-launch 升级掉
@@ -271,7 +286,7 @@ def main():
     P.write_text_atomic(launch3, LAUNCH_FIXTURE_OLD_TUNING)
     f3 = P.fix_launch(ws3)
     src3 = P.read_text(launch3)
-    check("旧补丁会被升级", f3["changed"] and "_tuning_candidates" in src3)
+    check("旧补丁会被升级", f3["changed"] and "_tuning_candidates" in src3 and "_driver_params" in src3)
     check("升级后旧块已删掉", "# ---- 驱动增益由 presets 维护" not in src3)
     check("升级后只有一份补丁", src3.count("_tuning_candidates = [") == 1)
     shutil.rmtree(ws3, ignore_errors=True)
@@ -284,7 +299,7 @@ def main():
     src2 = P.read_text(launch2)
     check("已有 parameters 时改成变量、不重复插入",
           src2.count("parameters=[") == 1 and
-          'parameters=[{"navigation_steering_scale": _steering_scale}]' in src2)
+          "parameters=[_driver_params]" in src2)
     try:
         py_compile.compile(launch2, doraise=True)
         ok2 = True

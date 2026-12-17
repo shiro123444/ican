@@ -164,12 +164,17 @@ class AdcSampler(threading.Thread):
 
 # ---------------------------------------------------------------- 主流程
 STOP = {"stop": False}
+TRIM_STATE = {"orig_pwm": None, "changed": False, "applied": False, "restored": False}
 
 
 def _restore():
     api("/api/teleop/stop", "POST")
     api("/api/guard?on=1&dist=0.8&angle=35", "POST")
     api("/api/safety?on=1", "POST")
+    if (TRIM_STATE["changed"] and not TRIM_STATE["applied"]
+            and not TRIM_STATE["restored"] and TRIM_STATE["orig_pwm"] is not None):
+        TRIM_STATE["restored"] = True
+        api(f"/api/trim?pwm={int(TRIM_STATE['orig_pwm'])}", "POST")
 
 
 atexit.register(_restore)
@@ -188,6 +193,7 @@ for _s in ("SIGTERM", "SIGINT", "SIGHUP"):
 
 def run_segment(node, adc, trim, pwm, sec):
     """在一个微调值下跑一小段，返回 (位移m, 航向°(odom), 航向°(imu), 横向偏移m)。"""
+    TRIM_STATE["changed"] = True
     api(f"/api/trim?deg={trim}", "POST")
     time.sleep(0.25)
     api("/api/teleop/stop", "POST")
@@ -263,6 +269,11 @@ def main():
     g = st.get("guard") or {}
     front = g.get("front")
     cur_trim = st.get("steer_trim", 0.0)
+    sc = st.get("steer_center") or {}
+    TRIM_STATE["orig_pwm"] = sc.get(
+        "neutral_servo_pwm",
+        max(1334, min(1666, int(round(1500.0 - float(cur_trim) * 2000.0 / 180.0)))),
+    )
     print(f"状态：前方最近 {front} m · 当前直行微调 {cur_trim}° · "
           f"驱动 {'就绪' if st.get('driver_ready') else '没就绪'} · "
           f"安全锁 {'开' if (st.get('lock') or {}).get('safety') else '关'}")
@@ -363,9 +374,16 @@ def main():
         else:
             sug = -f["k0"] / f["s"]
             print(f"    ⇒ 让 deg/m=0 的微调 ≈ {sug:+.2f}°")
+            if a.apply and key == "yaw_imu" and math.isfinite(sug):
+                sug_c = max(-14.94, min(14.94, sug))
+                sug_pwm = max(1334, min(1666, int(round(1500.0 - sug_c * 2000.0 / 180.0))))
+                res = api(f"/api/trim?pwm={sug_pwm}", "POST")
+                if res.get("ok"):
+                    TRIM_STATE["applied"] = True
+                    print(f"    ✔ 已应用建议中位 PWM={sug_pwm}（{sug_c:+.2f}°）")
 
     print("\n参考：deg/m>0 表示往左偏（需要 +微调）；正负号以实车验证为准。")
-    print(f"用法：curl -X POST '{W}/api/trim?deg=<值>'  （或遥控页滑条）")
+    print(f"用法：curl -X POST '{W}/api/trim?pwm=<值>'  （或遥控页）")
 
     # ---------------- ADC 判读 ----------------
     print("\n" + "=" * 66)

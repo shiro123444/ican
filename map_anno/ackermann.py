@@ -105,6 +105,28 @@ def k_from_delta(wheelbase_m, delta_deg, steer_cmd_max=1.47):
         float(wheelbase_m) * float(steer_cmd_max))
 
 
+def asymmetric_steer_limits(steer_cmd_max, neutral_servo_pwm=1500.0, driver_scale=280.0,
+                            steer_sign=1, pwm_min=1100.0, pwm_max=1900.0,
+                            rel_max_pwm=400.0):
+    """根据 neutral_servo_pwm 与驱动增益计算非对称舵量上限 (s_pos, s_neg)。
+
+    保护物理机械边界 [pwm_min, pwm_max] 与相对中位行程 rel_max_pwm，
+    同时按 steer_sign 映射回 angular.z 的正向/负向上限。
+    """
+    smax = abs(float(steer_cmd_max))
+    u0 = float(neutral_servo_pwm)
+    scale = float(driver_scale)
+    if not (math.isfinite(u0) and math.isfinite(scale) and scale > 0):
+        return smax, smax
+    left_pwm = max(0.0, min(float(rel_max_pwm), float(pwm_max) - u0))
+    right_pwm = max(0.0, min(float(rel_max_pwm), u0 - float(pwm_min)))
+    left_cmd = min(smax, left_pwm / scale)
+    right_cmd = min(smax, right_pwm / scale)
+    if float(steer_sign) >= 0:
+        return left_cmd, right_cmd
+    return right_cmd, left_cmd
+
+
 def delta_from_kappa(wheelbase_m, kappa):
     return math.degrees(math.atan(float(wheelbase_m) * float(kappa)))
 
@@ -339,12 +361,14 @@ def follow_step(route, x, y, yaw, s_hint=0.0, seg_hint=0, params=None,
         kappa_des = 0.0
     kappa_des = clamp(kappa_des, -kappa_max, kappa_max)
     gain = float(p.get("steer_gain", 1.0))
-    steer_target = clamp(kappa_des * gain / K_eff, -steer_max, steer_max)
+    s_pos = abs(float(p.get("steer_cmd_max_pos", steer_max)))
+    s_neg = abs(float(p.get("steer_cmd_max_neg", steer_max)))
+    steer_target = clamp(kappa_des * gain / K_eff, -s_neg, s_pos)
 
     # 转向速率限幅（保护舵机，也避免仿真里瞬间满舵）
     max_d = abs(float(p["steer_rate_max"])) * max(float(dt), 1e-6)
     steer = clamp(steer_target, prev_steer - max_d, prev_steer + max_d)
-    steer = clamp(steer, -steer_max, steer_max)
+    steer = clamp(steer, -s_neg, s_pos)
     kappa = clamp(K_eff * steer, -kappa_max, kappa_max)
 
     remain = max(0.0, route.total - s)

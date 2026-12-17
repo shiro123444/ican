@@ -878,7 +878,7 @@ def main():
         if a.dry:
             dry_run(None, None, a.vcruise, a.skip_3m)
             return
-        die("没有车端地址：copy map_anno/car.example.json map_anno/car.json，"
+        die("没有车端地址：复制 map_anno/car.example.json 为 map_anno/car.json，"
             "或用 --host 指定。")
 
     car = Car(host, a.web_port)

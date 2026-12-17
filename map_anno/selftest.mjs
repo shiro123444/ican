@@ -4,15 +4,40 @@
  * 产出：./_selftest/*.png 与 ./_selftest/report.txt
  * 不需要 npm 依赖（Node 18+ 自带 fetch / WebSocket）。
  */
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
+function findChrome() {
+  if (process.env.CHROME && fs.existsSync(process.env.CHROME)) return process.env.CHROME;
+  const cands = process.platform === 'darwin'
+    ? [
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        '/Applications/Chromium.app/Contents/MacOS/Chromium',
+        '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      ]
+    : process.platform === 'win32'
+    ? [
+        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+        'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+      ]
+    : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+  for (const c of cands) if (fs.existsSync(c)) return c;
+  const names = process.platform === 'win32' ? ['chrome.exe'] : ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'];
+  for (const n of names) {
+    try {
+      const p = execFileSync(process.platform === 'win32' ? 'where' : 'which', [n], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
+      if (p && fs.existsSync(p)) return p;
+    } catch { }
+  }
+  return cands[0];
+}
+
 const APP = process.env.APP || 'http://127.0.0.1:8099/';
 const PORT = Number(process.env.CDP_PORT || 9333);
 const OUT = path.join(process.cwd(), '_selftest');
-const CHROME = process.env.CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const CHROME = findChrome();
 const W = 1700, H = 1320;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = [];

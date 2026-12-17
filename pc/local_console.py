@@ -37,8 +37,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PC_DIR = os.path.dirname(os.path.abspath(__file__))
+if PC_DIR not in sys.path:
+    sys.path.insert(0, PC_DIR)
+import net_util  # noqa: E402
 
 VERSION = 2
 DISCOVERY_PORT = 45678
@@ -192,18 +196,16 @@ def probe_car(host, port=8088, timeout=3.0):
 
 
 def discover(timeout=2.6):
-    """复用车端 UDP 45678：先发探测包，再收广播/回应。"""
+    """复用车端 UDP 45678：向全局与各网卡定向广播发探测包，再收回应。"""
     seen = {}
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock = net_util.bind_udp_discovery(DISCOVERY_PORT)
     try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        sock.bind(("", DISCOVERY_PORT))
         sock.settimeout(0.4)
-        try:
-            sock.sendto(PROBE, ("255.255.255.255", DISCOVERY_PORT))
-        except OSError:
-            pass
+        for tgt in net_util.broadcast_targets():
+            try:
+                sock.sendto(PROBE, (tgt, DISCOVERY_PORT))
+            except OSError:
+                pass
         end = time.time() + max(0.5, float(timeout))
         while time.time() < end:
             try:
@@ -236,15 +238,7 @@ def discover(timeout=2.6):
 
 
 def lan_ip():
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            s.connect(("8.8.8.8", 80))
-            return s.getsockname()[0]
-        finally:
-            s.close()
-    except OSError:
-        return "127.0.0.1"
+    return net_util.primary_lan_ip()
 
 
 # ---------------------------------------------------------------------------
@@ -395,14 +389,16 @@ def main():
     print("  Racecar 本地控制台")
     print("  浏览器打开:  %s" % url)
     if args.host != "127.0.0.1":
-        print("  局域网访问:  http://%s:%d/" % (lan_ip(), args.port))
+        ips = net_util.lan_ipv4_addrs() or [lan_ip()]
+        for ip in ips:
+            print("  局域网访问:  http://%s:%d/" % (ip, args.port))
     print("  界面文件:    %s" % UI_FILE)
     print("  车辆配置:    %s" % CARS_FILE)
     print("  局域网访问:  %s" % ("开（--host %s）" % args.host if args.host != "127.0.0.1" else "关（只绑 127.0.0.1）"))
     print("=" * 56, flush=True)
 
     if args.open:
-        threading.Thread(target=lambda: (time.sleep(1.0), webbrowser.open(url)),
+        threading.Thread(target=lambda: (time.sleep(1.0), net_util.open_url(url)),
                          daemon=True).start()
 
     srv = ThreadingHTTPServer((args.host, args.port), Handler)

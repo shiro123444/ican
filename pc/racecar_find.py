@@ -14,31 +14,37 @@ racecar_find.py —— 在 PC 上自动发现同一局域网里的无人车（�
 
 import argparse
 import json
+import os
 import socket
 import sys
 import time
+
+PC_DIR = os.path.dirname(os.path.abspath(__file__))
+if PC_DIR not in sys.path:
+    sys.path.insert(0, PC_DIR)
+import net_util  # noqa: E402
 
 DISCOVERY_PORT = 45678
 PROBE = b"RACECAR_DISCOVER"
 
 
-def probe(target="255.255.255.255", port=DISCOVERY_PORT):
+def probe(target=None, port=DISCOVERY_PORT):
+    targets = [target] if target else net_util.broadcast_targets()
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     try:
-        s.sendto(PROBE, (target, port))
-    except OSError as exc:
-        print(f"探测失败: {exc}")
+        for tgt in targets:
+            try:
+                s.sendto(PROBE, (tgt, port))
+            except OSError as exc:
+                print(f"探测 {tgt} 失败: {exc}")
     finally:
         s.close()
 
 
 def listen(port, once=False, timeout=5.0):
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     try:
-        s.bind(("", port))
+        s = net_util.bind_udp_discovery(port)
     except OSError as exc:
         print(f"无法监听 UDP {port}: {exc}")
         return

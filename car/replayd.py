@@ -160,6 +160,7 @@ class ReplayBridge:
         self.steer_trim = 0.0
         self.steer_left = 26.0
         self.steer_right = 26.0
+        self._load_steer_files()
         self._blocked = {"front": None, "rear": None}
 
         # 视觉近障（网页 5 Hz 发布 /racecar_console，daemon 只读缓存）
@@ -173,6 +174,7 @@ class ReplayBridge:
 
         # 网页/人手最近一次非中值遥控指令（用于开始回放前确认没人还在手动开）
         self._foreign_cmd_t = 0.0
+        self._foreign_cmd_mono = 0.0
         self._foreign_cmd = None
         self.on_foreign_command = None   # 由 ReplayService 设置
 
@@ -180,6 +182,34 @@ class ReplayBridge:
         self._replay_status_fn = None
         self._status_pub = None
         self._last_status_pub = 0.0
+
+    def _load_steer_files(self):
+        """启动时从工作区读 steer_trim.json 与 steer_limits.json，跨网页重启也保持一致。"""
+        ws = self.workspace or "."
+        trim_path = os.path.join(ws, "steer_trim.json")
+        if MM is not None:
+            cfg, _ = MM.load_steer_center(trim_path)
+            self.steer_trim = float(cfg["deg"])
+        else:
+            try:
+                with open(trim_path, "r", encoding="utf-8") as fh:
+                    d = json.load(fh)
+                t = float(d.get("deg", 0.0))
+                if math.isfinite(t):
+                    self.steer_trim = max(-14.94, min(14.94, t))
+            except Exception:  # noqa: BLE001
+                pass
+        lim_path = os.path.join(ws, "steer_limits.json")
+        try:
+            with open(lim_path, "r", encoding="utf-8") as fh:
+                lim = json.load(fh)
+            if isinstance(lim, dict):
+                lv = _as_float(lim.get("left"), self.steer_left)
+                rv = _as_float(lim.get("right"), self.steer_right)
+                self.steer_left = max(5.0, min(36.0, lv))
+                self.steer_right = max(5.0, min(36.0, rv))
+        except Exception:  # noqa: BLE001
+            pass
 
     # ------------------------------------------------------------------
     # ROS
@@ -297,6 +327,8 @@ class ReplayBridge:
             ang = float(msg.angular.z)
         except Exception:  # noqa: BLE001
             return
+        if not (math.isfinite(lin) and math.isfinite(ang)):
+            return
         now = time.monotonic()
         with self._lock:
             lp = self._last_pub
@@ -304,11 +336,17 @@ class ReplayBridge:
                    and abs(lin - lp[0]) < 0.01 and abs(ang - lp[1]) < 0.01)
             if own:
                 return
-            if abs(lin - 1500.0) <= 1.0 and abs(ang - 90.0) <= 1.0:
-                return
-            self._foreign_cmd_t = time.time()
-            self._foreign_cmd = (lin, ang)
             running = self.script_mode
+            trim = self.steer_trim
+            if abs(lin - 1500.0) <= 1.0:
+                trimmed_neutral = abs(ang - (90.0 + trim)) <= 1.0
+                legacy_neutral = ((not running or abs(trim) <= 2.0)
+                                  and abs(ang - 90.0) <= 1.0)
+                if trimmed_neutral or legacy_neutral:
+                    return
+            self._foreign_cmd_t = time.time()
+            self._foreign_cmd_mono = now
+            self._foreign_cmd = (lin, ang)
         if running and self.on_foreign_command is not None:
             try:
                 self.on_foreign_command("检测到手动遥控指令")
@@ -354,21 +392,19 @@ class ReplayBridge:
             brake = now < self._brake_until
             bpwm = self.brake_pwm
             trim = self.steer_trim
-            left, right = self.steer_left, self.steer_right
-        lo = max(54.0, 90.0 - max(5.0, min(45.0, left)))
-        hi = min(126.0, 90.0 + max(5.0, min(45.0, right)))
+        lo, hi = self._steer_range()
         if brake:
             # 反向点动优先；不改变上层的目标值
             if MM is not None:
                 plin, pang = MM.clamp_command(1500.0 - bpwm, ang, trim, lo, hi)
             else:
-                plin, pang = 1500.0 - bpwm, ang
+                plin, pang = 1500.0 - bpwm, max(lo, min(hi, ang + trim))
             self._publish_once(plin, pang)
         elif pub:
             if MM is not None:
                 plin, pang = MM.clamp_command(lin, ang, trim, lo, hi)
             else:
-                plin, pang = lin, ang
+                plin, pang = lin, max(lo, min(hi, ang + trim))
             self._publish_once(plin, pang)
 
     # ---- 给 ReplayPlayer 的接口 ----
@@ -384,7 +420,7 @@ class ReplayBridge:
             return self._script_token
 
     def script_command(self, token, lin, ang):
-        lo, hi = self._steer_range()
+        lo, hi = self._steer_range(trim=0.0)
         if MM is not None:
             lin, ang = MM.clamp_lin_ang(lin, ang, lo, hi)
         else:
@@ -441,11 +477,20 @@ class ReplayBridge:
         except Exception:  # noqa: BLE001
             return 0
 
-    def _steer_range(self):
+    def _steer_range(self, trim=None):
         with self._lock:
-            left = max(5.0, min(45.0, float(self.steer_left)))
-            right = max(5.0, min(45.0, float(self.steer_right)))
-        return max(54.0, 90.0 - left), min(126.0, 90.0 + right)
+            left = max(5.0, min(36.0, float(self.steer_left)))
+            right = max(5.0, min(36.0, float(self.steer_right)))
+            t = self.steer_trim if trim is None else float(trim)
+        if MM is not None:
+            return MM.steering_bounds(t, left, right)
+        c = 90.0 + t
+        lo = max(54.0, c - left)
+        hi = min(126.0, c + right)
+        if lo > hi:
+            mc = max(54.0, min(126.0, c))
+            return mc, mc
+        return lo, hi
 
     # ---- 雷达 ----
     def _scan_angles_for(self, scan):
@@ -545,11 +590,12 @@ class ReplayBridge:
                 self.brake_min_cmd = max(0.0, _as_float(brake.get("min_cmd"), 100.0))
             steer = cfg.get("steer") or {}
             if "trim" in steer:
-                self.steer_trim = max(-15.0, min(15.0, _as_float(steer.get("trim"), 0.0)))
+                max_deg = (MM.TRIM_MAX_PWM * 0.09) if MM is not None else 14.94
+                self.steer_trim = max(-max_deg, min(max_deg, _as_float(steer.get("trim"), 0.0)))
             if "left_limit" in steer:
-                self.steer_left = max(5.0, min(45.0, _as_float(steer.get("left_limit"), 26.0)))
+                self.steer_left = max(5.0, min(36.0, _as_float(steer.get("left_limit"), 26.0)))
             if "right_limit" in steer:
-                self.steer_right = max(5.0, min(45.0, _as_float(steer.get("right_limit"), 26.0)))
+                self.steer_right = max(5.0, min(36.0, _as_float(steer.get("right_limit"), 26.0)))
             self._recompute_blocked_locked()
         return self.config_snapshot()
 
@@ -577,8 +623,11 @@ class ReplayBridge:
 
     def foreign_cmd_age(self):
         with self._lock:
+            m = self._foreign_cmd_mono
             t = self._foreign_cmd_t
-        return (time.time() - t) if t else 999.0
+        if m:
+            return max(0.0, time.monotonic() - m)
+        return max(0.0, time.time() - t) if t else 999.0
 
     def status(self):
         with self._lock:
@@ -671,6 +720,10 @@ class ReplayService:
         if not self.bridge.available:
             raise RuntimeError("ROS 不可用，回放服务没连上底盘"
                                "（%s）" % (self.bridge.last_error or "未初始化"))
+        # 先应用最新 steer_trim / 限位配置，再检查 quiet 窗口（否则非零 trim 停机帧会误判）。
+        cfg = params.get("config")
+        if isinstance(cfg, dict):
+            self.bridge.set_config(cfg)
         # 网页在开始前会先 quiet；这里再确认最近没有别人还在发非中值。
         # 放在硬件等待之前：否则等 1s 发现订阅者，刚松手/还按着的判断会被拖过窗口。
         age = self.bridge.foreign_cmd_age()
@@ -709,9 +762,6 @@ class ReplayService:
         doc, blocks = load_blocks(rec_dir, name, drop_jitter=drop)
         if not blocks:
             raise ValueError("剔除抖动后没有可执行动作（关掉剔除抖动再试）")
-        cfg = params.get("config")
-        if isinstance(cfg, dict):
-            self.bridge.set_config(cfg)
         try:
             beat = float(params.get("beat_timeout", 15))
         except (TypeError, ValueError):

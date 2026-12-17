@@ -27,6 +27,11 @@ try:
 except Exception:  # pragma: no cover - 没部署 .py 时退化为纯转发
     NSC = None
 
+try:
+    import motion_math as MM
+except Exception:  # pragma: no cover
+    MM = None
+
 
 def _here():
     return os.path.dirname(os.path.abspath(__file__))
@@ -43,7 +48,7 @@ def _read_scale_from_tuning(default=1300.0):
 
 
 class Relay(Node):
-    def __init__(self, scale=None, comp_path=None):
+    def __init__(self, scale=None, comp_path=None, trim_path=None, neutral_pwm=None):
         super().__init__("cmd_vel_relay_test")
         self.pub = self.create_publisher(Twist, "/car_cmd_vel", 10)
         self.create_subscription(Twist, "/cmd_vel", self.cb, 10)
@@ -56,22 +61,61 @@ class Relay(Node):
             self.scale = None
 
         self.comp_path = comp_path or os.path.join(_here(), "nav_steer_comp.json")
+        self.trim_path = trim_path or os.path.join(_here(), "steer_trim.json")
+        self._explicit_neutral = float(neutral_pwm) if neutral_pwm is not None else None
+        self.neutral_pwm = self._explicit_neutral if self._explicit_neutral is not None else 1500.0
+        self.trim_err = None
+        self.trim_mtime = self._mtime_of(self.trim_path)
         self.comp = dict(NSC.DEFAULTS) if NSC else None
         self.comp_err = None
         self.comp_mtime = self._mtime()
         self.last_check = 0.0
+        self._reload_trim()
         self._reload(initial=True)
 
         self.get_logger().info(
-            "relay /cmd_vel -> /car_cmd_vel | comp=%s | scale=%s"
-            % (self.comp_path, ("%.1f" % self.scale) if self.scale else "未知"))
+            "relay /cmd_vel -> /car_cmd_vel | comp=%s | trim=%s (u0=%.0f) | scale=%s"
+            % (self.comp_path, self.trim_path, self.neutral_pwm,
+               ("%.1f" % self.scale) if self.scale else "未知"))
         self._log_comp()
 
-    def _mtime(self):
+    @staticmethod
+    def _mtime_of(path):
         try:
-            return os.stat(self.comp_path).st_mtime
+            return os.stat(path).st_mtime
         except OSError:
             return None
+
+    def _mtime(self):
+        return self._mtime_of(self.comp_path)
+
+    def _reload_trim(self):
+        if self._explicit_neutral is not None:
+            self.neutral_pwm = self._explicit_neutral
+            self.trim_err = None
+            return
+        if MM is not None:
+            cfg, err = MM.load_steer_center(self.trim_path)
+            self.neutral_pwm = float(cfg["neutral_servo_pwm"])
+            self.trim_err = err
+        else:
+            try:
+                with open(self.trim_path, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                if "neutral_servo_pwm" in d:
+                    self.neutral_pwm = max(1334.0, min(1666.0, float(d["neutral_servo_pwm"])))
+                elif "deg" in d:
+                    deg = max(-15.0, min(15.0, float(d["deg"])))
+                    self.neutral_pwm = max(1334.0, min(1666.0, float(round(1500.0 - deg * 2000.0 / 180.0))))
+                else:
+                    self.neutral_pwm = 1500.0
+                self.trim_err = None
+            except FileNotFoundError:
+                self.neutral_pwm = 1500.0
+                self.trim_err = None
+            except Exception as exc:  # noqa: BLE001
+                self.neutral_pwm = 1500.0
+                self.trim_err = str(exc)
 
     def _reload(self, initial=False):
         if NSC is None:
@@ -82,15 +126,17 @@ class Relay(Node):
             self._log_comp()
 
     def _log_comp(self):
+        if self.trim_err:
+            self.get_logger().warn("[navcomp] 读取 steer_trim.json 失败（按 1500 处理）：%s" % self.trim_err)
         if NSC is None:
             self.get_logger().warn("[navcomp] nav_steer_comp.py 未部署，原样透传")
             return
         if self.comp_err:
             self.get_logger().warn("[navcomp] %s（按默认关闭处理）" % self.comp_err)
         if not self.scale:
-            self.get_logger().warn("[navcomp] scale 未知，原样透传")
+            self.get_logger().warn("[navcomp] scale 未知，无法执行机械限幅保护，原样透传")
             return
-        self.get_logger().info("[navcomp] " + NSC.describe(self.scale, self.comp))
+        self.get_logger().info("[navcomp] " + NSC.describe(self.scale, self.comp, neutral_pwm=self.neutral_pwm))
 
     def _check_reload(self):
         now = time.monotonic()
@@ -98,10 +144,20 @@ class Relay(Node):
             return
         self.last_check = now
         mt = self._mtime()
-        if mt == self.comp_mtime:
+        tmt = self._mtime_of(self.trim_path)
+        if mt == self.comp_mtime and tmt == self.trim_mtime:
             return
-        self.comp_mtime = mt
-        self._reload()
+        changed = False
+        if tmt != self.trim_mtime:
+            self.trim_mtime = tmt
+            self._reload_trim()
+            changed = True
+        if mt != self.comp_mtime:
+            self.comp_mtime = mt
+            self._reload(initial=True)
+            changed = True
+        if changed:
+            self._log_comp()
 
     def cb(self, m):
         self._check_reload()
@@ -114,7 +170,7 @@ class Relay(Node):
         if NSC is None:
             out.angular.z = m.angular.z
         else:
-            out.angular.z = NSC.apply(m.angular.z, self.scale, self.comp)
+            out.angular.z = NSC.apply(m.angular.z, self.scale, self.comp, neutral_pwm=self.neutral_pwm)
         self.pub.publish(out)
 
 
@@ -124,10 +180,14 @@ def main():
                     help="驱动的 navigation_steering_scale；默认从 tuning.json 读")
     ap.add_argument("--comp", default=None,
                     help="nav_steer_comp.json 路径；默认与本脚本同目录")
+    ap.add_argument("--trim", default=None,
+                    help="steer_trim.json 路径；默认与本脚本同目录")
+    ap.add_argument("--neutral", type=float, default=None,
+                    help="显式指定 neutral_servo_pwm（不传则读 steer_trim.json）")
     args = ap.parse_args()
 
     rclpy.init()
-    n = Relay(scale=args.scale, comp_path=args.comp)
+    n = Relay(scale=args.scale, comp_path=args.comp, trim_path=args.trim, neutral_pwm=args.neutral)
     try:
         rclpy.spin(n)
     except (KeyboardInterrupt, ExternalShutdownException):

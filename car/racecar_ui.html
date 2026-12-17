@@ -1249,7 +1249,7 @@ html[data-theme="dark"]{
             <button class="btn ghost sm" onclick="go('set')">去设置页</button>
           </div>
           <div class="hint" style="margin-top:8px">
-            Lichtblick 的本地静态页在 PC 上：先运行 <code>pc\打开Lichtblick.cmd</code>，
+            Lichtblick 的本地静态页在 PC 上：macOS/Linux 运行 <code>bash pc/lichtblick.sh</code>（Windows 运行 <code>pc\打开Lichtblick.cmd</code>），
             再连 <code id="vizFgCode">—</code>。Rosbridge 只在授权发布时才能启动。
           </div>
         </div>
@@ -1509,10 +1509,15 @@ html[data-theme="dark"]{
             <span class="mut num" id="trnRV" style="white-space:nowrap">26 → 舵 116°</span>
             <button class="btn ghost sm" title="把左舵上限复制到右舵（恢复左右对称）" onclick="$('#trnR').value=$('#trnL').value;updLabels();savePrefs();pushSteerLimits()">同步</button></div>
           <div class="row" style="margin-top:2px"><span class="mut" style="font-size:12px">左右分开限制。右侧机械先卡就先收右舵；<b>36° 已贴机械极限，容易顶死，建议 ≤28</b>。只影响遥控/回放，导航走预设增益（见文档）。</span></div>
-          <div class="row" style="margin-top:8px"><span class="mut" style="width:60px;flex:none">直行微调</span>
-            <input type="range" id="trim" min="-8" max="8" step="0.5" value="0">
-            <span class="mut num" id="trimV" style="min-width:74px">0.0°（不用调）</span>
-            <button class="btn ghost sm" onclick="$('#trim').value=0;setTrim()">归零</button></div>
+          <div class="row wrap" style="margin-top:8px"><span class="mut" style="width:60px;flex:none">直行微调</span>
+            <input type="range" id="trim" min="-14.94" max="14.94" step="0.09" value="0" style="min-width:110px">
+            <input type="number" id="trimPwm" min="-166" max="166" step="1" value="0" style="width:74px" title="相对 1500 的 µs 偏移（-166..+166）">
+            <span class="mut num" id="trimV" style="min-width:140px">+0.00° / PWM 1500 (+0)（不用调）</span>
+            <button class="btn ghost sm" onclick="previewTrim()" title="只试转当前前轮中位 1 秒，不保存">预览前轮</button>
+            <button class="btn ghost sm" onclick="setTrim('pwm')" title="保存整数 neutral_servo_pwm 到 steer_trim.json">保存中位</button>
+            <button class="btn ghost sm" onclick="resetTrim()">归零</button>
+            <button class="btn ghost sm" onclick="probeDriverParams()" title="只读探查 /racecar_driver 的 neutral_servo_pwm 参数类型与生效值">核对驱动</button></div>
+          <div class="row" style="margin-top:4px"><span class="mut" id="trimWarn" style="font-size:12px"></span></div>
           <div class="row wrap" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
             <button class="btn danger" onclick="stopNow()">立即停车</button>
             <button class="btn" onclick="centerSteer()" title="快捷键 C：只回正前轮，保持当前油门"
@@ -1532,7 +1537,7 @@ html[data-theme="dark"]{
             <button class="btn ghost sm" onclick="go('macro')">打开动作库</button>
           </div>
           <div class="warnbox" id="recOld" style="display:none;margin-top:10px">
-            车端程序没有录制/回放接口。先在 PC 上跑 <code>pc\deploy.ps1 -Go</code> 并重启控制台。
+            车端程序没有录制/回放接口。先在电脑上跑 <code>python3 pc/deploy.py --go</code>（Windows 也可用 <code>pc\deploy.ps1 -Go</code>）并重启控制台。
           </div>
           <div class="warnbox" id="recSafetyHint" style="display:none;margin-top:10px">
             <span id="recSafetyText">安全锁开着：连续动作超过 1.5s 会被自动切断，长动作建议先关安全锁。</span>
@@ -1743,7 +1748,7 @@ html[data-theme="dark"]{
             <button class="btn ghost sm" onclick="go('drive')">去遥控页</button>
           </div>
           <div class="warnbox" id="macroOld" style="display:none;margin-top:10px">
-            车端程序没有录制/回放接口。先在 PC 上跑 <code>pc\deploy.ps1 -Go</code> 并重启控制台。
+            车端程序没有录制/回放接口。先在电脑上跑 <code>python3 pc/deploy.py --go</code>（Windows 也可用 <code>pc\deploy.ps1 -Go</code>）并重启控制台。
           </div>
           <div class="row wrap" style="margin-top:10px">
             <label class="mut">录制 <select id="macroSel" onchange="recLoadFrom(this)"></select></label>
@@ -2107,12 +2112,12 @@ html[data-theme="dark"]{
           <div class="row wrap" style="margin-top:8px">
             <span class="mut" style="width:86px;flex:none">左舵上限</span>
             <input type="number" id="navCompLeftMax" min="10" max="410" step="1" style="width:96px">
-            <span class="mut">PWM 偏移（相对 1500）</span>
+            <span class="mut">PWM 偏移（相对当前中位，硬限 [1100,1900]）</span>
           </div>
           <div class="row wrap" style="margin-top:8px">
             <span class="mut" style="width:86px;flex:none">右舵上限</span>
             <input type="number" id="navCompRightMax" min="10" max="410" step="1" style="width:96px">
-            <span class="mut">PWM 偏移（相对 1500）</span>
+            <span class="mut">PWM 偏移（相对当前中位，硬限 [1100,1900]）</span>
           </div>
           <div class="hint" id="navCompHint" style="margin-top:10px">—</div>
           <div class="row wrap" style="margin-top:10px">
@@ -2502,7 +2507,7 @@ function renderDiscovered(){
   ['#discoverList','#discoverListModal'].forEach(sel=>{ const el=$(sel); if(el) el.innerHTML=html; });
 }
 async function discoverCars(){
-  if(!CONN.hasServer){ toast('自动发现需要本地控制台服务：先跑 pc\\启动控制台.cmd', true); return; }
+  if(!CONN.hasServer){ toast('自动发现需要本地控制台服务：macOS/Linux 跑 bash pc/console.sh，Windows 跑 pc\\启动控制台.cmd', true); return; }
   const btn=$('#discoverBtn'); if(btn) btn.disabled=true;
   setCarMsg('正在扫描局域网…');
   try{
@@ -2708,7 +2713,7 @@ async function boot(){
   await loadCars(); renderCars();
   showConnect(location.protocol.startsWith('http')
     ? '当前地址不是车端控制台，请填车的 IP 连接。'
-    : '双击打开也能用，但推荐用 pc\\启动控制台.cmd 启动本地服务。');
+    : '直接打开也能用，但推荐用 本地控制台 服务（macOS/Linux: bash pc/console.sh · Windows: pc\\启动控制台.cmd）。');
 }
 function setConnBadge(){
   const dot=$('#dot'), txt=$('#hostTxt'), url=$('#bUrl');
@@ -2950,7 +2955,7 @@ function vizOpen(){
   window.open(url,'_blank','noopener');
 }
 function vizOpenLichtblick(){
-  if(!isLoopbackHost()){ toast('Lichtblick 页面在 PC 上：先运行 pc\\打开Lichtblick.cmd', true); return; }
+  if(!isLoopbackHost()){ toast('Lichtblick 页面在 PC 上：macOS/Linux 跑 bash pc/lichtblick.sh，Windows 跑 pc\\打开Lichtblick.cmd', true); return; }
   window.open('http://127.0.0.1:8080/','_blank','noopener');
 }
 async function copyText(text){
@@ -3870,13 +3875,14 @@ async function presetFixLaunch(){
 }
 
 /* ---- 导航转向补偿（只作用于 Nav2 的 relay） ---- */
-const NAVCOMP={scale:null,preset:'',config:null,running:false,dirty:false};
+const NAVCOMP={scale:null,preset:'',config:null,neutralPwm:1500,running:false,dirty:false};
 function navCompNum(id){ const el=$(id); return el?(+el.value||0):0; }
 function updateNavCompPreview(){
   const scale=+NAVCOMP.scale||0;
   const l=navCompNum('#navCompLeft'), r=navCompNum('#navCompRight');
   const lm=navCompNum('#navCompLeftMax'), rm=navCompNum('#navCompRightMax');
-  const off=+((NAVCOMP.config&&NAVCOMP.config.center_offset_pwm)||0);
+  const u0=+NAVCOMP.neutralPwm||1500;
+  const off=(u0===1500)?+((NAVCOMP.config&&NAVCOMP.config.center_offset_pwm)||0):0;
   if($('#navCompLeftMul'))
     $('#navCompLeftMul').textContent=scale>0?`→ ×${(l/scale).toFixed(2)} @ ${scale}`:'—';
   if($('#navCompRightMul'))
@@ -3884,11 +3890,13 @@ function updateNavCompPreview(){
   const st=$('#navCompStatus');
   if(st){
     if(scale<=0){ st.textContent='—'; return; }
-    const left=(z)=>Math.min(z*l+off,lm);
-    const right=(z)=>Math.max(z*r+off,-rm);
-    const p1=Math.round(1500+left(1)), p11=Math.round(1500+left(1.1));
-    const n1=Math.round(1500+right(-1)), n11=Math.round(1500+right(-1.1));
-    st.textContent=`z=±1 → PWM ${p1} / ${n1} · z=±1.1 → PWM ${p11} / ${n11} · 硬限 ${1500+lm} / ${1500-rm}`;
+    const lCap=Math.max(0,Math.min(lm,400,1900-u0));
+    const rCap=Math.max(0,Math.min(rm,400,u0-1100));
+    const left=(z)=>Math.max(-rCap,Math.min(lCap,z*l+off));
+    const right=(z)=>Math.max(-rCap,Math.min(lCap,z*r+off));
+    const p1=Math.round(u0+left(1)), p11=Math.round(u0+left(1.1));
+    const n1=Math.round(u0+right(-1)), n11=Math.round(u0+right(-1.1));
+    st.textContent=`中位 ${u0} · z=±1 → PWM ${p1} / ${n1} · z=±1.1 → PWM ${p11} / ${n11} · 硬限 ${Math.round(u0+lCap)} / ${Math.round(u0-rCap)}`;
   }
 }
 function renderNavComp(s){
@@ -3899,6 +3907,7 @@ function renderNavComp(s){
   NAVCOMP.scale=nc.scale;
   NAVCOMP.preset=nc.preset||'';
   NAVCOMP.config=nc.config||null;
+  NAVCOMP.neutralPwm=+(nc.neutral_pwm||(STATUS&&STATUS.steer_center&&STATUS.steer_center.neutral_servo_pwm)||1500);
   NAVCOMP.running=!!nc.relay_running;
   const cfg=nc.config||{};
   const tag=$('#navCompTag');
@@ -3923,6 +3932,7 @@ function renderNavComp(s){
   if(nc.scale&&nc.scale>=1000) hint+=' · ⚠ 当前增益偏大，建议先切 tuned 280';
   if(!nc.available) hint+=' · 车端没部署 nav_steer_comp.py';
   if(nc.error) hint+=' · ⚠ '+nc.error;
+  if(nc.double_comp_conflict) hint+=' · ⚠ 检测到 center_offset_pwm 与中位补偿冲突，已被自动归零';
   if($('#navCompHint')) $('#navCompHint').textContent=hint;
   updateNavCompPreview();
 }
@@ -4996,6 +5006,11 @@ async function sendGoal(){
   let r;
   try{ r=await api('/api/nav/goal?'+q,{method:'POST'}); }
   catch(e){ toast('发车失败：'+e, true); return; }
+  if(r && !r.ok && r.extended_trim){
+    if(!confirm((r.msg||'当前处于超对称中位区（>111 µs）')+'\n\n确认按降速/受限舵角继续发车？')) return;
+    try{ r=await api('/api/nav/goal?'+q+'&confirm_extended=1',{method:'POST'}); }
+    catch(e){ toast('发车失败：'+e, true); return; }
+  }
   if(!r||!r.ok){ toast((r&&r.msg)||'发车失败', true); return; }
   toast('已发车：'+((r&&r.msg)||''));
   if(r.goal) NAVS=Object.assign({},NAVS,{goal:r.goal});
@@ -5773,8 +5788,14 @@ function updLabels(){
   $('#spdFwdV').textContent=$('#spdFwd').value;
   $('#spdBackV').textContent=$('#spdBack').value;
   const l=+$('#trnL').value, r=+$('#trnR').value;
-  if($('#trnLV'))$('#trnLV').textContent=`${l} → 舵 ${90-l}°`;
-  if($('#trnRV'))$('#trnRV').textContent=`${r} → 舵 ${90+r}°`;
+  const sc=STATUS&&STATUS.steer_center;
+  const trim=(!TRIM_DIRTY&&sc&&sc.deg!==undefined&&document.activeElement!==$('#trim')&&document.activeElement!==$('#trimPwm'))
+    ? (+sc.deg||0)
+    : (+($('#trim')?$('#trim').value:0)||0);
+  const center=90+trim;
+  const lo=Math.max(54,center-l), hi=Math.min(126,center+r);
+  if($('#trnLV'))$('#trnLV').textContent=`${l} → 舵 ${lo.toFixed(1)}°`+(center-l<54?'（顶限）':'');
+  if($('#trnRV'))$('#trnRV').textContent=`${r} → 舵 ${hi.toFixed(1)}°`+(center+r>126?'（顶限）':'');
 }
 /* 左右上限：服务端也夹（steer_limits.json），刷新/换设备后仍生效。
    导航不走 /teleop_cmd_vel，所以这里只保护遥控和动作回放。 */
@@ -5832,11 +5853,17 @@ function loadPrefs(){
   if(moveCount())send();}));
 loadPrefs(); updLabels(); renderDir(); trimLabel();
 
-/* 键盘遥控：WASD / 方向键 / 空格停车 / C 回正，可同时按住组合 */
+/* 键盘遥控：WASD / 方向键 / 空格停车 / C 回正，可同时按住组合（兼容 macOS/Linux 输入法与 Cmd 防卡键） */
 const KEYMAP={w:'fwd',W:'fwd',ArrowUp:'fwd',s:'back',S:'back',ArrowDown:'back',
   a:'left',A:'left',ArrowLeft:'left',d:'right',D:'right',ArrowRight:'right',' ':'stop',
   c:'center',C:'center'};
+const CODEMAP={KeyW:'fwd',ArrowUp:'fwd',KeyS:'back',ArrowDown:'back',
+  KeyA:'left',ArrowLeft:'left',KeyD:'right',ArrowRight:'right',
+  Space:'stop',KeyC:'center'};
 const kDown={};
+function keyDir(e){ return CODEMAP[e.code]||KEYMAP[e.key]||null; }
+function keyId(e){ return e.code||String(e.key||'').toLowerCase(); }
+function clearKeys(){ for(const k in kDown) delete kDown[k]; }
 /* 只有真正在打字的控件才拦截按键；滑条(range)和数字框(number)聚焦时也能直接开车 */
 function isTyping(el){
   const tag=(el.tagName||'').toLowerCase();
@@ -5851,30 +5878,38 @@ function isTyping(el){
 }
 window.addEventListener('keydown',e=>{
   if(isTyping(e.target)||anyModalOpen())return;
-  if(e.ctrlKey||e.metaKey||e.altKey)return;   // 别抢 Ctrl+C 之类的浏览器快捷键
+  if(e.ctrlKey||e.metaKey||e.altKey){
+    if(e.metaKey&&moveCount()){ clearKeys(); stopNow(); } // macOS Cmd+Tab / Cmd+Space 切走时立即安全停车
+    return;   // 别抢 Ctrl+C / Cmd+C 之类的浏览器快捷键
+  }
   // 空格永远是急停：不管在哪个页面，都不能让回放/遥控继续
-  if(e.key===' '){
-    e.preventDefault();
+  if(e.code==='Space'||e.key===' '){
+    e.preventDefault(); clearKeys();
     if(REC_UI.run&&REC_UI.run.running){ recStopRun(); }
     else { stopNow(); recAnimStop(); }
     return;
   }
-  const c=KEYMAP[e.key]; if(!c)return;
+  const c=keyDir(e); if(!c)return;
   if(!drivingKeysActive()){
     // C 是"回正"，在其它页面按了也要有反馈，不然很像没反应
     if(c==='center') toast('回正快捷键只在「遥控」或「摄像头·实时」页生效');
     return;
   }
-  e.preventDefault(); if(kDown[e.key])return; kDown[e.key]=true;
+  const kid=keyId(e);
+  e.preventDefault(); if(kDown[kid])return; kDown[kid]=c;
   if(c==='center'){ centerSteer(); return; }
   setDir(c,true);
 });
 window.addEventListener('keyup',e=>{
-  const c=KEYMAP[e.key]; if(!c)return;
-  e.preventDefault(); kDown[e.key]=false;
-  if(c!=='stop'&&c!=='center')setDir(c,false);
+  if(e.key==='Meta'&&Object.keys(kDown).length){
+    clearKeys(); if(moveCount())stopNow(); return;
+  }
+  const c=keyDir(e); if(!c)return;
+  e.preventDefault(); delete kDown[keyId(e)];
+  if(c!=='stop'&&c!=='center'&&!Object.values(kDown).includes(c))setDir(c,false);
 });
-window.addEventListener('blur',()=>{for(const k in kDown)kDown[k]=false; if(moveCount())stopNow();});
+window.addEventListener('blur',()=>{ clearKeys(); if(moveCount())stopNow(); });
+document.addEventListener('visibilitychange',()=>{ if(document.hidden){ clearKeys(); if(moveCount())stopNow(); } });
 /* 遥控页或摄像头页都持续下发，避免组合指令被看门狗回中（0.1s 一次，比看门狗 0.3s 密 3 倍）*/
 setInterval(()=>{
   if(!moveCount())return;
@@ -6109,27 +6144,117 @@ function setSafety(on){
     })
     .catch(e=>toast('安全锁设置失败：'+e.message,true));
 }
-/* ---- 直行微调（舵机中位偏差：前进跑偏时用）---- */
-function trimLabel(){
-  const el=$('#trim'); if(!el) return;
-  const v=+el.value;
-  $('#trimV').textContent=(v>0?'+':'')+v.toFixed(1)+'°'+(v===0?'（不用调）':(v>0?'（修左偏）':'（修右偏）'));
+/* ---- 直行微调（舵机中位偏差：前进跑偏时用；整数 neutral_servo_pwm 为单一真值）---- */
+let TRIM_DIRTY=false;
+function _trimOffFromInputs(source='pwm'){
+  if(source==='deg'){
+    const d=+($('#trim')?$('#trim').value:0)||0;
+    return Math.max(-166,Math.min(166,Math.round(-d*2000/180)));
+  }
+  const el=$('#trimPwm');
+  const raw=el?Number(el.value):NaN;
+  if(!Number.isFinite(raw)) return Math.max(-166,Math.min(166,Math.round(-(+($('#trim')?$('#trim').value:0)||0)*2000/180)));
+  return Math.max(-166,Math.min(166,Math.trunc(raw)));
 }
-async function setTrim(){
-  trimLabel();
+function trimLabel(source='pwm'){
+  const el=$('#trim'), pel=$('#trimPwm'); if(!el) return;
+  const off=_trimOffFromInputs(source);
+  if(source==='deg' && pel && document.activeElement!==pel) pel.value=off;
+  if(source==='pwm' && document.activeElement!==el) el.value=(-off*0.09).toFixed(2);
+  const deg=-(off*0.09);
+  const pwm=1500+off;
+  const absOff=Math.abs(off);
+  const dir=off===0?'不用调':(deg>0?'修左偏':'修右偏');
+  const tier=absOff>111?'超对称区':(absOff>50?'偏大':'正常');
+  $('#trimV').textContent=`${deg>=0?'+':''}${deg.toFixed(2)}° / PWM ${pwm} (${off>=0?'+':''}${off})（${off===0?dir:dir+' · '+tier}）`;
+}
+function renderTrimWarn(sc){
+  const w=$('#trimWarn'); if(!w) return;
+  if(!sc){ w.textContent=''; w.style.color=''; return; }
+  const msgs=[];
+  if(sc.restart_needed) msgs.push('⚠ 已修改中位，需重启底盘/Nav2 才会让驱动 neutral_servo_pwm 生效');
+  if((+sc.neutral_servo_pwm||1500)!==1500 && sc.neutral_servo_pwm_type==='unknown'){
+    msgs.push('⚠ 尚未确认驱动参数类型，请点「核对驱动」');
+  }
+  if(sc.tier==='extended'||Math.abs(+sc.offset_pwm||0)>111){
+    msgs.push('⚠ 偏移 >111 µs（非对称超程区，一侧最大舵角受限，建议优先调机械拉杆）');
+  }else if(sc.tier==='warn'||Math.abs(+sc.offset_pwm||0)>50){
+    msgs.push('提示：偏移 >50 µs（4.5°），建议抽空微调舵机拉杆');
+  }
+  if(msgs.length){
+    w.textContent=msgs.join(' ｜ ');
+    w.style.color=(sc.restart_needed||sc.neutral_servo_pwm_type==='unknown'||Math.abs(+sc.offset_pwm||0)>111)?'var(--warn, #e6a23c)':'';
+  }else if(sc.driver_verified&&sc.driver_probe){
+    const p=sc.driver_probe;
+    w.style.color='';
+    w.textContent=`驱动已核对：type=${p.type||'unknown'} · neutral=${p.neutral_servo_pwm ?? sc.neutral_servo_pwm} · scale=${p.navigation_steering_scale ?? '—'}`;
+  }else{
+    w.style.color='';
+    w.textContent='';
+  }
+}
+async function setTrim(source='pwm'){
+  trimLabel(source);
+  const off=_trimOffFromInputs('pwm');
   try{
-    const r=await api('/api/trim?deg='+encodeURIComponent($('#trim').value),{method:'POST'});
-    if(!r.ok) toast(r.msg||'微调设置失败',true);
-    else toast('直行微调 = '+((+r.steer_trim>0?'+':'')+(+r.steer_trim)+'°'+(+r.steer_trim===0?'（回中位）':'')));
+    const r=await api('/api/trim?offset_pwm='+encodeURIComponent(off),{method:'POST'});
+    if(!r.ok){ toast(r.msg||'微调设置失败',true); return; }
+    TRIM_DIRTY=false;
+    if(r.steer_center){
+      STATUS.steer_center=r.steer_center;
+      STATUS.steer_trim=r.steer_trim;
+      syncTrim(STATUS);
+    }
+    toast(`直行中位 = ${(+(r.steer_trim||0)>=0?'+':'')}${(+(r.steer_trim||0)).toFixed(2)}°（PWM ${1500+off}${off===0?'，回中位':''}）`);
   }catch(e){ toast('微调设置失败：'+(e&&e.message),true); }
 }
-function syncTrim(s){
-  if(s.steer_trim===undefined)return;
-  const el=$('#trim');
-  if(el&&document.activeElement!==el){ el.value=s.steer_trim; trimLabel(); }
+async function previewTrim(){
+  const off=_trimOffFromInputs('pwm');
+  try{
+    const r=await api('/api/steer/preview?offset_pwm='+encodeURIComponent(off)+'&sec=1.0',{method:'POST'});
+    if(!r.ok) toast(r.msg||'预览失败',true);
+    else toast(`预览前轮：PWM ${r.pwm ?? (1500+off)}（舵 ${(90-off*0.09).toFixed(1)}°）约 ${(r.sec||1).toFixed(1)}s，未写入配置`);
+  }catch(e){ toast('预览失败：'+(e&&e.message),true); }
 }
-on('#trim','input',trimLabel);
-on('#trim','change',setTrim);
+async function resetTrim(){
+  if($('#trimPwm')) $('#trimPwm').value=0;
+  if($('#trim')) $('#trim').value=0;
+  TRIM_DIRTY=false;
+  await setTrim('pwm');
+}
+async function probeDriverParams(){
+  try{
+    const r=await api('/api/trim/probe_driver',{method:'POST'});
+    if(r.steer_center) STATUS.steer_center=r.steer_center;
+    renderTrimWarn(STATUS.steer_center);
+    toast(r.msg||(r.ok?'驱动已核对':'未能核对驱动参数'), !r.ok);
+    if(typeof refresh==='function') refresh();
+  }catch(e){ toast('核对驱动失败：'+(e&&e.message),true); }
+}
+function syncTrim(s){
+  const sc=s&&s.steer_center;
+  const el=$('#trim'), pel=$('#trimPwm');
+  if(!TRIM_DIRTY && document.activeElement!==el && document.activeElement!==pel){
+    if(sc && sc.offset_pwm!==undefined){
+      if(pel) pel.value=sc.offset_pwm;
+      if(el) el.value=(+sc.deg||0).toFixed(2);
+      trimLabel('pwm');
+    }else if(s && s.steer_trim!==undefined){
+      if(el) el.value=s.steer_trim;
+      trimLabel('deg');
+    }
+  }
+  renderTrimWarn(sc||null);
+  updLabels();
+}
+on('#trim','input',()=>{ TRIM_DIRTY=true; trimLabel('deg'); updLabels(); });
+on('#trim','change',()=>{ setTrim('deg'); });
+on('#trimPwm','input',()=>{ TRIM_DIRTY=true; trimLabel('pwm'); updLabels(); });
+on('#trimPwm','change',()=>{
+  const off=_trimOffFromInputs('pwm');
+  if($('#trimPwm')) $('#trimPwm').value=off;
+  trimLabel('pwm'); updLabels();
+});
 
 /* ---- 直行自测：用户开车，IMU 量偏航速率 ---- */
 function renderDrift(s){
@@ -6141,7 +6266,7 @@ function renderDrift(s){
   t+=`IMU 航向 ${d.imu_yaw===null?'—':d.imu_yaw.toFixed(1)+'°'}`;
   t+=`（数据 ${d.imu_age===null?'—':d.imu_age.toFixed(1)+'s 前'}）　累计 ${d.count} 趟`;
   if(fit.suggest!==undefined && fit.suggest!==null){
-    t+=`　⇒ 拟合建议：直行微调 ${fit.suggest>0?'+':''}${fit.suggest}°`;
+    t+=`　⇒ 拟合建议：直行微调 ${fit.suggest>0?'+':''}${fit.suggest}°`+(fit.suggest_pwm!==undefined?`（PWM ${fit.suggest_pwm}）`:'');
   }else if(fit.msg){
     t+=`　⇒ ${fit.msg}`;
   }else{
@@ -6162,10 +6287,15 @@ function renderDrift(s){
   if(b) b.style.display=(fit.suggest!==undefined&&fit.suggest!==null)?'inline-block':'none';
 }
 async function useDrift(){
-  const s=await api('/api/status'); const sug=((s.drift||{}).fit||{}).suggest;
-  if(sug===undefined||sug===null) return;
-  $('#trim').value=sug; trimLabel(); await setTrim();
-  toast('直行微调已设为 '+(sug>0?'+':'')+sug+'°');
+  const s=await api('/api/status'); const fit=(s.drift||{}).fit||{};
+  const sug=fit.suggest, sugPwm=fit.suggest_pwm, sugOff=fit.suggest_offset_pwm;
+  if((sugPwm===undefined||sugPwm===null) && (sug===undefined||sug===null)) return;
+  if(sugOff!==undefined && sugOff!==null && $('#trimPwm')) $('#trimPwm').value=sugOff;
+  else if(sugPwm!==undefined && sugPwm!==null && $('#trimPwm')) $('#trimPwm').value=(+sugPwm)-1500;
+  if(sug!==undefined && sug!==null && $('#trim')) $('#trim').value=sug;
+  const src=(sugOff!==undefined||sugPwm!==undefined)?'pwm':'deg';
+  trimLabel(src); await setTrim(src);
+  toast('直行微调已设为 '+((sug!==undefined&&sug!==null)?((sug>0?'+':'')+sug+'°'):('PWM '+sugPwm)));
 }
 async function clearDrift(){
   const r=await api('/api/drift/clear',{method:'POST'});
