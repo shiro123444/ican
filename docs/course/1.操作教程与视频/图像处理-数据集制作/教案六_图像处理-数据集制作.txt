@@ -1,0 +1,73 @@
+教案
+授课方式
+实验课■　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+1
+授课题目（教学章、节或主题）：
+图像处理-数据集制作
+一、教学目标
+1、理解摄像头录像、视频抽帧和YOLOv5数据集目录之间的数据链。
+2、掌握record_dataset_video.py的录像参数、按键和保存流程。
+3、掌握video_to_dataset_images.py的视频选择、抽帧间隔和时间划分方法。
+4、能够检查images、labels和dataset.yaml的结构与数量。
+5、能够评价数据清晰度、类别平衡、目标尺度、背景变化和重复程度。
+二、教学重点及难点
+重点：低延迟录像、最新视频选择、固定间隔抽帧、train/val时间划分和目录验收。
+难点：控制相邻帧重复、保证训练集与验证集具有代表性，并理解抽帧完成不等于标签完成。
+三、教学方法：
+实验法、演示法、任务驱动法、数据质量评价法、故障对比法
+四、教学用具：
+1、进迭时空车一台，安装USB摄像头并具备可用的/dev/video20设备。
+2、本地Windows计算机一台，使用MobaXterm连接小车并启用X11。
+3、能够呈现红灯和绿灯状态的交通灯目标。
+4、具有不同距离、角度、光照、遮挡和背景条件的采集场景。
+五、教学过程设计
+活动一：讲解数据制作流程
+1、数据链：USB摄像头 -> MJPG视频 -> 固定间隔抽帧 -> train/val -> images、labels与dataset.yaml。
+2、录像程序只提供最新帧，预览文字画在副本上，不会写入数据视频。
+3、抽帧程序按时间顺序以80%和20%划分train和val，减少相邻帧直接泄漏。
+活动二：检查X11、摄像头和录像参数
+echo $DISPLAY
+ls -l /dev/video20
+sed -n '1,65p' src/racecar/scripts/record_dataset_video.py
+核对摄像头20、640×480、30 FPS、MJPG、AVI、预览开启和自动录像。
+-96520200025
+活动三：录制数据集视频
+-704851974850cd ~/racecar
+python3 src/racecar/scripts/record_dataset_video.py
+演示RECORDING状态、空格暂停/继续、Q或Esc保存退出。采集红绿灯、远近、角度、边缘、遮挡、光照和背景变化。
+ls -lht src/racecar/scripts/video
+
+活动四：配置抽帧参数
+vim src/racecar/scripts/video_to_dataset_images.py
+INPUT_VIDEO = ""
+CLASS_NAMES = ["red_light", "green_light"]
+TRAIN_RATIO = 0.8
+EXTRACT_EVERY_N_FRAMES = 5
+START_TIME_SECONDS = 0.0
+END_TIME_SECONDS = 0.0
+解释空字符串选择最新视频，30 FPS下每5帧抽1张约为每秒6张。
+活动五：抽帧并检查数据集结构
+python3 src/racecar/scripts/video_to_dataset_images.py
+find src/racecar/scripts/dataset -maxdepth 3 -type d | sort
+-38100819785确认图片数量与日志一致，标签目录为空属于未标注阶段的正常结果。
+-736601172845
+活动六：结果分析与课内小结
+分析摄像头端口、X11、视频名不一致、抽帧过密、验证集单一、标签为空和本地路径失效等现象。
+课内小结：先录制覆盖充分的视频，再按合理间隔抽帧，最后从结构、数量和质量三个层面验收。
+六、板书设计
+图像处理-数据集制作
+1、录像：/dev/video20 -> 640×480@30 FPS -> MJPG AVI
+2、控制：启动即录制；空格暂停/继续；Q、Esc保存退出
+3、抽帧：最新视频 -> 每5帧1张 -> train 80% / val 20%
+4、结构：images/train、images/val、labels/train、labels/val、dataset.yaml
+5、验收：清晰度 + 类别 + 尺度 + 背景 + 重复程度
+七、课后作业练习
+1、为什么录像程序只向主线程提供最新画面，而不按顺序缓存所有摄像头帧？
+2、30 FPS视频中，EXTRACT_EVERY_N_FRAMES从5改为10后，图片数量和数据多样性可能怎样变化？
+3、为什么程序按视频时间顺序划分train和val，而不是随机打散大量相邻帧？
+4、为什么抽帧完成并生成dataset.yaml后，还不能直接开始YOLOv5训练？
+5、判断一个抽帧数据集是否合格时，为什么不能只查看图片总数？
+八、教学反思
+本节课与实验文档保持一致。教学中应把操作节奏控制为“录制一段、保存一次、抽帧一次、检查一组结果”，重点观察学生是否采集到具有差异的红绿灯场景，而不是只追求图片总数。应明确区分图片生成和目标框标注，避免学生把空labels目录误认为完整训练数据。

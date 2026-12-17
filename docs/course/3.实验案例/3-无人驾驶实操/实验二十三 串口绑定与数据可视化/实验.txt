@@ -1,0 +1,107 @@
+实验二十三 串口绑定与数据可视化
+实验目的
+1、认识新车上的激光雷达、IMU和底盘控制器三类串口设备。
+2、掌握通过拔插设备确定USB端口号、查询KERNELS属性并修改串口规则文件的方法。
+3、掌握固定串口别名的验证方法，以及雷达、IMU数据在终端和RViz中的查看方法。
+实验内容
+1、记录远程连接所需的用户名和小车IP地址。
+2、认识雷达、IMU和car设备，建立设备与固定串口名称的对应关系。
+3、通过拔插确定临时USB端口号，查询KERNELS属性并修改racecar.rules文件。
+4、重启后验证/dev/laser、/dev/imu和/dev/car，并查看ROS2话题与RViz显示结果。
+实验仪器
+1、用于远程连接和录屏的计算机一台。
+2、进迭时空小车一台，包含激光雷达、IMU和底盘控制器。
+实验原理
+Linux会按照设备发现顺序分配ttyUSB或ttyACM编号。设备重新插拔或启动顺序改变后，编号可能发生变化，因此程序不能长期依赖某个临时编号。
+udev规则可以依据设备所在USB物理端口的KERNELS属性创建稳定的符号链接。本实验将雷达、IMU和底盘控制器分别固定为/dev/laser、/dev/imu和/dev/car。
+串口绑定正确后，驱动节点才能稳定读取硬件数据。雷达和IMU数据可通过ROS2话题在终端中检查，并在RViz中进行可视化；car通过固定串口和底盘驱动节点的启动状态进行验证。
+实验步骤
+步骤一：填写远程连接信息并连接小车
+根据当前新车的实际配置填写用户名和IP地址。不要沿用其他车辆的账号或地址。
+项目
+实际信息
+用户名
+_______________bianbu_____
+小车IP地址
+每个小车的IP不同，根据自己车实际IP填写
+
+输入密码：bianbu并确认进入小车终端后，记录连接成功界面。
+图1  使用用户名和IP地址远程连接成功
+
+步骤二：认识三类串口设备
+确认小车上需要处理以下三类串口设备，并核对各设备的USB连接位置。
+设备
+实验中的固定名称
+用途
+激光雷达
+laser（/dev/laser）
+发布激光扫描数据
+IMU
+imu（/dev/imu）
+发布姿态、角速度和加速度数据
+底盘控制器
+car（/dev/car）
+接收底盘控制指令
+图2  激光雷达、IMU和底盘控制器及其USB连接位置
+雷达：雷达和car都是白色的线，自己顺着实车的线找
+
+IMU：第一张图是IMU的实际安装位置，第二张是IMU的连接端口
+
+car：
+
+步骤三：通过拔插确定USB端口号
+先查看当前串口列表，然后一次只拔插一个设备。每次拔插后重新执行命令，对比新增或消失的端口号，从而确定设备对应关系。
+ll /dev/ttyUSB*
+ll /dev/ttyACM*
+我这里把car拔掉了，然后USB1消失了，说明car是USB1，那IMU就是USB0，雷达固定ACM0
+图3  拔插三类设备前后的USB端口号对比
+
+步骤四：查询每个设备的KERNELS属性
+把命令中的空白部分替换为上一步确认的实际端口号，并分别查询雷达、IMU和car设备。
+udevadm info --attribute-walk --name=/dev/ttyUSB0 --no-pager
+udevadm info --attribute-walk --name=/dev/ttyUSB1 --no-pager
+udevadm info --attribute-walk --name=/dev/ttyACM0 --no-pager
+在输出中找到对应设备区域的第三个looking at的KERNELS值，填入对应传感器配置文件
+
+图4  udevadm输出中KERNELS属性
+
+步骤五：修改串口规则文件
+只修改与laser、imu、car对应规则中的KERNELS值，其他字段保持原文件格式不变。
+文件路径：/etc/udev/rules.d/，双击打开对应文件进行修改
+
+图5  串口号的修改
+
+步骤六：重启并验证固定串口名称
+保存规则文件后刷新配置。
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+执行以下命令。三个固定名称都应存在，并分别指向正确的临时USB端口。
+ll /dev/laser /dev/imu /dev/car
+图6  /dev/laser、/dev/imu和/dev/car的指向结果
+
+步骤七：在终端中验证节点和话题数据
+进入小车工作空间并启动现有建图程序。该命令沿用项目当前运行流程。
+bash ~/racecar/cartographer.sh
+另开终端检查IMU和雷达话题。移动小车或轻微改变姿态时，IMU数据应变化；雷达工作正常时，/scan应持续输出。
+ros2 topic echo /IMU_data
+ros2 topic echo /scan
+car没有用于本实验展示的传感器话题，可通过运行键盘遥控程序，查看舵机和电机是否转动
+ ros2 run racecar racecar_teleop.py
+步骤八：在RViz中完成数据可视化
+在RViz中选择项目实际使用的Fixed Frame，添加LaserScan并选择/scan话题；添加IMU显示并选择/IMU_data话题。确认雷达扫描随环境变化，IMU姿态随车体方向变化。
+图8  RViz中雷达扫描与IMU姿态的可视化结果
+
+实验结果
+雷达数据终端打印
+
+IMU数据终端打印
+
+结果分析
+1、如果固定名称不存在，优先检查racecar.rules中的KERNELS值是否来自当前设备和当前USB接口。
+2、如果固定名称存在但指向设备错误，说明拔插记录或规则对应关系有误，应重新逐个拔插并核对。
+3、如果固定名称正确但话题没有数据，应检查设备供电、串口权限、驱动节点启动状态和终端报错。
+4、如果终端有数据但RViz没有显示，应检查显示类型、话题选择和Fixed Frame设置。
+思考题
+1、为什么不能直接把ttyUSB0长期写在驱动配置中？
+2、设备换到另一个USB物理接口后，为什么可能需要重新查询KERNELS属性？
+3、固定串口名称正确但/scan没有数据时，应按什么顺序排查？

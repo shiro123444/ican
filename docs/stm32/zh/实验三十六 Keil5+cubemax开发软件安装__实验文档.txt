@@ -1,0 +1,26 @@
+实验五十六 配置keil和Cubemx
+实验目的
+安装keil
+安装Cubemx
+简单测试
+实验内容
+安装keil
+安装Cubemx
+简单测试
+实验仪器
+计算机（Windows即可）          一台
+实验原理
+无
+实验步骤
+	安装keil
+双击：
+
+	安装Cubemx
+获取最新版本
+STM32CubeMX - STM32Cube 初始化代码生成器 - 意法半导体STMicroelectronics
+
+安装
+
+安装库
+
+	简单测试

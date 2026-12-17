@@ -1,0 +1,72 @@
+实验十三 修改小车模型配置
+实验目的
+修改机器人模型
+适配传感器参数
+实验内容
+参考实车修改仿真车的尺寸
+修改传感器配置
+实验仪器
+计算机（Windows即可）          一台
+实验原理
+无
+实验步骤
+	修改小车尺寸
+车体尺寸：56*35*23cm；
+模型原始尺寸：
+
+修改参数为：
+
+修改前轮连接位置：
+0.75-0.56=0.19
+0.375-0.342=0.033
+0.28-0.033=0.247
+
+	适配car.sh
+修改ar.launch.py代码为：
+import os
+from pathlib import Path
+import launch
+from launch.actions import SetEnvironmentVariable
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import (DeclareLaunchArgument, GroupAction,
+                            IncludeLaunchDescription, SetEnvironmentVariable)
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch_ros.actions import PushRosNamespace
+import launch_ros.actions
+from launch.conditions import IfCondition
+from launch.conditions import UnlessCondition
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch_ros.actions import Node
+
+def generate_launch_description():
+    # Get the launch directory
+
+    ackermann_gazebo_share_dir = get_package_share_directory('ackermann_gazebo')
+   
+    rviz_dir = os.path.join(get_package_share_directory('racecar'), 'rviz', 'nav2_default_view.rviz')
+
+    rviz_node = Node(
+        package='rviz2',
+        namespace='',
+        executable='rviz2',
+        name='rviz2',
+        arguments=['-d', rviz_dir],
+        output='screen')
+
+    return LaunchDescription([
+
+        
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                os.path.join(ackermann_gazebo_share_dir, 'launch', 'bot.launch.py')
+            )
+        ),
+        rviz_node,
+      
+
+    ])
+
+	适配激光雷达
+修改扫描距离：

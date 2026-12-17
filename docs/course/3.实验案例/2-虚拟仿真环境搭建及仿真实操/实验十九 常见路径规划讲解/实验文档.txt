@@ -1,0 +1,377 @@
+实验十九 常见路径规划算法讲解
+实验目的
+了解ROS2常见全局路径规划算法
+了解ROS2常见局部路径规划算法
+实验内容
+全局路径规划算法
+局部路径规划算法
+实验仪器
+计算机（Windows即可）          一台
+实验原理
+无
+实验步骤
+	全局与局部规划关系
+全局规划（Global Planning）
+定义：全局规划器负责计算从机器人当前位置到目标位置的最优路径。
+功能：提供从起点到终点的全局路径规划。考虑地图中的静态障碍物，避免路径穿过不可通行区域。生成的路径是相对静态的，不会实时更新，但可以根据需要重新规划。
+算法：常见的全局规划算法包括NavFn、SMAC、Theta *等。
+局部规划（Local Planning）
+定义：局部规划器负责根据全局路径和实时传感器数据生成局部轨迹。它通常只考虑机器人前方一定范围内的环境信息，用于实时避障和路径调整。
+功能：根据全局路径和实时传感器数据（如激光雷达等）生成局部可行路径。避免动态障碍物，确保机器人在复杂环境中安全导航。实时调整路径，确保机器人能够灵活应对突发情况。
+算法：常见的局部规划算法包括 DWB（Dynamic Window Approach）、RegulatedPurePursuitController、MPPI等。
+全局与局部规划关系
+全局规划为局部规划提供目标和参考路径：全局规划器计算出从起点到终点的最优路径后，将路径传递给局部规划器。局部规划器以全局路径为基础，结合实时传感器数据生成局部轨迹，确保机器人沿着全局路径前进。
+局部规划对全局规划进行实时调整：局部规划器根据实时传感器数据检测到的动态障碍物，调整局部路径，避免碰撞。如果局部规划器发现全局路径不可行（如前方出现新的障碍物），它会反馈给全局规划器，触发重新规划。相互协作，确保导航的灵活性和安全性：
+全局规划器负责整体路径规划，提供宏观的导航方向。局部规划器负责实时避障和路径调整，确保机器人在复杂环境中能够灵活应对突发情况。两者相辅相成，共同确保机器人能够安全、高效地到达目标位置。
+具体实现在 Nav2 中，全局规划和局部规划分别由不同的服务器实现：全局规划器服务器Planner Server：负责计算全局路径。局部规划器服务器Controller Server：负责生成局部轨迹并控制机器人运动。
+两者通过 ROS2 的动作服务器和消息机制进行通信，确保导航任务的顺利执行。
+	全局路径规划算法
+NavFn
+一种经典的全局路径规划器，广泛应用于 ROS 和 ROS2 的导航系统中。它基于代价地图，使用 Dijkstra 或 A* 算法生成从起点到终点的最优路径。以下是关于 NavFn 规划器的详细介绍，包括其算法原理、参数配置、应用场景以及优缺点分析。
+优点：计算效率高，Dijkstra 和 A* 算法在静态地图中运行效率较高，能够快速生成全局路径。易于配置：提供了丰富的参数，用户可以根据具体需求进行调整。兼容性强：作为 ROS 和 ROS2 的标准全局规划器，与导航框架（如 move_base、Nav2）兼容性良好
+缺点：NavFn 仅基于静态代价地图进行规划，无法实时处理动态障碍物。路径平滑性不足，生成的路径可能较为折线化，需要额外的平滑处理
+参数：
+planner_server:
+  ros__parameters:
+    planner_plugins: ['GridBased']
+    GridBased:
+      plugin: 'nav2_navfn_planner/NavfnPlanner'
+      use_astar: True
+      allow_unknown: True
+      tolerance: 1.0
+use_astar: True ，使用 A* 算法
+use_astar: False，使用 Dijkstra 算法。
+allow_unknown: True，允许路径穿过未知区域。
+tolerance: 1.0，设置目标点的容错距离为 1 米。
+Smac
+该软件包包含优化的模板化 A* 搜索算法，用于为多种类型的机器人平台创建多个基于 A* 的规划器。支持使用实施成本感知 A* 规划器的规划器来制造圆形差动驱动和全向驱动机器人。有三种类型：
+Smac 2D 规划器
+Smac Hybrid-A* 规划器
+Smac State Lattice 规划器
+其中 Hybrid-A* 规划器的插件支持类似汽车 （ackermann） 和有腿的车辆，支持非圆形、任意形状、使用实现 State Lattice 规划器的插件的任何模型车辆（例如 omni、diff、ackermann、legged、custom）。
+以Smac Hybrid-A*参数为例：
+planner_server:
+  ros__parameters:
+    planner_plugins: ["GridBased"]  # 使用的规划器插件
+    use_sim_time: True              # 是否使用仿真时间
+
+    GridBased:
+      plugin: "nav2_smac_planner/SmacPlannerHybrid"  # 使用的规划器插件名称
+      downsample_costmap: false           # 是否对代价地图进行下采样
+      downsampling_factor: 1              # 代价地图的下采样因子（例如在 5cm 分辨率的代价地图上设置为 2，将变为 10cm）
+      allow_unknown: true                 # 是否允许在未知区域中行驶
+      max_iterations: 1000000             # 搜索的最大总迭代次数（在路径不可达时设置为 -1 可以禁用）
+      max_planning_time: 5.0              # 规划和路径平滑的最大时间（单位：秒）
+      motion_model_for_search: "DUBIN"    # 搜索时使用的运动模型（Hybrid-A* Dubin 或 Reeds-Shepp）
+      angle_quantization_bins: 72         # 搜索时的角度量化分箱数量
+      analytic_expansion_ratio: 3.5       # 在搜索过程中尝试分析扩展的比率（用于最终接近目标）
+      analytic_expansion_max_length: 3.0  # 对于 Hybrid/Lattice 节点：分析扩展的最大长度（防止不安全的捷径）
+      minimum_turning_radius: 0.40        # 路径/车辆的最小转弯半径（单位：米）
+      reverse_penalty: 2.0                # 如果运动为倒车，则应用的惩罚因子（必须 >= 1）
+      change_penalty: 0.0                 # 如果运动方向改变（左转到右转），则应用的惩罚因子（必须 >= 0）
+      non_straight_penalty: 1.2           # 如果运动为非直线，则应用的惩罚因子（必须 >= 1）
+      cost_penalty: 2.0                   # 在将障碍物地图动态规划距离扩展启发式函数添加到障碍物地图时应用的惩罚因子。这会引导机器人更多地靠近通道中心。合理值范围为 1.3 - 3.5。
+      retrospective_penalty: 0.015        # 回溯惩罚因子
+      lookup_table_size: 20.0             # Dubin/Reeds-Sheep 距离窗口缓存的大小（单位：米）
+      cache_obstacle_heuristic: false     # 是否在后续重新规划相同目标位置时缓存障碍物地图动态规划距离扩展启发式函数。如果代价地图基本静态，可以显著提高重新规划性能（40 倍）。
+      smooth_path: True                   # 如果为 true，则对路径进行简单的快速平滑后处理
+
+      smoother:  # 平滑器参数
+        max_iterations: 1000              # 最大迭代次数
+        w_smooth: 0.3                     # 平滑权重
+        w_data: 0.2                       # 数据权重
+        tolerance: 1e-10                  # 容忍度
+        do_refinement: true               # 是否进行细化
+downsample_costmap：是否对代价地图进行下采样，以减少计算量。 
+downsampling_factor：下采样因子，用于调整代价地图的分辨率。 
+allow_unknown：是否允许路径穿过未知区域。
+max_iterations：搜索的最大迭代次数，防止搜索过程无限循环。 
+max_planning_time：规划和路径平滑的最大时间限制。 
+motion_model_for_search：搜索时使用的运动模型，例如 Dubin 
+angle_quantization_bins：角度量化分箱数量，用于离散化角度。 
+analytic_expansion_ratio：在搜索过程中尝试分析扩展的比率。 
+analytic_expansion_max_length：分析扩展的最大长度，防止不安全的捷径。 
+minimum_turning_radius：车辆的最小转弯半径。
+ reverse_penalty：倒车惩罚因子。
+change_penalty：方向改变惩罚因子。
+non_straight_penalty：非直线运动惩罚因子。 
+cost_penalty：障碍物区域的惩罚因子。
+retrospective_penalty：回溯惩罚因子。 
+lookup_table_size：距离窗口缓存的大小。 
+cache_obstacle_heuristic：是否缓存障碍物地图的启发式函数。 
+smooth_path：是否对路径进行平滑处理。 
+smoother：平滑器的参数，用于调整路径平滑的效果。
+Theta Star
+Theta*（Theta Star）规划器是一种高效的路径规划算法，它是 A* 算法的一种改进版本，能够在网格地图上生成更平滑的路径。Theta* 规划器特别适用于需要在复杂环境中快速找到近似最优路径的场景，可以规划任意角度的路径。
+参数：
+planner_server:
+  ros__parameters:
+    planner_plugins: ["GridBased"]
+    use_sim_time: True
+
+    GridBased:
+      plugin: "nav2_theta_star_planner/ThetaStarPlanner"  # 使用 Theta* 规划器插件
+      allow_unknown: true
+      max_iterations: 1000000
+      max_planning_time: 5.0
+      motion_model: "THETA_STAR"  # 设置运动模型为 Theta*
+      heuristic: "EUCLIDEAN"      # 使用欧几里得距离作为启发式函数
+      weight: 1.0                 # 启发式函数的权重
+      resolution: 0.05            # 代价地图的分辨率（单位：米）
+      inflation_radius: 0.1       # 障碍物的膨胀半径（单位：米）
+	局部路径规划算法
+DWB
+DWB的核心思想是通过动态窗口（Dynamic Window）来约束机器人的速度和加速度，确保生成的轨迹既符合机器人的动力学特性，又能避开障碍物。
+参数：
+ccontroller_server:
+  ros__parameters:
+    use_sim_time: True  # 是否使用仿真时间
+    controller_frequency: 20.0  # 控制器的更新频率（单位：Hz）
+    min_x_velocity_threshold: 0.001  # 线速度（x方向）的最小阈值
+    min_y_velocity_threshold: 0.5  # 线速度（y方向）的最小阈值
+    min_theta_velocity_threshold: 0.001  # 角速度（旋转速度）的最小阈值
+    progress_checker_plugins: ["progress_checker"]  # 定义用于检查导航进度的插件
+    goal_checker_plugins: ["goal_checker"]  # 定义用于检查是否到达目标的插件
+    controller_plugins: ["FollowPath"]  # 定义用于控制机器人运动的插件
+
+    progress_checker:  # 进度检查器的配置
+      plugin: "nav2_controller::SimpleProgressChecker"  # 使用的插件类型
+      required_movement_radius: 0.5  # 机器人在导航过程中必须移动的最小距离（单位：米）
+      movement_time_allowance: 10.0  # 允许机器人停滞的最大时间（单位：秒）
+
+    goal_checker:  # 目标检查器的配置
+      plugin: "nav2_controller::SimpleGoalChecker"  # 使用的插件类型
+      xy_goal_tolerance: 0.25  # 到达目标位置的容忍距离（单位：米）
+      yaw_goal_tolerance: 0.25  # 到达目标方向的容忍角度（单位：弧度）
+      stateful: True  # 是否启用状态保持功能
+
+    FollowPath:  # DWB控制器的配置
+      plugin: "dwb_core::DWBLocalPlanner"  # 使用的插件类型
+      debug_trajectory_details: True  # 是否输出轨迹的调试信息
+      min_vel_x: 0.0  # 最小线速度（x方向）
+      min_vel_y: 0.0  # 最小线速度（y方向）
+      max_vel_x: 0.26  # 最大线速度（x方向）
+      max_vel_y: 0.0  # 最大线速度（y方向）
+      max_vel_theta: 1.0  # 最大角速度
+      min_speed_xy: 0.0  # 最小速度（x方向）
+      max_speed_xy: 0.26  # 最大速度（x方向）
+      min_speed_theta: 0.0  # 最小速度（旋转方向）
+      acc_lim_x: 2.5  # 最大加速度（x方向）
+      acc_lim_y: 0.0  # 最大加速度（y方向）
+      acc_lim_theta: 3.2  # 最大加速度（旋转方向）
+      decel_lim_x: -2.5  # 最大减速度（x方向）
+      decel_lim_y: 0.0  # 最大减速度（y方向）
+      decel_lim_theta: -3.2  # 最大减速度（旋转方向）
+      vx_samples: 20  # 线速度采样点数量
+      vy_samples: 5  # 角速度采样点数量
+      vtheta_samples: 20  # 旋转速度采样点数量
+      sim_time: 1.7  # 轨迹预测的时间长度（单位：秒）
+      linear_granularity: 0.05  # 线速度的采样粒度
+      angular_granularity: 0.025  # 角速度的采样粒度
+      transform_tolerance: 0.2  # 变换容忍时间（单位：秒）
+      xy_goal_tolerance: 0.25  # 到达目标位置的容忍距离（单位：米）
+      trans_stopped_velocity: 0.25  # 停止速度的阈值（单位：米/秒）
+      short_circuit_trajectory_evaluation: True  # 是否提前终止轨迹评估
+      limit_vel_cmd_in_traj: False  # 是否限制速度命令在轨迹内
+      stateful: True  # 是否启用状态保持功能
+      critics: ["RotateToGoal", "Oscillation", "BaseObstacle", "GoalAlign", "PathAlign", "PathDist", "GoalDist"]  # 评估函数的权重
+      BaseObstacle.scale: 0.02  # 障碍物评估的权重
+      PathAlign.scale: 32.0  # 路径对齐评估的权重
+      GoalAlign.scale: 24.0  # 目标对齐评估的权重
+      PathAlign.forward_point_distance: 0.1  # 路径对齐评估的前视点距离
+      GoalAlign.forward_point_distance: 0.1  # 目标对齐评估的前视点距离
+      PathDist.scale: 32.0  # 路径距离评估的权重
+      GoalDist.scale: 24.0  # 目标距离评估的权重
+      RotateToGoal.scale: 32.0  # 旋转到目标评估的权重
+      RotateToGoal.slowing_factor: 5.0  # 旋转到目标时的减速因子
+      RotateToGoal.lookahead_time: -1.0  # 旋转到目标时的前视时间（单位：秒，负值表示禁用）
+通用参数：控制仿真时间、更新频率、速度阈值等。
+进度检查器：用于检测机器人是否停滞不前。
+目标检查器：用于判断机器人是否到达目标位置。
+DWB控制器：用于实时生成轨迹并控制机器人运动。
+评估函数权重：用于调整轨迹评估的优先级，例如路径对齐、目标对齐、障碍物距离等。
+纯追踪规划器（RegulatedPurePursuitController）
+受监管的纯追踪控制器在纯追踪控制器上实现了一种变化，这种变化专门针对服务/工业机器人的需求。它通过路径的曲率来调节线性速度，以帮助减少盲角周围高速的过冲，从而使操作更加安全。它也比任何其他目前可用的纯粹追求的变化更好地遵循路径。它还具有在靠近其他障碍物时减速的启发式方法，这样当附近潜在的碰撞时，你可以自动减速机器人。它还实现了通过速度来缩放的自适应超前点特征，以在更大的平移速度范围内实现更稳定的行为。
+参数：
+controller_server:
+  ros__parameters:
+    use_sim_time: True  # 是否使用仿真时间
+    controller_frequency: 20.0  # 控制器的更新频率（单位：Hz）
+    min_x_velocity_threshold: 0.001  # 线速度（x方向）的最小阈值
+    min_y_velocity_threshold: 0.5  # 线速度（y方向）的最小阈值
+    min_theta_velocity_threshold: 0.001  # 角速度（旋转速度）的最小阈值
+    progress_checker_plugin: "progress_checker"  # 进度检查器插件名称
+    goal_checker_plugin: "goal_checker"  # 目标检查器插件名称
+    controller_plugins: ["FollowPath"]  # 控制器插件名称
+
+    progress_checker:  # 进度检查器配置
+      plugin: "nav2_controller::SimpleProgressChecker"  # 使用的插件类型
+      required_movement_radius: 0.5  # 机器人在导航过程中必须移动的最小距离（单位：米）
+      movement_time_allowance: 10.0  # 允许机器人停滞的最大时间（单位：秒）
+
+    goal_checker:  # 目标检查器配置
+      plugin: "nav2_controller::SimpleGoalChecker"  # 使用的插件类型
+      xy_goal_tolerance: 0.25  # 到达目标位置的容忍距离（单位：米）
+      yaw_goal_tolerance: 0.25  # 到达目标方向的容忍角度（单位：弧度）
+      stateful: True  # 是否启用状态保持功能
+
+    FollowPath:  # 控制器插件配置
+      plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"  # 使用的插件类型
+      desired_linear_vel: 0.5  # 期望的线速度（单位：米/秒）
+      lookahead_dist: 0.6  # 前视距离（单位：米）
+      min_lookahead_dist: 0.3  # 最小前视距离（单位：米）
+      max_lookahead_dist: 0.9  # 最大前视距离（单位：米）
+      lookahead_time: 1.5  # 前视时间（单位：秒）
+      rotate_to_heading_angular_vel: 1.8  # 旋转到目标方向时的最大角速度（单位：弧度/秒）
+      transform_tolerance: 0.1  # 变换容忍时间（单位：秒）
+      use_velocity_scaled_lookahead_dist: false  # 是否根据速度缩放前视距离
+      min_approach_linear_velocity: 0.05  # 接近目标时的最小线速度（单位：米/秒）
+      max_allowed_time_to_collision_up_to_carrot: 1.0  # 允许的最大碰撞时间（单位：秒）
+      use_regulated_linear_velocity_scaling: true  # 是否使用调节的线速度缩放
+      use_cost_regulated_linear_velocity_scaling: false  # 是否使用代价调节的线速度缩放
+      regulated_linear_scaling_min_radius: 0.9  # 调节线速度缩放的最小半径（单位：米）
+      regulated_linear_scaling_min_speed: 0.25  # 调节线速度缩放的最小速度（单位：米/秒）
+      use_rotate_to_heading: true  # 是否在到达目标前旋转到目标方向
+      allow_reversing: false  # 是否允许机器人倒车
+      rotate_to_heading_min_angle: 0.785  # 旋转到目标方向的最小角度（单位：弧度）
+      max_angular_accel: 3.2  # 最大角加速度（单位：弧度/秒²）
+desired_linear_vel：期望的线速度，决定了机器人在路径上的移动速度。
+lookahead_dist：前视距离，决定了机器人在路径上“看”多远。
+rotate_to_heading_angular_vel：旋转到目标方向时的最大角速度。
+use_velocity_scaled_lookahead_dist：是否根据速度动态调整前视距离。
+use_regulated_linear_velocity_scaling：是否根据路径曲率调节线速度。
+use_rotate_to_heading：是否在到达目标前先旋转到目标方向。
+allow_reversing：是否允许机器人倒车。
+rotate_to_heading_min_angle：旋转到目标方向的最小角度。
+max_angular_accel：最大角加速度，限制机器人的旋转速度变化。
+模型预测路径积分控制器（Model Predictive Path Integral Controller）
+MPPI 控制器实现了 HYPERLINK "https://ieeexplore.ieee.org/document/7487277" 一个模型预测路径积分控制器。 新的 Nav2 MPPI 控制器是一种预测控制器 TEB 和纯路径跟踪 MPC 控制器的继任者。它使用基于采样的方法来选择最佳轨迹，并在连续迭代之间进行优化。它包含基于插件的目标函数，用于自定义和扩展各种行为和行为属性。
+它目前适用于 Differential、Omnidirectional 和 Ackermann 机器人。 该控制器经测量为在中等英特尔处理器（第 5 代 i4）上以 + Hz 运行。
+MPPI 算法是一种 MPC 变体，它使用迭代方法为机器人找到控制速度。使用前一个时间步的最佳控制解和机器人的当前状态，应用一组来自高斯分布的随机采样扰动。这些噪声控制经过正向仿真，以在机器人的运动模型中生成一组轨迹。 接下来，使用一组基于插件的 critic 函数对这些轨迹进行评分，以找到批次中的最佳轨迹。输出分数用于设置具有 soft max 函数的最佳控件。 然后，此过程将重复多次，并返回一个收敛的解决方案。然后，此解决方案将用作下一个时间步长初始控制的基础。
+这项工作的一个强大结果是能够利用不需要凸或可微分的目标函数，从而为设计人员的行为提供更大的灵活性。
+参数：
+controller_server:
+  ros__parameters:
+    controller_frequency: 30.0  # 控制器的更新频率（单位：Hz），决定了控制器每秒运行的次数
+
+    FollowPath:  # MPPI控制器的配置
+      plugin: "nav2_mppi_controller::MPPIController"  # 使用的插件类型，MPPI（Model Predictive Path Integral）控制器
+      time_steps: 56  # 模型预测的时间步数
+      model_dt: 0.05  # 模型的时间步长（单位：秒）
+      batch_size: 2000  # 每次采样的轨迹数量
+      vx_std: 0.2  # 线速度（x方向）的标准差，用于噪声采样
+      vy_std: 0.2  # 线速度（y方向）的标准差，用于噪声采样
+      wz_std: 0.4  # 角速度（z方向）的标准差，用于噪声采样
+      vx_max: 0.5  # 最大线速度（x方向）
+      vx_min: -0.35  # 最小线速度（x方向）
+      vy_max: 0.5  # 最大线速度（y方向）
+      wz_max: 1.9  # 最大角速度（z方向）
+      ax_max: 3.0  # 最大加速度（x方向）
+      ax_min: -3.0  # 最小加速度（x方向）
+      ay_min: -3.0  # 最小加速度（y方向）
+      ay_max: 3.0  # 最大加速度（y方向）
+      az_max: 3.5  # 最大加速度（z方向）
+      iteration_count: 1  # 每次优化的迭代次数
+      prune_distance: 1.7  # 轨迹修剪距离，用于优化计算
+      transform_tolerance: 0.1  # 变换容忍时间（单位：秒）
+      temperature: 0.3  # 控制采样分布的温度参数
+      gamma: 0.015  # 用于控制轨迹优化的折扣因子
+      motion_model: "DiffDrive"  # 使用的动力学模型，这里为差分驱动模型
+      visualize: false  # 是否可视化控制器的内部状态
+      reset_period: 1.0  # 重置周期（仅在Humble版本中有效）
+      regenerate_noises: false  # 是否重新生成噪声样本
+
+      TrajectoryVisualizer:  # 轨迹可视化参数
+        trajectory_step: 5  # 轨迹可视化的时间步间隔
+        time_step: 3  # 轨迹可视化的时间间隔
+
+      AckermannConstraints:  # 针对阿克曼转向模型的约束
+        min_turning_r: 0.2  # 最小转弯半径
+
+      critics:  # 评估函数列表，用于评估轨迹的优劣
+        [
+          "ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic",
+          "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"
+        ]
+
+      ConstraintCritic:  # 约束评估函数
+        enabled: true  # 是否启用
+        cost_power: 1  # 成本权重的幂次
+        cost_weight: 4.0  # 成本权重
+
+      GoalCritic:  # 目标评估函数
+        enabled: true  # 是否启用
+        cost_power: 1  # 成本权重的幂次
+        cost_weight: 5.0  # 成本权重
+        threshold_to_consider: 1.4  # 考虑目标的阈值距离
+
+      GoalAngleCritic:  # 目标角度评估函数
+        enabled: true  # 是否启用
+        cost_power: 1  # 成本权重的幂次
+        cost_weight: 3.0  # 成本权重
+        threshold_to_consider: 0.5  # 考虑目标角度的阈值
+
+      PreferForwardCritic:  # 前进偏好评估函数
+        enabled: true  # 是否启用
+        cost_power: 1  # 成本权重的幂次
+        cost_weight: 5.0  # 成本权重
+        threshold_to_consider: 0.5  # 考虑前进偏好的阈值
+
+      # ObstaclesCritic:  # 障碍物评估函数（被注释掉）
+      #   enabled: true  # 是否启用
+      #   cost_power: 1  # 成本权重的幂次
+      #   repulsion_weight: 1.5  # 排斥权重
+      #   critical_weight: 20.0  # 临界权重
+      #   consider_footprint: false  # 是否考虑机器人的足迹
+      #   collision_cost: 10000.0  # 碰撞成本
+      #   collision_margin_distance: 0.1  # 碰撞边缘距离
+      #   near_goal_distance: 0.5  # 接近目标的距离
+      #   inflation_radius: 0.55  # 障碍物膨胀半径（仅在Humble版本中有效）
+      #   cost_scaling_factor: 10.0  # 成本缩放因子（仅在Humble版本中有效）
+
+      CostCritic:  # 成本评估函数
+        enabled: true  # 是否启用
+        cost_power: 1  # 成本权重的幂次
+        cost_weight: 3.81  # 成本权重
+        critical_cost: 300.0  # 临界成本
+        consider_footprint: true  # 是否考虑机器人的足迹
+        collision_cost: 1000000.0  # 碰撞成本
+        near_goal_distance: 1.0  # 接近目标的距离
+        trajectory_point_step: 2  # 轨迹点的步长
+
+      PathAlignCritic:  # 路径对齐评估函数
+        enabled: true  # 是否启用
+        cost_power: 1  # 成本权重的幂次
+        cost_weight: 14.0  # 成本权重
+        max_path_occupancy_ratio: 0.05  # 最大路径占用比例
+        trajectory_point_step: 4  # 轨迹点的步长
+        threshold_to_consider: 0.5  # 考虑路径对齐的阈值
+        offset_from_furthest: 20  # 从最远点的偏移量
+        use_path_orientations: false  # 是否使用路径的方向信息
+
+      PathFollowCritic:  # 路径跟随评估函数
+        enabled: true  # 是否启用
+        cost_power: 1  # 成本权重的幂次
+        cost_weight: 5.0  # 成本权重
+        offset_from_furthest: 5  # 从最远点的偏移量
+        threshold_to_consider: 1.4  # 考虑路径跟随的阈值
+
+      PathAngleCritic:  # 路径角度评估函数
+        enabled: true  # 是否启用
+        cost_power: 1  # 成本权重的幂次
+        cost_weight: 2.0  # 成本权重
+        offset_from_furthest: 4  # 从最远点的偏移量
+        threshold_to_consider: 0.5  # 考虑路径角度的阈值
+        max_angle_to_furthest: 1.0  # 最大角度到最远点
+        mode: 0  # 模式选择
+
+      # VelocityDeadbandCritic:  # 速度死区评估函数（被注释掉）
+      #   enabled: true  # 是否启用
+      #   cost_power: 1  # 成本权重的幂次
+      #   cost_weight: 35.0  # 成本权重
+      #   deadband_velocities: [0.05, 0.05, 0.05]  # 死区速度
+
+      # TwirlingCritic:  # 旋转评估函数（被注释掉）
+      #   enabled: true  # 是否启用
+      #   twirling_cost_power: 1  # 旋转成本权重的幂次
+      #   twirling_cost_weight: 10.0  # 旋转成本权重

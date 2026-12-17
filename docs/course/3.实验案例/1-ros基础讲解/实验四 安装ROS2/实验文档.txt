@@ -1,0 +1,54 @@
+实验四 配置ROS2环境
+实验目的
+安装ROS2 Humble。
+简单测试。
+实验内容
+介绍ROS系统；
+配置ROS环境；
+测试ROS程序包的创建、编译。
+实验仪器
+计算机（Windows即可）          一台
+实验原理
+无。
+实验步骤
+	介绍ROS2系统
+ROS2（Robot Operating System 2）是一种用于机器人应用开发的中间件，提供了硬件抽象、设备驱动、库、可视化工具、消息传递和包管理等功能。与ROS1相比，ROS2在实时性、多机器人通信、跨平台支持等方面进行了改进和优化。
+主要特点：分层架构：包括硬件抽象层、通信中间件层和应用层，方便开发者在不同层次上进行开发。DDS（Data Distribution Service）通信：采用DDS作为默认通信机制，支持实时、可靠的消息传递，适用于多机器人系统和分布式应用。
+跨平台支持：支持多种操作系统，如Linux、Windows和macOS，便于在不同平台上开发和部署机器人应用。
+模块化设计：通过工作空间和包的概念，将不同的功能模块化，方便管理和复用。应用场景：ROS2广泛应用于机器人研究、教育、工业自动化、智能交通等领域，如自主移动机器人、无人机控制、机器人仿真等
+	安装ROS2环境
+安装: 
+鱼香ROS：wget http://fishros.com/install -O fishros && . fishros
+
+	简单测试
+使用小乌龟测试
+1.打开两个终端
+2.终端1中输入指令：ros2 run turtlesim turtlesim_node，执行完毕，会启动一个绘有小乌龟的窗口；
+
+终端2中输入指令：ros2 run turtlesim turtle_teleop_key，执行完毕，可以在此终端中通过键盘控制乌龟运动。
+
+注意：鼠标需要停留在第二个终端输入界面，按键为键盘中上下左右箭头即可控制。
+		 功能包的创建和编译
+创建工作空间
+mkdir -p racecar/src
+编译
+colcon build
+
+进入src目录下：cd src
+创建功能包
+ros2 pkg create test1 --build-type ament_cmake --dependencies rclcpp --node-name test1
+
+执行后在src目录下将生成一个名为test的目录，然后进入test/src目录，该目录下有一test.cpp文件。
+
+接下来进行简单执行：
+回到工作空间下：~/racecar/src$ cd ..
+刷新临时环境变量：~/racecar$ source ./install/setup.bash
+执行代码：~/racecar$ ros2 run test1 test1
+		添加工作空间到系统环境变量
+首先打开隐藏文件显示
+
+然后双击.bashrc，在最后添加并保存：
+source ~/racecar/install/setup.bash
+
+再打开一个终端，便可以直接运行：~/racecar$ ros2 run test1 test1
+结果如下：

@@ -1,0 +1,60 @@
+实验三十九 MUSE Pi Pro 系统镜像烧录与验证
+实验目的
+1、了解 MUSE Pi Pro 镜像烧录的基本流程及 Titan Flasher 的作用。
+2、掌握 MUSE Pi Pro 进入 FDL 刷机模式的方法。
+3、学会使用 Titan Flasher 将已备份的 ZIP 镜像烧录到新开发板。
+4、掌握烧录完成后的网络、SSH、系统分区及车辆程序验证方法。
+实验内容
+1、理论讲解：Titan Flasher 刷机流程、FDL 模式、镜像分区写入及首次启动扩容原理。
+2、实操任务：
+（1）准备 Titan Flasher、镜像 ZIP 文件和 Type-C 数据线；
+（2）使 MUSE Pi Pro 进入 FDL 刷机模式并扫描设备；
+（3）选择镜像 ZIP 文件并执行烧录；
+（4）烧录完成后启动新板并连接网络；
+（5）通过 SSH 登录新板，验证车辆程序。
+实验仪器
+1、MUSE Pi Pro 新开发板一块。
+2、Windows 计算机一台，安装 Titan Flasher 刷机工具。
+3、已备份完成的系统镜像 ZIP、Type-C 数据线及可用的局域网或手机热点。
+实验原理
+1、Titan Flasher 根据刷机包中的 fastboot.yaml 和分区配置文件，将 FSBL、OpenSBI、U-Boot、bootfs、rootfs 等内容写入开发板对应存储区域。
+2、MUSE Pi Pro 进入 FDL 模式后，计算机可通过 USB 与开发板的底层刷机接口通信，从而完成系统镜像写入。
+3、镜像 ZIP 文件无需解压，可直接由 Titan Flasher 读取并烧录。烧录过程中不可断电或拔出数据线。
+实验步骤
+1、准备刷机工具与镜像文件
+在 Windows 计算机上安装并打开 Titan Flasher。将备份课程生成的镜像 ZIP 下载到本地计算机，例如：
+RaceCar-MUSEPiPro-Bianbu2.2-v1.0.zip
+确认镜像文件完整，刷机时直接选择 ZIP 文件，不需要解压。
+建议使用支持数据传输的 Type-C 数据线，并关闭可能占用刷机设备的其他工具。
+
+确认 Titan Flasher 能正常启动后，再连接待烧录的新开发板。
+
+2、进入 FDL 刷机模式并扫描设备
+使用 Type-C 数据线连接计算机与 MUSE Pi Pro 的刷机接口。
+（1）按住开发板上的 FDL 按键不松开；
+（2）短按一次 RST 复位按键；
+（3）松开 FDL 按键；
+（4）在 Titan Flasher 中扫描设备，确认能够识别开发板。
+
+3、选择系统镜像
+在 Titan Flasher 的单机烧录界面中选择本次需要烧录的镜像 ZIP 文件。
+示例镜像：RaceCar-MUSEPiPro-Bianbu2.2-v1.0.zip
+确认设备已连接、镜像路径正确，并再次确认所选文件为 MUSE Pi Pro 对应版本。
+镜像 ZIP 不需要提前解压，也不要手动修改压缩包内部文件。
+准备完成后进入下一步烧录操作。
+
+4、开始烧录镜像
+点击“开始烧录”后，Titan Flasher 会自动写入启动文件、bootfs 和 rootfs 等内容。
+烧录过程中保持开发板稳定供电，不要拔出 Type-C 数据线，不要关闭 Titan Flasher。
+等待进度完成并显示烧录成功。镜像较大时烧录需要一定时间。
+若烧录失败，应先检查数据线、FDL 模式、镜像完整性和设备连接状态，再重新执行烧录。
+
+5、启动新开发板
+烧录成功后，使开发板重新启动。首次启动建议等待 2～5 分钟，系统可能需要执行 rootfs 自动扩容及网络服务初始化。
+6、查找新开发板 IP 地址
+若镜像中已经保存 Wi-Fi 配置，新板会自动连接原有热点。可在手机热点的已连接设备列表查看。
+7、SSH 登录并验证系统
+第一次不知道IP，使用：ssh bianbu@bianbu.local连接小车，连接成功后再查询IP
+
+8、常见问题处理
+扫描不到设备：检查 Type-C 数据线，并重新执行“按住 FDL → 短按 RST → 松开 FDL”

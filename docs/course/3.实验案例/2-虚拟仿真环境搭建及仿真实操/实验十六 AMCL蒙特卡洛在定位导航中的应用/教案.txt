@@ -1,0 +1,182 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+1
+授课题目（教学章、节或主题）：
+AMCL蒙特卡洛定位
+一、教学目标：
+适配实车的nav.sh
+掌握AMCL的概念，简单调试
+二、教学重点及难点
+重点：适配实车的nav.sh，了解AMCl定位结果
+难点：学会里程计与AMCL关系及相关参数
+三、教学方法：
+实验法、启发式教学
+教学用具：
+计算机
+五、教学过程设计
+活动一：适配实车nav.sh到仿真环境
+启用仿真时间：
+
+找不到地图yaml文件报错：
+
+Run_nav.launch.py修改为：
+
+即可解决：
+
+活动二：演示AMCl定位结果
+AMCL是一种基于粒子滤波的机器人定位算法，用于在已知地图中估计机器人的位置和姿态。绿色是粒子预测值，看起来夸张是因为做放大处理了，要不不明显，即Amcl Particle swarm。
+它通过以下步骤实现：
+粒子初始化
+ 在地图中随机生成一组粒子（或根据初始估计值生成高斯分布的粒子）。 每个粒子代表机器人可能的位姿。
+粒子运动预测
+根据机器人的运动模型（如里程计数据），更新每个粒子的位置。 这一步模拟了机器人在地图中的运动。
+粒子权重计算
+使用传感器数据（如激光雷达）计算每个粒子的权重。粒子的权重反映了其与真实环境的匹配程度。例如，通过比较粒子的激光扫描数据与地图中的障碍物分布，计算匹配度。
+重采样
+根据粒子的权重，重新采样粒子集合。 权重高的粒子被保留或复制，权重低的粒子被丢弃。 这一步确保了粒子集合的质量，避免了粒子匮乏问题。
+输出最佳估计
+从所有粒子中计算出最佳的位姿估计（通常取权重最高的粒子或所有粒子的加权平均）。
+
+红色箭头为PoseWithCovariance，表示表示机器人在空间中的位姿（位置和姿态）以及其不确定性（协方差）
+活动三：里程计与AMCL关系
+在ROS2中，odom_frame_id和odom_combined话题通常用于表示机器人的里程计信息，而AMCL（Adaptive Monte Carlo Localization）则用于在已知地图中估计机器人的位置和姿态。它们的作用和用途是互补的，以下是它们之间的关系和AMCL的作用：
+里程计（odom_combined）
+里程计提供了机器人相对于初始位置的运动估计。它通常是基于轮子编码器或IMU（惯性测量单元）等传感器的数据计算得到的。
+odom_combined话题：这个话题可能是一个融合了多个传感器数据的里程计信息。它提供了机器人在局部坐标系（odom）中的位置和姿态变化。
+odom_frame_id：odom_combined话题的数据通常与odom_combined这个TF（坐标变换）框架相关联。TF框架用于描述机器人在局部坐标系中的位置和姿态。
+1.AMCL的作用
+AMCL的主要作用是利用传感器数据（如激光雷达）和已知地图，对机器人在全局坐标系（map）中的位置和姿态进行估计。它通过以下方式实现：
+（1）纠正里程计误差
+里程计误差：里程计数据通常会存在累积误差，例如轮子打滑、传感器噪声等，导致机器人位置估计不准确。AMCL通过激光雷达数据与地图的匹配，纠正里程计的累积误差，提供更准确的全局位置估计。
+（2）提供全局定位
+里程计的局限性：里程计只能提供相对运动信息，无法提供全局位置信息。
+AMCL通过粒子滤波算法，结合激光雷达数据和地图，估计机器人在全局坐标系（map）中的位置和姿态。
+（3）发布map到odom的变换
+进行TF变换：AMCL会发布从map到odom的TF变换，将里程计数据与全局地图对齐。其中tf_broadcast参数控制是否发布这个变换。如果设置为true，会发布map到odom的TF变换，使得其他节点可以使用全局坐标系。
+2.AMCL与里程计的关系
+AMCL需要订阅里程计数据（如odom_combined话题），以获取机器人的运动信息。输出机器人在全局坐标系（map）中的估计位姿（amcl_pose），并发布从map到odom的TF变换。
+3.示例
+假设你有一个阿克曼底盘的机器人，其里程计数据发布在odom_combined话题上，AMCL的配置如下：
+odom_frame_id: "odom_combined"
+global_frame_id: "map"
+里程计数据：odom_combined话题提供了机器人在局部坐标系（odom_combined）中的位置和姿态变化。
+AMCL的作用：
+订阅odom_combined：AMCL通过订阅odom_combined话题，获取机器人的运动信息。结合激光雷达数据：AMCL使用激光雷达数据与地图进行匹配，纠正里程计误差。输出全局位置：AMCL输出机器人在全局坐标系（map）中的估计位姿（amcl_pose）。发布TF变换：AMCL发布从map到odom_combined的TF变换，使得其他节点可以使用全局坐标系。
+4.总结
+里程计相对于车起始点，AMCL是相对于全局坐标系（map）下。
+
+AMCL的作用是弥补里程计的不足，提供更准确的全局定位信息，从而支持机器人的导航和路径规划。
+
+活动四：相关参数讲解
+1.话题与坐标系
+雷达话题：
+scan_topic: /scan  
+坐标系：
+odom_frame_id: "odom_combined"
+global_frame_id: "map"
+base_frame_id: "base_footprint"
+2.插件模型选择
+阿克曼底盘（Ackermann steering）是一种常见的车辆转向机制，通常用于汽车和一些移动机器人。由于其运动学特性与差分驱动（differential drive）有所不同，但暂时没找到更合适的模型，所以这里选择差分驱动模型：
+robot_model_type: "nav2_amcl::DifferentialMotionModel"
+对于激光雷达模型，阿克曼底盘的运动可能导致激光雷达数据的变化更加复杂，因此建议使用  likelihood_field  模型，它在处理复杂环境时表现较好：
+laser_model_type: "likelihood_field"
+激光雷达范围：
+laser_max_range: 100.0
+laser_min_range: 0.1
+障碍物膨胀距离：
+laser_likelihood_max_dist: 2.0
+3.更新频率
+阿克曼底盘的运动通常涉及较大的平移和旋转运动，因此可以适当调整更新频率参数，以确保AMCL能够及时更新机器人的位置：
+update_min_d: 0.1  # 平移运动大于0.1米时更新
+update_min_a: 0.1  # 旋转运动大于0.1弧度时更新
+4.重采样间隔
+重采样间隔决定了粒子滤波器的更新频率。对于阿克曼底盘，建议保持默认值或适当减小，以确保粒子滤波器能够及时适应机器人的运动：
+resample_interval: 1
+5.初始位置
+如果机器人在启动时总是从已知位置开始，坐标相对于map原点，建议设置  set_initial_pose  为  true  ，并指定初始位置：
+set_initial_pose: true
+initial_pose:
+  x: 0.0
+  y: 0.0
+  z: 0.0
+  yaw: 0.0
+
+6.噪声参数
+这些参数控制里程计噪声的估计。阿克曼底盘的运动噪声可能与差分驱动不同，如果发现定位误差较大，可以适当增加这些值，以增加粒子滤波器对噪声的鲁棒性。因此可以根据实际测试结果调整这些参数：
+alpha1: 0.2
+alpha2: 0.2
+alpha3: 0.2
+alpha4: 0.2
+alpha5: 0.2
+7.转换容差
+阿克曼底盘的运动可能涉及较大的速度变化，因此建议适当增加转换容差，以避免由于时间延迟导致的定位误差：
+transform_tolerance: 0.5
+8.示例
+amcl:
+  ros__parameters:
+    use_sim_time: False
+    alpha1: 0.2
+    alpha2: 0.2
+    alpha3: 0.2
+    alpha4: 0.2
+    alpha5: 0.2
+    base_frame_id: "base_footprint" #机器人底座框架 
+    beam_skip_distance: 0.4         #忽略似然场模型中大多数粒子不同意的光束。考虑跳过的最大距离（米）
+    beam_skip_error_threshold: 0.9  #由于收敛性不好，未匹配地图后强制进行完全更新的光束百分比
+    beam_skip_threshold: 0.3        #需要跳过的光束的百分比。
+    do_beamskip: false              #是否在似然场模型中进行波束跳跃
+    global_frame_id: "map"          #定位系统发布的坐标框架的名称
+    lambda_short: 0.1               #模型 z_short 部分的指数衰减参数
+    laser_likelihood_max_dist: 2.0  #在地图上进行障碍物膨胀的最大距离，用于似然场模型
+    laser_max_range: 100.0          #要考虑的最大扫描范围，-1.0 将导致使用激光报告的最大范围
+    laser_min_range: 0.1          #要考虑的最小扫描范围，-1.0 将导致使用激光报告的最小范围
+    laser_model_type: "likelihood_field" #使用哪种模型，
+    max_beams: 60                   #更新过滤器时每次扫描要使用多少个均匀分布的光束。
+    max_particles: 2000             #允许的最大粒子数
+    min_particles: 500              #允许的最小粒子数
+    odom_frame_id: "odom_combined"  #使用哪个框架进行里程计
+    pf_err: 0.05
+    pf_z: 0.99
+    recovery_alpha_fast: 0.0        #快速平均权重过滤器的指数衰减率，用于决定何时通过添加随机姿势进行恢复。
+    recovery_alpha_slow: 0.0        #慢速平均权重过滤器的指数衰减率，用于决定何时通过添加随机姿势进行恢复。
+    resample_interval: 1            #重采样之前所需的过滤器更新次数
+    robot_model_type: "nav2_amcl::DifferentialMotionModel" #插件类的完全限定类型。
+    #选项为“nav2_amcl::DifferentialMotionModel”和“nav2_amcl::OmniMotionModel”。
+    save_pose_rate: 0.5             #将最后估计的姿势和协方差存储到参数服务器的最大速率（Hz）
+    sigma_hit: 0.2                 #模型的 z_hit 部分中使用的高斯模型的标准差
+    tf_broadcast: true              #将其设置为 false 以防止 amcl 发布全局框架和里程计框架之间的变换
+    transform_tolerance: 0.3        #发布转换的容差
+    update_min_a: 0.06              #执行过滤器更新之前需要进行旋转运动。
+    update_min_d: 0.025             #执行过滤器更新之前需要进行平移运动
+    z_hit: 0.7
+    z_rand: 0.059
+    z_short: 0.24
+    sigma_hit: 0.02
+    scan_topic: /scan                #要订阅的激光雷达
+
+    set_initial_pose: True #AMCL 从 initial_pose* 参数设置初始姿势，而不是等待 initial_pose 消息
+    initial_pose.x: 0.0
+    initial_pose.y: 0.0
+    initial_pose.z: 0.0
+    initial_pose.yaw: 0.0
+    #Amcl参数解释参考：https://docs.nav2.org/configuration/packages/configuring-amcl.html
+amcl_map_client:
+  ros__parameters:
+    use_sim_time: False
+
+amcl_rclcpp_node:
+  ros__parameters:
+    use_sim_time: False      
+课后小结： 
+   回顾本节课主要内容并归纳总结
+六、板书设计
+AMCL蒙特卡洛定位
+适配实车的nav.sh    演示AMCl定位结果
+里程计与AMCL关系  相关参数讲解
+七、课后作业练习
+复习AMCL的概念，进行简单调试
+八、教学反思
+	这节课内容丰富，结构完整

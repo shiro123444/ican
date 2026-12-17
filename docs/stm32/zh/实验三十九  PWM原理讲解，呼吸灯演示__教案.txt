@@ -1,0 +1,126 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+4
+授课题目（教学章、节或主题）：
+PWM原理+示例
+一、教学目标
+PWM原理讲解
+配置工程
+串口控制LED
+烧录测试
+二、教学重点及难点
+重点：了解串口通信和配置工程
+难点：学习呼吸灯案例和烧录测试
+三、教学方法：
+实验法、启发式教学
+教学用具：
+计算机   STM32开发板   STLINK下载器
+五、教学过程设计
+活动一：PWM原理讲解
+PWM简称脉冲宽度调制，即在一个周期内存在不同极性的电平状态。
+1.常用概念
+2.频率
+指一秒钟内从高电平时间在到低电平时间，再从低电平跳到高电平的瞬间次数，也就是一秒钟内有多少个PWM的周期。f = T / 1(HZ)。
+3.周期
+在一秒钟内从高电平时间在到低电平时间，T = f / 1(s)。而1s内经历的周期数称为频率 f(HZ),f=1/T 例如周期为0.02s,频率就是50HZ
+
+4.占空比
+一个周期内高电平时间和总时间的比值。例如:一个脉冲周期为10ms的pwm波形图,第一个周期高电平为7ms(占空比70%);第二个周期高电平为4ms(占空比40%)：
+
+5.平均电压
+假设高电平为5V,根据"面积等效原理":
+第一个周期平均电压为5V×70%=3.5V
+第二个周期平均电压为5V×40%=2V
+6.面积等效原理
+
+7.改变脉冲宽度实现正弦电路
+
+ 当b的占空比为百分之百的时候，a输出为高电平，而当b在一个周期占空比为其他数值的时候，根据定积分产生的正弦波面积则不同，经过多个周期不同占空比的时候，就会产生不同的面积波形。即产生了一个模拟信号，而LED也根据模拟信号的来产生渐变，当频率太小的时候，一个周期时间太长肉眼就能看到LED亮灭的过程，而当频率足够高的时候，LED的灯光的亮灭速度赶不上开关速度(LED灯还没完全亮就又熄灭了)由于视觉暂留作用 人眼不感觉电灯在闪烁，而是感觉灯的亮度少了，从而达到了渐变的效果。
+活动二：配置工程
+新建PWM_LED工程：
+
+1.PWM
+
+2.串口
+
+3.LED
+
+4.其他配置
+
+活动三：串口控制LED
+uint8_t ReBuff[10]; // 
+uint8_t receiving = 0; // 
+uint16_t pwm_value = 3500; // 
+
+HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1);
+HAL_TIM_PWM_Start(&htim2,TIM_CHANNEL_1);  
+__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, pwm_value);
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+  // 判断是否是USART1中断
+  if(huart->Instance == USART1)
+  {
+    // 判断是否正在接收数据
+    if(receiving)                                                                                           
+    {
+      // 校验尾部标志
+      if(ReBuff[2] == 0x55)                                                                          
+      {
+        // 从接收缓冲区中提取PWM值
+        uint8_t pwm_data = ReBuff[1]; // 数据位为06
+        
+        // 将接收到的数据乘以1000作为pwm值
+        pwm_value = (uint16_t)(pwm_data * 1000);
+        // 更新PWM值
+        __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, pwm_value);
+				// 打印PWM值
+        char pwm_str[6];
+        sprintf(pwm_str, "%u\r\n", pwm_value);
+        HAL_UART_Transmit(&huart1, (uint8_t *)pwm_str, strlen(pwm_str), HAL_MAX_DELAY);
+        // 回传接收到的数据
+//        HAL_UART_Transmit_IT(&huart1, (uint8_t *)&ReBuff, 3);                                      
+        // 清除接收标志位，准备接收下一帧数据
+        receiving = 0;                                                                            
+        HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1);                                       
+      }                                                                                              
+      else 
+      {
+        // 校验尾部标志不正确，重新开始接收
+        receiving = 0;
+        HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1); 
+      }
+    }
+    else
+    {
+      // 如果不在接收状态，判断是否收到帧头
+      if(ReBuff[0] == 0xAA)                                                                             
+      {
+        // 如果收到帧头，开始接收数据
+        receiving = 1;                                                                                
+        HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff + 1, 2);
+      }
+      else
+      {
+        // 如果没有收到帧头，继续等待帧头
+        HAL_UART_Receive_IT(&huart1, (uint8_t *)&ReBuff, 1);
+      }
+    }       
+  }
+}
+
+活动四：烧录测试
+
+课后小结： 
+   回顾本节课主要内容并归纳总结
+六、板书设计
+PWM原理+示例
+串口通信讲解                配置工程
+实现呼吸灯案例              烧录测试
+七、课后作业练习
+自己练习配置工程
+八、教学反思
+	这节课内容丰富，结构完整

@@ -1,0 +1,760 @@
+教案
+授课方式
+实验课■　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+1
+授课题目（教学章、节或主题）：
+红绿灯识别-yolo实现
+一、教学目标
+1、理解YOLOv5权重转换为ONNX模型的原因和数据流。
+2、掌握使用export.py导出opset 12、640输入尺寸模型的方法。
+3、能够通过MobaXterm上传best.onnx和camera_detect.py。
+4、理解图像预处理、ONNX推理、置信度筛选和NMS后处理。
+5、能够在进迭时空车上完成绿灯、红灯和HTTP预览验证。
+二、教学重点及难点
+重点：ONNX导出命令、模型与程序上传、green/red类别顺序、SpaceMIT执行后端和实时推理命令。
+难点：理解[1,25200,7]输出、letterbox坐标还原、置信度乘积、分类别NMS和RED优先策略。
+三、教学方法：
+实验法、演示法、任务驱动法、代码数据流讲解法、结果对比法
+四、教学用具：
+1、本地Windows计算机一台，安装Miniconda、yolov5环境和YOLOv5源码。
+2、进迭时空车一台，连接USB摄像头并能够通过MobaXterm登录。
+3、best.pt、export.py、camera_detect.py和可用网络。
+4、小车端OpenCV、NumPy、ONNX Runtime和spacemit_ort运行环境。
+五、教学过程设计
+活动一：讲解部署数据链
+1、流程：best.pt -> export.py -> best.onnx -> MobaXterm上传 -> camera_detect.py -> 检测框和LIGHT状态。
+2、ONNX输入为images [1,3,640,640]，输出为output0 [1,25200,7]；7=4个框参数+1个目标置信度+2个类别分数。
+3、类别顺序必须为0=green、1=red；程序直接读取/dev/video20，不使用ROS2图像话题。
+4、讲解letterbox、BGR转RGB、CHW、归一化、ONNX推理、置信度乘积、分类别NMS和坐标还原。
+
+活动二：在本地导出ONNX模型
+conda activate yolov5
+进入yolo项目目录
+dir runs\train\traffic_light_fp32\weights\best.pt
+python export.py --weights runs/train/traffic_light_fp32/weights/best.pt --include onnx --imgsz 640 --device cpu --opset 12
+检查ONNX export success、best.onnx、opset 12和模型输入输出。
+
+活动三：连接小车并上传文件
+mkdir -p ~/racecar/RedandGreen && cd ~/racecar/RedandGreen
+使用MobaXterm SFTP上传best.onnx。
+
+程序源码：
+#!/usr/bin/env python3
+
+"""Low-latency camera preview with YOLOv5 ONNX traffic-light detection."""
+
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+import socket
+import sys
+import threading
+import time
+
+import cv2
+import numpy as np
+import onnxruntime as ort
+import spacemit_ort  # noqa: F401  # Register SpaceMIT Execution Provider
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Open a camera preview and run YOLOv5 traffic-light detection."
+    )
+    parser.add_argument(
+        "--camera",
+        type=int,
+        default=20,
+        help="camera index, for example 20 means /dev/video20 (default: 20)",
+    )
+    parser.add_argument("--width", type=int, default=640, help="requested width")
+    parser.add_argument("--height", type=int, default=480, help="requested height")
+    parser.add_argument(
+        "--display-scale",
+        type=float,
+        default=0.5,
+        help="preview scale; 0.5 reduces bandwidth and latency (default: 0.5)",
+    )
+    parser.add_argument(
+        "--display-fps",
+        type=float,
+        default=15.0,
+        help="maximum preview/inference frame rate (default: 15)",
+    )
+    parser.add_argument(
+        "--http",
+        action="store_true",
+        help="use a low-latency MJPEG web preview instead of an X11 window",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8080,
+        help="HTTP preview port (default: 8080)",
+    )
+    parser.add_argument(
+        "--jpeg-quality",
+        type=int,
+        default=60,
+        help="HTTP JPEG quality from 1 to 100 (default: 60)",
+    )
+
+    # YOLOv5 options
+    parser.add_argument(
+        "--model",
+        default="best.onnx",
+        help="YOLOv5 ONNX model path (default: best.onnx)",
+    )
+    parser.add_argument(
+        "--names",
+        default="green,red",
+        help="class names in data.yaml order, comma separated (default: red,green)",
+    )
+    parser.add_argument(
+        "--img-size",
+        type=int,
+        default=640,
+        help="YOLO input size (default: 640)",
+    )
+    parser.add_argument(
+        "--conf",
+        type=float,
+        default=0.40,
+        help="confidence threshold (default: 0.40)",
+    )
+    parser.add_argument(
+        "--iou",
+        type=float,
+        default=0.45,
+        help="NMS IoU threshold (default: 0.45)",
+    )
+    return parser.parse_args()
+
+class LatestFrameReader:
+    """Continuously capture frames and retain only the newest one."""
+
+    def __init__(self, cap):
+        self.cap = cap
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.frame = None
+        self.sequence = 0
+        self.last_frame_time = 0.0
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def _run(self):
+        while not self.stop_event.is_set():
+            ok, frame = self.cap.read()
+            if not ok or frame is None:
+                time.sleep(0.01)
+                continue
+
+            with self.lock:
+                self.frame = frame
+                self.sequence += 1
+                self.last_frame_time = time.monotonic()
+
+    def latest(self):
+        with self.lock:
+            return self.sequence, self.frame, self.last_frame_time
+
+    def stop(self):
+        self.stop_event.set()
+        self.thread.join(timeout=1.0)
+        self.cap.release()
+
+class YOLOv5Detector:
+    """YOLOv5 ONNX detector for output shaped like [1, 25200, 5 + num_classes]."""
+
+    def __init__(self, model_path, names, img_size=640, conf=0.4, iou=0.45):
+        self.model_path = model_path
+        self.names = names
+        self.img_size = img_size
+        self.conf_thres = conf
+        self.iou_thres = iou
+        self.lock = threading.Lock()
+
+        available = ort.get_available_providers()
+        if "SpaceMITExecutionProvider" in available:
+            providers = ["SpaceMITExecutionProvider", "CPUExecutionProvider"]
+        else:
+            print("warning: SpaceMITExecutionProvider not found; falling back to CPU")
+            providers = ["CPUExecutionProvider"]
+
+        self.session = ort.InferenceSession(model_path, providers=providers)
+        self.input_name = self.session.get_inputs()[0].name
+        self.input_shape = self.session.get_inputs()[0].shape
+        self.output_shape = self.session.get_outputs()[0].shape
+
+        print(f"YOLO model: {os.path.abspath(model_path)}")
+        print(f"YOLO input: {self.input_name} {self.input_shape}")
+        print(f"YOLO output: {self.output_shape}")
+        print(f"YOLO providers: {self.session.get_providers()}")
+        print(f"YOLO classes: {self.names}")
+
+        # For this user's model we expect 5 + 2 = 7 values per prediction.
+        if (
+            isinstance(self.output_shape, list)
+            and len(self.output_shape) == 3
+            and isinstance(self.output_shape[-1], int)
+        ):
+            expected = 5 + len(self.names)
+            if self.output_shape[-1] != expected:
+                print(
+                    f"warning: model output last dimension is {self.output_shape[-1]}, "
+                    f"but 5 + class_count = {expected}; check --names"
+                )
+
+    @staticmethod
+    def letterbox(img, new_shape=(640, 640), color=(114, 114, 114)):
+        h, w = img.shape[:2]
+        new_h, new_w = new_shape
+
+        ratio = min(new_h / h, new_w / w)
+        resized_w = int(round(w * ratio))
+        resized_h = int(round(h * ratio))
+
+        dw = (new_w - resized_w) / 2.0
+        dh = (new_h - resized_h) / 2.0
+
+        if (w, h) != (resized_w, resized_h):
+            img = cv2.resize(
+                img, (resized_w, resized_h), interpolation=cv2.INTER_LINEAR
+            )
+
+        top = int(round(dh - 0.1))
+        bottom = int(round(dh + 0.1))
+        left = int(round(dw - 0.1))
+        right = int(round(dw + 0.1))
+
+        img = cv2.copyMakeBorder(
+            img,
+            top,
+            bottom,
+            left,
+            right,
+            cv2.BORDER_CONSTANT,
+            value=color,
+        )
+        return img, ratio, (dw, dh)
+
+    def _class_aware_nms(self, boxes, scores, class_ids):
+        keep = []
+        if not boxes:
+            return keep
+
+        for class_id in sorted(set(class_ids)):
+            local_indices = [i for i, c in enumerate(class_ids) if c == class_id]
+            local_boxes = [boxes[i] for i in local_indices]
+            local_scores = [scores[i] for i in local_indices]
+
+            selected = cv2.dnn.NMSBoxes(
+                local_boxes,
+                local_scores,
+                self.conf_thres,
+                self.iou_thres,
+            )
+            if len(selected) == 0:
+                continue
+
+            for local_i in np.array(selected).reshape(-1):
+                keep.append(local_indices[int(local_i)])
+
+        return keep
+
+    def detect(self, frame):
+        """Return annotated_frame, RED/GREEN/NONE state, inference_ms."""
+        # In HTTP mode there can be more than one request thread. Serialize the
+        # ONNX session so the same detector object is not executed concurrently.
+        with self.lock:
+            original = frame.copy()
+            original_h, original_w = original.shape[:2]
+
+            img, ratio, (dw, dh) = self.letterbox(
+                original, (self.img_size, self.img_size)
+            )
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+            img = img.transpose(2, 0, 1)
+            img = np.ascontiguousarray(img, dtype=np.float32) / 255.0
+            img = np.expand_dims(img, axis=0)
+
+            t0 = time.perf_counter()
+            output = self.session.run(None, {self.input_name: img})[0]
+            inference_ms = (time.perf_counter() - t0) * 1000.0
+
+            pred = output[0]
+            boxes = []
+            scores = []
+            class_ids = []
+
+            for det in pred:
+                obj_conf = float(det[4])
+                if obj_conf < self.conf_thres:
+                    continue
+
+                class_scores = det[5:]
+                class_id = int(np.argmax(class_scores))
+                confidence = obj_conf * float(class_scores[class_id])
+                if confidence < self.conf_thres:
+                    continue
+
+                x, y, w, h = [float(v) for v in det[:4]]
+
+                x1 = (x - w / 2.0 - dw) / ratio
+                y1 = (y - h / 2.0 - dh) / ratio
+                x2 = (x + w / 2.0 - dw) / ratio
+                y2 = (y + h / 2.0 - dh) / ratio
+
+                x1 = max(0, min(original_w - 1, int(round(x1))))
+                y1 = max(0, min(original_h - 1, int(round(y1))))
+                x2 = max(0, min(original_w - 1, int(round(x2))))
+                y2 = max(0, min(original_h - 1, int(round(y2))))
+
+                bw = x2 - x1
+                bh = y2 - y1
+                if bw <= 1 or bh <= 1:
+                    continue
+
+                boxes.append([x1, y1, bw, bh])
+                scores.append(float(confidence))
+                class_ids.append(class_id)
+
+            keep = self._class_aware_nms(boxes, scores, class_ids)
+
+            kept_labels = []
+            best_label = None
+            best_score = -1.0
+
+            for i in keep:
+                x, y, w, h = boxes[i]
+                class_id = class_ids[i]
+                confidence = scores[i]
+                class_name = (
+                    self.names[class_id]
+                    if 0 <= class_id < len(self.names)
+                    else str(class_id)
+                )
+                kept_labels.append(class_name.lower())
+
+                if confidence > best_score:
+                    best_score = confidence
+                    best_label = class_name.lower()
+
+                # Red boxes red, green boxes green; unknown classes use yellow.
+                lower_name = class_name.lower()
+                if lower_name == "red":
+                    color = (0, 0, 255)
+                elif lower_name == "green":
+                    color = (0, 255, 0)
+                else:
+                    color = (0, 255, 255)
+
+                cv2.rectangle(original, (x, y), (x + w, y + h), color, 2)
+                label = f"{class_name} {confidence:.2f}"
+                cv2.putText(
+                    original,
+                    label,
+                    (x, max(20, y - 8)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.65,
+                    color,
+                    2,
+                    cv2.LINE_AA,
+                )
+
+            # Safety-oriented state policy: RED wins if both are present.
+            if "red" in kept_labels:
+                state = "RED"
+            elif "green" in kept_labels:
+                state = "GREEN"
+            elif best_label is not None:
+                state = best_label.upper()
+            else:
+                state = "NONE"
+
+            return original, state, inference_ms
+
+def add_fps_overlay(frame, measured_fps):
+    fps_text = f"FPS: {measured_fps:.1f}"
+    cv2.putText(
+        frame,
+        fps_text,
+        (10, 28),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.7,
+        (0, 0, 0),
+        4,
+        cv2.LINE_AA,
+    )
+    cv2.putText(
+        frame,
+        fps_text,
+        (10, 28),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.7,
+        (0, 255, 0),
+        2,
+        cv2.LINE_AA,
+    )
+
+def add_yolo_overlay(frame, state, inference_ms):
+    text = f"LIGHT: {state}  YOLO: {inference_ms:.1f} ms"
+    if state == "RED":
+        color = (0, 0, 255)
+    elif state == "GREEN":
+        color = (0, 255, 0)
+    else:
+        color = (0, 255, 255)
+
+    cv2.putText(
+        frame,
+        text,
+        (10, 58),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.65,
+        (0, 0, 0),
+        4,
+        cv2.LINE_AA,
+    )
+    cv2.putText(
+        frame,
+        text,
+        (10, 58),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.65,
+        color,
+        2,
+        cv2.LINE_AA,
+    )
+
+def make_http_handler(reader, detector, args):
+    class CameraHttpHandler(BaseHTTPRequestHandler):
+        def log_message(self, format_string, *format_args):
+            return
+
+        def do_GET(self):
+            if self.path in ("/", "/index.html"):
+                page = b"""<!doctype html>
+<html><head><meta charset="utf-8"><title>Racecar YOLOv5 Camera</title>
+<style>html,body{margin:0;background:#111;height:100%;display:grid;place-items:center}
+img{max-width:100vw;max-height:100vh;image-rendering:auto}</style></head>
+<body><img src="/stream.mjpg" alt="Racecar YOLOv5 camera"></body></html>"""
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(page)
+                return
+
+            if self.path != "/stream.mjpg":
+                self.send_error(404)
+                return
+
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self.send_response(200)
+            self.send_header(
+                "Content-Type", "multipart/x-mixed-replace; boundary=frame"
+            )
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Expires", "0")
+            self.end_headers()
+
+            display_interval = 1.0 / args.display_fps
+            next_frame_time = 0.0
+            last_sequence = -1
+            last_send_time = None
+            measured_fps = 0.0
+
+            try:
+                while True:
+                    now = time.monotonic()
+                    sequence, frame, _ = reader.latest()
+                    if (
+                        frame is None
+                        or sequence == last_sequence
+                        or now < next_frame_time
+                    ):
+                        time.sleep(0.002)
+                        continue
+
+                    if last_send_time is not None:
+                        elapsed = now - last_send_time
+                        if elapsed > 0:
+                            instant_fps = 1.0 / elapsed
+                            measured_fps = (
+                                instant_fps
+                                if measured_fps == 0.0
+                                else measured_fps * 0.85 + instant_fps * 0.15
+                            )
+                    last_send_time = now
+
+                    frame, state, inference_ms = detector.detect(frame)
+
+                    if args.display_scale != 1.0:
+                        frame = cv2.resize(
+                            frame,
+                            None,
+                            fx=args.display_scale,
+                            fy=args.display_scale,
+                            interpolation=cv2.INTER_AREA,
+                        )
+                    else:
+                        frame = frame.copy()
+
+                    add_fps_overlay(frame, measured_fps)
+                    add_yolo_overlay(frame, state, inference_ms)
+
+                    ok, encoded = cv2.imencode(
+                        ".jpg",
+                        frame,
+                        [cv2.IMWRITE_JPEG_QUALITY, args.jpeg_quality],
+                    )
+                    if not ok:
+                        continue
+
+                    data = encoded.tobytes()
+                    self.wfile.write(b"--frame\r\n")
+                    self.wfile.write(b"Content-Type: image/jpeg\r\n")
+                    self.wfile.write(
+                        f"Content-Length: {len(data)}\r\n\r\n".encode("ascii")
+                    )
+                    self.wfile.write(data)
+                    self.wfile.write(b"\r\n")
+                    self.wfile.flush()
+
+                    last_sequence = sequence
+                    next_frame_time = now + display_interval
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    return CameraHttpHandler
+
+def run_http_preview(reader, detector, args):
+    server = ThreadingHTTPServer(
+        ("0.0.0.0", args.port), make_http_handler(reader, detector, args)
+    )
+    server.daemon_threads = True
+    print(f"open this address in your PC browser: http://192.168.43.112:{args.port}")
+    print("press Ctrl+C to stop")
+    try:
+        server.serve_forever(poll_interval=0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+def main():
+    args = parse_args()
+
+    if args.display_scale <= 0:
+        print("display scale must be greater than 0")
+        return 2
+    if args.display_fps <= 0:
+        print("display fps must be greater than 0")
+        return 2
+    if not 1 <= args.jpeg_quality <= 100:
+        print("jpeg quality must be between 1 and 100")
+        return 2
+    if not 1 <= args.port <= 65535:
+        print("port must be between 1 and 65535")
+        return 2
+    if not 0.0 < args.conf <= 1.0:
+        print("confidence threshold must be in (0, 1]")
+        return 2
+    if not 0.0 < args.iou <= 1.0:
+        print("IoU threshold must be in (0, 1]")
+        return 2
+    if args.img_size <= 0:
+        print("img-size must be greater than 0")
+        return 2
+    if not os.path.isfile(args.model):
+        print(f"YOLO model not found: {args.model}")
+        return 1
+
+    names = [name.strip() for name in args.names.split(",") if name.strip()]
+    if not names:
+        print("--names must contain at least one class")
+        return 2
+
+    try:
+        detector = YOLOv5Detector(
+            args.model,
+            names,
+            img_size=args.img_size,
+            conf=args.conf,
+            iou=args.iou,
+        )
+    except Exception as exc:
+        print(f"YOLO model load failed: {exc}")
+        return 1
+
+    if (
+        not args.http
+        and sys.platform.startswith("linux")
+        and not os.environ.get("DISPLAY")
+    ):
+        print("warning: DISPLAY is not set; the OpenCV window cannot use X11")
+        print("connect with MobaXterm X11 forwarding enabled, then run again")
+
+    cap = cv2.VideoCapture(args.camera, cv2.CAP_V4L2)
+    if not cap.isOpened():
+        cap.release()
+        cap = cv2.VideoCapture(args.camera)
+
+    if not cap.isOpened():
+        print(f"camera open failed: /dev/video{args.camera}")
+        print("check the camera index and whether another program is using it")
+        return 1
+
+    # Preserve the user's existing low-latency USB camera configuration.
+    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
+    cap.set(cv2.CAP_PROP_FPS, 30)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+    actual_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    actual_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    window_name = f"Racecar YOLOv5 /dev/video{args.camera}"
+
+    print(f"camera opened: /dev/video{args.camera}")
+    print(f"resolution: {actual_width}x{actual_height}")
+    preview_type = "HTTP" if args.http else "X11"
+    print(
+        f"low-latency {preview_type} preview: scale={args.display_scale:g}, "
+        f"max_fps={args.display_fps:g}"
+    )
+
+    reader = LatestFrameReader(cap)
+    reader.start()
+
+    if args.http:
+        try:
+            run_http_preview(reader, detector, args)
+        finally:
+            reader.stop()
+        return 0
+
+    print("press q or Esc to close the window")
+
+    last_state = None
+
+    try:
+        cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+        first_frame_deadline = time.monotonic() + 5.0
+        display_interval = 1.0 / args.display_fps
+        next_display_time = 0.0
+        last_sequence = -1
+        last_display_time = None
+        measured_fps = 0.0
+        window_has_frame = False
+
+        while True:
+            sequence, frame, last_frame_time = reader.latest()
+            now = time.monotonic()
+
+            if frame is None:
+                if now >= first_frame_deadline:
+                    print("read frame failed")
+                    return 1
+            elif now - last_frame_time > 2.0:
+                print("camera stream stopped")
+                return 1
+            elif sequence != last_sequence and now >= next_display_time:
+                if last_display_time is not None:
+                    elapsed = now - last_display_time
+                    if elapsed > 0:
+                        instant_fps = 1.0 / elapsed
+                        if measured_fps == 0.0:
+                            measured_fps = instant_fps
+                        else:
+                            measured_fps = measured_fps * 0.85 + instant_fps * 0.15
+                last_display_time = now
+
+                # Run YOLO on the newest unscaled camera frame.
+                frame, state, inference_ms = detector.detect(frame)
+
+                if state != last_state:
+                    print(f"traffic_light_state = {state}")
+                    last_state = state
+
+                if args.display_scale != 1.0:
+                    frame = cv2.resize(
+                        frame,
+                        None,
+                        fx=args.display_scale,
+                        fy=args.display_scale,
+                        interpolation=cv2.INTER_AREA,
+                    )
+                else:
+                    frame = frame.copy()
+
+                add_fps_overlay(frame, measured_fps)
+                add_yolo_overlay(frame, state, inference_ms)
+
+                cv2.imshow(window_name, frame)
+                last_sequence = sequence
+                next_display_time = now + display_interval
+                window_has_frame = True
+
+            key = cv2.waitKey(1) & 0xFF
+            if key in (ord("q"), ord("Q"), 27):
+                break
+
+            if (
+                window_has_frame
+                and cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1
+            ):
+                break
+
+            time.sleep(0.001)
+    except cv2.error as exc:
+        print(f"OpenCV window error: {exc}")
+        print("please confirm MobaXterm X11 forwarding is enabled and DISPLAY is set")
+        return 1
+    except KeyboardInterrupt:
+        pass
+    finally:
+        reader.stop()
+        cv2.destroyAllWindows()
+
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+活动四：检查执行后端和摄像头
+python3 -c "import cv2, numpy, onnxruntime, spacemit_ort; print(onnxruntime.get_available_providers())"
+确认SpaceMITExecutionProvider和CPUExecutionProvider均存在。
+
+执行ls -l /dev/video20与echo $DISPLAY，确认摄像头和X11显示环境。
+
+活动五：启动实时推理
+python3 camera_detect.py
+检查模型路径、输入输出形状、执行后端、类别、摄像头分辨率和traffic_light_state。
+
+活动六：验证绿灯与红灯
+绿灯应显示绿色框、green置信度、LIGHT: GREEN和traffic_light_state = GREEN。
+红灯应显示红色框、red置信度和LIGHT: RED；红绿灯同时出现时RED优先。
+
+课内小结：先验证模型，再核对上传文件和执行后端，最后用类别、状态、FPS和推理耗时验收实时识别。
+六、板书设计
+红绿灯识别-yolo实现
+1、转换：best.pt -> export.py -> best.onnx(opset 12)
+2、输入输出：[1,3,640,640] -> [1,25200,7]
+3、车端：SpaceMIT EP -> /dev/video20 -> camera_detect.py
+4、后处理：obj×class -> class-aware NMS -> 坐标还原
+5、结果：GREEN / RED / NONE；RED优先；FPS + 推理耗时
+七、课后作业练习
+1、为什么训练得到的best.pt需要转换为ONNX后再部署到进迭时空车？
+2、letterbox等比例缩放与直接把图像拉伸为640×640相比有什么优势？
+3、为什么车端要检查SpaceMITExecutionProvider是否存在？
+4、实时识别出现漏检、误检或状态抖动时，应该按照什么顺序排查？
+八、教学反思
+教学重点：保持0=green、1=red，先检查ONNX与SpaceMIT执行后端，再用检测框、LIGHT状态、FPS和推理耗时验收车端结果。

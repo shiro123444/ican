@@ -1,0 +1,200 @@
+实验三十三 标注红绿灯训练集
+实验目的
+采集训练集
+标注训练
+实验内容
+制作训练集
+实验仪器
+计算机（Windows即可）          一台
+实验原理
+无
+实验步骤
+	录视频
+新建录屏python文件：/home/davinci-mini/racecar/src/racecar/scripts/video.py
+#!/usr/bin/env python3
+import cv2
+def record_video(output_file, duration, fps=30, width=640, height=480):
+    """
+    录制视频并保存为MP4格式
+
+    参数:
+        output_file (str): 输出视频文件名（例如 "output.mp4"）
+        duration (int): 录制时长（秒）
+        fps (int): 视频帧率，默认为30
+        width (int): 视频宽度，默认为640
+        height (int): 视频高度，默认为480
+    """
+    # 打开摄像头
+    cap = cv2.VideoCapture(0)
+    if not cap.isOpened():
+        print("无法打开摄像头")
+        return
+
+    # 设置视频编码器和输出文件
+    fourcc = cv2.VideoWriter_fourcc(*'mp4v')  # MP4视频编码器
+    out = cv2.VideoWriter(output_file, fourcc, fps, (width, height))
+
+    print(f"开始录制视频，时长为{duration}秒，保存为{output_file}")
+    start_time = cv2.getTickCount()  # 获取开始时间
+
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            print("无法读取帧")
+            break
+
+        # 显示实时画面
+        cv2.imshow('Recording', frame)
+
+        # 写入帧到视频文件
+        out.write(frame)
+
+        # 检查是否达到录制时长
+        elapsed_time = (cv2.getTickCount() - start_time) / cv2.getTickFrequency()
+        if elapsed_time >= duration:
+            break
+
+        # 按下 'q' 键提前退出
+        if cv2.waitKey(1) & 0xFF == ord('q'):
+            print("用户提前终止录制")
+            break
+
+    # 释放资源
+    cap.release()
+    out.release()
+    cv2.destroyAllWindows()
+    print("视频录制完成")
+
+if __name__ == '__main__':
+    # 设置录制参数
+    output_file = 'output.mp4'  # 输出文件名
+    duration = 300000  # 录制时长（秒）
+    record_video(output_file, duration)
+修改配置文件：
+
+单独编译：~/racecar$ colcon build --symlink-install --parallel-workers 8 --packages-select racecar
+
+开始录制，在终端执行：ros2 run racecar video.py
+
+鼠标点击到图片上，按q可以提前结束录制。
+
+将录制后的文件拉到桌面上，然后验证：
+
+	配置Windows环境
+安装anaconda
+建议安装链接中提供的离线版本，参考链接： HYPERLINK "https://www.hiascend.com/document/detail/zh/Atlas200IDKA2DeveloperKit/23.0.RC2/Getting Started with Application Development/iaqd/iaqd_0005.html" 安装Anaconda3-Atlas 200I DK A2开发者套件23.0.RC3-昇腾社区
+
+换源
+参考链接： HYPERLINK "https://blog.csdn.net/CodeHorizon/article/details/147933636" 手把手教你给Anaconda换国内镜像源（全网最省心教程）_anaconda国内镜像源-CSDN博客
+
+配置Python虚拟环境
+打开anaconda：
+
+选择不升级：
+
+安装
+
+选择绿色对钩即可安装，安装后验证：
+
+验证：
+(base) PS C:\Users\86130> python
+Python 3.9.13 (main, Aug 25 2022, 23:51:50) [MSC v.1916 64 bit (AMD64)] :: Anaconda, Inc. on win32
+Type "help", "copyright", "credits" or "license" for more information.
+>>> import cv2
+>>> print(cv.__version__)
+Traceback (most recent call last):
+  File "<stdin>", line 1, in <module>
+NameError: name 'cv' is not defined
+>>> print(cv2.__version__)
+4.11.
+
+	抽帧
+查看帧率
+新建vscode窗口，打开终端：
+新建Python文件：check.py，文件路径必须纯英文：E:\test\check.py
+import cv2
+
+def get_video_info(video_path):
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        print("无法打开视频文件")
+        return
+
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    duration = total_frames / fps
+
+    print(f"视频帧率：{fps} FPS")
+    print(f"总帧数：{total_frames} 帧")
+    print(f"视频时长：{duration:.2f} 秒")
+
+    cap.release()
+
+# 路径
+video_path = r"output.mp4"
+get_video_info(video_path)
+注意视频文件的相对路径：video_path = r"output.mp4"，所以需要将桌面刚从华为开发板下载的视频拉到当前文件目录：
+
+鼠标点击check.py代码，右键选择：
+
+完成测试
+抽帧
+新建E:\test\check.py文件：
+
+import cv2
+import os
+
+def extract_frames(video_path, output_folder, frame_interval=1):
+    """
+    从视频中抽取帧并保存为图片
+
+    :param video_path: 视频文件路径
+    :param output_folder: 保存帧图片的文件夹路径
+    :param frame_interval: 抽帧间隔，默认为1（即每帧都抽取）
+    """
+    # 创建输出文件夹（如果不存在）
+    if not os.path.exists(output_folder):
+        os.makedirs(output_folder)
+
+    # 打开视频文件
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        print("无法打开视频文件")
+        return
+
+    frame_count = 0  # 当前帧编号
+    saved_count = 0  # 已保存的帧数
+
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break  # 如果读取帧失败，退出循环
+
+        # 检查是否需要保存当前帧
+        if frame_count % frame_interval == 0:
+            # 构造保存的文件名
+            filename = os.path.join(output_folder, f"frame_{saved_count:04d}.jpg")
+            cv2.imwrite(filename, frame)  # 保存帧为图片
+            saved_count += 1
+
+        frame_count += 1
+
+    cap.release()  # 释放视频文件
+    print(f"共抽取并保存了 {saved_count} 帧到 {output_folder}")
+
+# 示例用法
+video_path = r"output.mp4"  # 替换为你的视频文件路径
+output_folder = "img"  # 替换为你希望保存帧的文件夹路径
+frame_interval = 5  # 每30帧抽取一次
+
+extract_frames(video_path, output_folder, frame_interval)
+
+对于这个代码，需要关注视频路径和输出图片路径：
+
+执行和刚才相同，具体看需求，如果每5帧抽一张：
+
+如果每50帧抽一张，先修改输出目录：
+
+结果为：
+
+这里按需修改即可，简单查看图片：

@@ -1,0 +1,213 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+2
+授课题目（教学章、节或主题）：
+局部规划算法切换
+一、教学目标：
+1.切换MPPI规划示例
+2.切换DWB规划示例
+二、教学重点及难点
+重点:了解切换规划算法
+难点：能够完成实车测试
+三、教学方法：
+实验法、启发式教学
+教学用具：
+计算机和一台进迭时空车          
+五、教学过程设计
+活动一：教师介绍MPPI算法
+原理：MPPI 属于模型预测控制思想。它会一次生成大量随机控制序列，根据小车运动模型向未来滚动预测，再用代价函数评价这些轨迹，最后选出整体代价较低的控制指令。可以理解为“每一帧都试很多种未来开法，然后选最优的一种”。
+优点：
+- 轨迹更平滑，对车辆动力学约束支持更好。
+- 可以配置 Ackermann 运动模型，适合小车。
+- 在复杂局部环境中通常比简单跟踪算法更灵活。
+缺点：
+- 计算量较大，对 CPU 要求更高。
+- 参数较多，例如采样数量、噪声、代价函数权重。
+- 调参成本较高，实车验证要从低速度开始。
+适合场景：阿克曼小车、需要更平滑轨迹、希望考虑运动学约束的场景。
+1.切换算法
+新建/home/bianbu/racecar/src/racecar/config/mppi.yaml文件，然后工作空间下单独编译：
+cd racecar
+colcon build --packages-select racecar
+找到对应位置：
+   FollowPath:
+      plugin: "nav2_mppi_controller::MPPIController"
+
+      # 预测窗口：56 * 0.05 = 2.8 秒，适合低速小车提前看一小段路。
+      time_steps: 56
+      model_dt: 0.05
+      batch_size: 1600
+      iteration_count: 1
+
+      # 控制采样噪声，越大探索越激进。
+      vx_std: 0.18
+      vy_std: 0.0
+      wz_std: 0.35
+
+      # 速度和加速度限制：
+      vx_max: 0.27
+      vx_min: 0.0
+      vy_max: 0.0
+      wz_max: 0.5
+      ax_max: 0.3
+      ax_min: -0.5
+      ay_max: 0.0
+      ay_min: 0.0
+      az_max: 2.0
+
+      prune_distance: 1.7
+      transform_tolerance: 0.1
+      temperature: 0.3
+      gamma: 0.015
+      motion_model: "Ackermann"
+      visualize: true
+      reset_period: 1.0
+      regenerate_noises: false
+
+      TrajectoryVisualizer:
+        trajectory_step: 5
+        time_step: 3
+
+      AckermannConstraints:
+        min_turning_r: 0.6
+
+      # 评价器：约束车辆模型、避障、跟踪路径、靠近目标，并偏好前进。
+      critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"]
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      CostCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+        critical_cost: 300.0
+        consider_footprint: true
+        collision_cost: 1000000.0
+        near_goal_distance: 1.0
+        trajectory_point_step: 2
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 1.4
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.5
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 12.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 4
+        threshold_to_consider: 0.5
+        offset_from_furthest: 16
+        use_path_orientations: false
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        offset_from_furthest: 5
+        threshold_to_consider: 1.4
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0
+        offset_from_furthest: 4
+        threshold_to_consider: 0.5
+        max_angle_to_furthest: 1.0
+        mode: 0
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+执行命令：
+bash ~/racecar/nav_one.sh
+2.调参测试
+
+活动二：DWB算法
+原理：DWB 会在小车当前速度附近采样很多组速度，例如线速度和角速度；然后向未来模拟一小段轨迹。每条轨迹都会被多个评价器打分，比如是否靠近全局路径、是否靠近目标、是否碰到障碍物，最后选择总分最优的一组速度。
+优点：
+- 逻辑清晰，便于讲解和观察。
+- 能综合考虑路径、目标和障碍物。
+- 参数可解释性强，例如速度范围、采样数量、评价器权重。
+缺点：
+- 参数较多，调不好容易抖动、绕路或原地犹豫。
+- 对阿克曼小车不一定天然友好，需要限制速度和角速度。
+- 采样数量越多，计算量越大。
+适合场景：差速机器人、教学演示、需要观察不同评价器影响的场景。
+1.切换算法
+新建/home/bianbu/racecar/src/racecar/config/dwb.yaml文件，然后工作空间下单独编译：
+cd racecar
+colcon build --packages-select racecar
+找到对应位置：
+   FollowPath:
+      plugin: "dwb_core::DWBLocalPlanner"
+      debug_trajectory_details: True
+
+      # 速度限制：和 nav_navfn.yaml 的 RPP 速度保持在同一量级，便于对比实验。
+      min_vel_x: 0.0
+      max_vel_x: 0.27
+      min_vel_y: 0.0
+      max_vel_y: 0.0
+      max_vel_theta: 0.5
+      min_speed_xy: 0.0
+      max_speed_xy: 0.27
+      min_speed_theta: 0.0
+
+      # 加速度限制：小车起步更柔和，避免速度采样突然给过大的指令。
+      acc_lim_x: 0.3
+      acc_lim_y: 0.0
+      acc_lim_theta: 2.0
+      decel_lim_x: -0.5
+      decel_lim_y: 0.0
+      decel_lim_theta: -2.0
+
+      # 采样和前向仿真时间。
+      vx_samples: 16
+      vy_samples: 1
+      vtheta_samples: 20
+      sim_time: 1.5
+      linear_granularity: 0.05
+      angular_granularity: 0.025
+      transform_tolerance: 0.2
+      xy_goal_tolerance: 0.6
+      trans_stopped_velocity: 0.05
+      short_circuit_trajectory_evaluation: True
+      limit_vel_cmd_in_traj: False
+      stateful: True
+
+      # 评价器：贴近路径、靠近目标、避障和抑制振荡。
+      critics: ["RotateToGoal", "Oscillation", "BaseObstacle", "GoalAlign", "PathAlign", "PathDist", "GoalDist"]
+      BaseObstacle.scale: 0.05
+      PathAlign.scale: 24.0
+      GoalAlign.scale: 18.0
+      PathAlign.forward_point_distance: 0.3
+      GoalAlign.forward_point_distance: 0.3
+      PathDist.scale: 24.0
+      GoalDist.scale: 18.0
+      RotateToGoal.scale: 12.0
+      RotateToGoal.slowing_factor: 5.0
+      RotateToGoal.lookahead_time: -1.0
+修改/home/orange-pi/racecar/src/racecar/launch/Run_nav.launch.py
+
+执行命令：
+bash ~/racecar/nav_one.sh
+2.调参测试      
+
+课后小结： 
+   回顾本节课主要内容并归纳总结
+六、板书设计
+
+局部规划算法切换
+切换规划算法   简单讲解    实车测试
+七、课后作业练习
+利用今天所学尝试完成实车测试
+八、教学反思
+	这节课节奏紧凑，不拖沓

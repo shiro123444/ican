@@ -1,0 +1,58 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+2
+授课题目（教学章、节或主题）：
+定位与建图
+一、教学目标：
+1.标定里程计，校准定位
+2.适配实车建图算法到仿真中
+二、教学重点及难点
+重点：标定里程计
+难点：适配建图
+三、教学方法：
+实验法、启发式教学
+教学用具：
+计算机
+五、教学过程设计
+活动一：标定里程计
+里程计可以提供机器人从初始位置到当前时刻的相对位置变化，帮助机器人了解自己在环境中的大致位置。车走一米，里程计定位结果也为一米
+
+适配实车建图
+根据gmapping.sh找到建图核心launch为slam_gmapping.launch.py，然后在代码里打开使用仿真时间：
+
+找到几个关键话题：
+
+即gazebo仿真的里程计需要修改，在gz_ackermann_core.xacro里将发布话题由odom改为odom_combined：
+
+执行：bash racecar/gmapping.sh
+ros2 run tf2_tools view_frames
+
+然后执行键盘控制命令：
+ros2 run racecar racecar_teleop.py
+进行遥控建图，然后保存地图，执行命令：
+bash ~/racecar/save.sh
+具体保存路径需要看save.sh内容改为：
+#!/bin/bash
+# 设置保存地图的目标目录
+MAP_DIR="/home/racecar/racecar/src/racecar/map"
+MAP_NAME="ai_map"
+# 运行 map_saver_cli 命令保存地图
+ros2 run nav2_map_server map_saver_cli -f "$MAP_DIR/$MAP_NAME"
+结果为：
+
+小车在rviz中没模型原因：未启用仿真时间
+
+      
+课后小结： 
+   回顾本节课主要内容并归纳总结
+
+六、板书设计
+定位与建图
+标定里程计      适配建图
+七、课后作业练习
+在计算机上标定里程计
+八、教学反思
+	这节课内容难易适度，容易接受

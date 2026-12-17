@@ -12,7 +12,11 @@
 
 | 课次 | 主题 | 中文原件 | 英译（教案 / 实验） |
 |---|---|---|---|
+| 35 | 开发板简介（PCB / STM32 / 下位机板子） | `zh/实验三十五 开发板简介__教案.txt` / `__实验文档.txt` | — |
+| 36 | Keil5 + CubeMX 开发软件安装 | `zh/实验三十六 Keil5+cubemax开发软件安装__教案.txt` / `__实验文档.txt` | — |
+| 37 | STM32 工程创建、HAL 库、GPIO、LED 硬件设计 | `zh/实验三十七 …__教案.txt` / `__实验文档.txt` | — |
 | 38 | 串口通信原理、串口发送数据 | `zh/实验三十八 …__教案.txt` / `__实验原理.txt` | [lesson](stm32/en/exp38-uart-tx-lesson.md) / [principles](stm32/en/exp38-uart-tx-principles.md) |
+| 39 | PWM 原理讲解、呼吸灯演示 | `zh/实验三十九  PWM原理讲解，呼吸灯演示__教案.txt` / `__实验文档.txt` | — |
 | 40 | 独立看门狗（IWDG）原理 | `zh/实验四十 …__教案.txt` / `__实验文档.txt` | [lesson](stm32/en/exp40-iwdg-lesson.md) / [lab](stm32/en/exp40-iwdg-lab.md) |
 | 41 | 串口接收 ROS 上位机数据 | `zh/实验四十一 …__教案.txt` / `__实验文档.txt` | [lesson](stm32/en/exp41-uart-rx-from-ros-lesson.md) / [lab](stm32/en/exp41-uart-rx-from-ros-lab.md) |
 | 42 | 舵机控制 | `zh/实验四十二 …__教案.txt` / `__实验文档.txt` | [lesson](stm32/en/exp42-servo-lesson.md) / [lab](stm32/en/exp42-servo-lab.md) |
@@ -20,7 +24,7 @@
 | 44 | 加入看门狗代码 | `zh/实验四十四 …__教案.txt` / `__实验文档.txt` | [lesson](stm32/en/exp44-iwdg-code-lesson.md) / [lab](stm32/en/exp44-iwdg-code-lab.md) |
 
 > 课次编号有两套：目录名用「实验三十八/四十/四十一…」，而实验文档正文的标题是「实验五十八/六十/六十一…」。两者是同一批课件，按目录名的编号索引即可。
-> 实验 39（看门狗之前的定时器/中断课）不在本次抽取的 6 课里。
+> 中文原件已覆盖 `4-运动控制系统课程` 全部 10 课（35~44）；英译只做了 6 课（38、40~44），35~37、39 只有中文原文。
 
 ## 与上级协议的关系
 
@@ -43,5 +47,6 @@ AA | ESC_PWM_L | ESC_PWM_H | STEER_L | STEER_H | CHECKSUM | 55
 | `K1性能调优速查.md` | K1 / MUSE Pi Pro 平台调优 |
 | `红绿灯识别调参速查.md` | YOLO 训推、HSV 调参、`/road_perception` 约定 |
 | `资料包内容地图.md` | 厂商资料包里有什么、该看哪个 |
+| `course/README.md` | 厂商课程 docx 抽文（操作教程、实验一~三十五、课程总纲）；目录按原资料包镜像，只抽文字 |
 | `厂商导航教程-单点导航复现.md` | 出厂 `nav_one + get.py + RViz 点目标` 教程：资料索引、与现状的差异、AMCL 存活门与复现计划 |
 | `厂商导航实验-原文摘录.md` | 实验三十一/三十二/二十七 docx 文字摘录 + `新车必看` 导航段逐字稿 |

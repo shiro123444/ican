@@ -1,0 +1,286 @@
+实验六 话题通信
+实验目的
+编写话题通信C++版本。
+编写话题通信Python版本。
+实验内容
+讲解话题通信C++版本。
+讲解话题通信Python版本。
+实验仪器
+计算机（Windows即可）          一台
+实验原理
+话题通信是ROS中的一种通信方式，通过定义一个消息类型（如  geometry_msgs/msg/Twist  ），发布者（Publisher）可以将消息发布到一个特定的话题上，订阅者（Subscriber）可以订阅该话题并接收消息。
+实验步骤
+	任务简介
+设计一个能发布geometry_msgs/msg/Twist速度消息的发布者，一个能订阅该话题的订阅者。
+	C++版本
+创建功能包
+进入src目录下：cd racecar/src	
+ros2 pkg create topic_cpp --build-type ament_cmake --dependencies rclcpp geometry_msgs --node-name topic_pub_cpp
+编写代码
+将topic_pub_cpp.cpp代码粘贴到文件中：
+#include <chrono> // 包含 C++ 标准库中的时间相关功能
+#include <iostream> // 包含标准输入输出流功能
+#include <memory> // 包含智能指针等内存管理功能
+#include <thread> // 包含线程相关功能
+
+#include "rclcpp/rclcpp.hpp" // 包含 ROS 2 的 C++ 客户端库
+#include "geometry_msgs/msg/twist.hpp" // 包含 geometry_msgs/Twist 消息的定义
+//  
+using namespace std::chrono_literals; // 定义内存空间
+
+class Talker : public rclcpp::Node // 定义一个名为 Talker 的类，继承自 rclcpp::Node
+{
+public:
+    Talker() : Node("talker"), count_(0) // 构造函数，初始化节点名为 "talker"，并初始化 count_ 为 0
+    {
+        publisher_ = this->create_publisher<geometry_msgs::msg::Twist>("topic_cmd_vel", 10); // 创建一个发布者，发布 Twist 消息到 "topic_cmd_vel" 主题，队列大小为 10
+        timer_ = this->create_wall_timer(1s, std::bind(&Talker::timer_callback, this)); // 创建一个定时器，每 1 秒调用一次 timer_callback 函数
+    }
+
+private:
+    void timer_callback() // 定时器回调函数
+    {
+        auto message = geometry_msgs::msg::Twist(); // 创建一个 Twist 消息实例
+        message.linear.x = 1.0; // 设置线速度的 x 分量为 1.0
+        message.linear.y = 2.0; // 设置线速度的 y 分量为 2.0
+        message.linear.z = 3.0; // 设置线速度的 z 分量为 3.0
+        message.angular.x = 4.0; // 设置角速度的 x 分量为 4.0
+        message.angular.y = 5.0; // 设置角速度的 y 分量为 5.0
+        message.angular.z = 6.0; // 设置角速度的 z 分量为 6.0
+
+        RCLCPP_INFO( // 使用 ROS 2 的日志宏打印信息
+                    this->get_logger(), // 获取当前节点的日志记录器
+                    "已发布 Twist message:\n" // 打印的消息内容
+                    "  Linear: x = %f, y = %f, z = %f\n" // 打印线速度的 x、y、z 分量
+                    "  Angular: x = %f, y = %f, z = %f", // 打印角速度的 x、y、z 分量
+                    message.linear.x, message.linear.y, message.linear.z, // 线速度的 x、y、z 分量
+                    message.angular.x, message.angular.y, message.angular.z // 角速度的 x、y、z 分量
+                    );
+                    
+        publisher_->publish(message); // 发布 Twist 消息
+    }
+
+    rclcpp::TimerBase::SharedPtr timer_; // 定时器的智能指针
+    rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr publisher_; // 发布者的智能指针
+    size_t count_; // 用于计数的变量（目前未使用）
+};
+
+int main(int argc, char *argv[]) // 主函数
+{
+    rclcpp::init(argc, argv); // 初始化 ROS 2 客户端库
+    rclcpp::spin(std::make_shared<Talker>()); // 创建一个 Talker 节点并开始自旋，处理回调函数
+    rclcpp::shutdown(); // 关闭 ROS 2 客户端库
+    return 0; // 返回 0 表示程序正常结束
+}
+新建topic_sub_cpp.cpp，粘贴代码：
+#include <iostream> // 包含标准输入输出流功能
+#include <memory> // 包含智能指针等内存管理功能
+#include "rclcpp/rclcpp.hpp" // 包含 ROS 2 的 C++ 客户端库
+#include "geometry_msgs/msg/twist.hpp" // 包含 geometry_msgs/Twist 消息的定义
+
+class Listener : public rclcpp::Node // 定义一个名为 Listener 的类，继承自 rclcpp::Node
+{
+public:
+    Listener() : Node("listener") // 构造函数，初始化节点名为 "listener"
+    {
+        subscription_ = this->create_subscription<geometry_msgs::msg::Twist>( // 创建一个订阅者
+            "topic_cmd_vel", // 订阅的主题名称
+            10, // 队列大小
+            std::bind(&Listener::topic_callback, this, std::placeholders::_1) // 回调函数绑定
+        );
+    }
+
+private:
+    void topic_callback(const geometry_msgs::msg::Twist::SharedPtr msg) const // 回调函数，接收 Twist 消息的共享指针
+    {
+        RCLCPP_INFO( // 使用 ROS 2 的日志宏打印信息
+            this->get_logger(), // 获取当前节点的日志记录器
+            "已接收 Twist message:\n" // 打印的消息内容（这里有个小错误，应该是 "I" 而不是 "d"）
+            "  Linear: x = %f, y = %f, z = %f\n" // 打印线速度的 x、y、z 分量
+            "  Angular: x = %f, y = %f, z = %f", // 打印角速度的 x、y、z 分量
+            msg->linear.x, msg->linear.y, msg->linear.z, // 线速度的 x、y、z 分量
+            msg->angular.x, msg->angular.y, msg->angular.z // 角速度的 x、y、z 分量
+        );
+    }
+
+    rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr subscription_; // 订阅者的智能指针
+};
+
+int main(int argc, char *argv[]) // 主函数
+{
+    rclcpp::init(argc, argv); // 初始化 ROS 2 客户端库
+    rclcpp::spin(std::make_shared<Listener>()); // 创建一个 Listener 节点并开始自旋，处理回调函数
+    rclcpp::shutdown(); // 关闭 ROS 2 客户端库
+    return 0; // 返回 0 表示程序正常结束
+}
+修改配置
+粘贴CMakeLists.txt文件如下：
+cmake_minimum_required(VERSION 3.8)
+project(topic_cpp)
+
+if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+# find dependencies
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(geometry_msgs REQUIRED)
+
+add_executable(topic_pub_cpp src/topic_pub_cpp.cpp)
+add_executable(topic_sub_cpp src/topic_sub_cpp.cpp)
+target_include_directories(topic_pub_cpp PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_include_directories(topic_sub_cpp PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+
+target_compile_features(topic_sub_cpp  PUBLIC c_std_99 cxx_std_17)  # Require C99 and C++17
+target_compile_features(topic_pub_cpp PUBLIC c_std_99 cxx_std_17)  # Require C99 and C++17
+ament_target_dependencies(
+  topic_pub_cpp
+  geometry_msgs
+  "rclcpp"
+)
+
+ament_target_dependencies(
+  topic_sub_cpp
+  geometry_msgs
+  "rclcpp"
+)
+
+install(TARGETS topic_pub_cpp topic_sub_cpp
+  DESTINATION lib/${PROJECT_NAME})
+
+if(BUILD_TESTING)
+  find_package(ament_lint_auto REQUIRED)
+  # the following line skips the linter which checks for copyrights
+  # comment the line when a copyright and license is added to all source files
+  set(ament_cmake_copyright_FOUND TRUE)
+  # the following line skips cpplint (only works in a git repo)
+  # comment the line when this package is in a git repo and when
+  # a copyright and license is added to all source files
+  set(ament_cmake_cpplint_FOUND TRUE)
+  ament_lint_auto_find_test_dependencies()
+endif()
+
+ament_package()
+执行
+编译：~/racecar$ colcon build
+
+新开终端，输入命令：
+ros2 run topic_cpp topic_pub_cpp
+ros2 run topic_cpp topic_sub_cpp
+	Python版本
+创建功能包
+进入src目录下：cd racecar/src	
+ros2 pkg create topic_py --build-type ament_python --dependencies rclpy geometry_msgs --node-name topic_pub_py
+将topic_pub_py.py代码粘贴到文件中：
+import rclpy  # 导入 ROS 2 的 Python 客户端库
+from rclpy.node import Node  # 导入 Node 类
+from geometry_msgs.msg import Twist  # 导入 Twist 消息类型
+
+class Talker(Node):  # 定义一个名为 Talker 的类，继承自 Node
+    def __init__(self):
+        super().__init__('talker')  # 调用父类的构造函数，初始化节点名为 'talker'
+        self.publisher_ = self.create_publisher(Twist, 'topic_cmd_vel', 10)  # 创建一个发布者，发布 Twist 消息到 'topic_cmd_vel' 主题，队列大小为 10
+        timer_period = 1.0  # 定义定时器周期为 1 秒
+        self.timer = self.create_timer(timer_period, self.timer_callback)  # 创建一个定时器，每 1 秒调用一次 timer_callback 函数
+        self.count = 0  # 初始化计数器，虽然在这个例子中没有使用
+
+    def timer_callback(self):
+        msg = Twist()  # 创建一个 Twist 消息实例
+        msg.linear.x = 1.0  # 设置线速度的 x 分量为 1.0
+        msg.linear.y = 2.0  # 设置线速度的 y 分量为 2.0
+        msg.linear.z = 3.0  # 设置线速度的 z 分量为 3.0
+        msg.angular.x = 4.0  # 设置角速度的 x 分量为 4.0
+        msg.angular.y = 5.0  # 设置角速度的 y 分量为 5.0
+        msg.angular.z = 6.0  # 设置角速度的 z 分量为 6.0
+
+        # 使用 ROS 2 的日志宏打印信息
+        self.get_logger().info(
+            f"已发布 Twist message:\n"  # 打印的消息内容
+            f"  Linear: x = {msg.linear.x}, y = {msg.linear.y}, z = {msg.linear.z}\n"  # 打印线速度的 x、y、z 分量
+            f"  Angular: x = {msg.angular.x}, y = {msg.angular.y}, z = {msg.angular.z}"  # 打印角速度的 x、y、z 分量
+        )
+
+        self.publisher_.publish(msg)  # 发布 Twist 消息
+
+def main(args=None):
+    rclpy.init(args=args)  # 初始化 ROS 2 客户端库
+    talker = Talker()  # 创建一个 Talker 节点实例
+    rclpy.spin(talker)  # 开始自旋，处理回调函数
+    talker.destroy_node()  # 销毁节点
+    rclpy.shutdown()  # 关闭 ROS 2 客户端库
+
+if __name__ == '__main__':
+main()  # 调用主函数
+编写代码
+新建topic_sub_py.py，粘贴代码：
+import rclpy  # 导入 ROS 2 的 Python 客户端库
+from rclpy.node import Node  # 导入 Node 类
+from geometry_msgs.msg import Twist  # 导入 Twist 消息类型
+
+class Listener(Node):  # 定义一个名为 Listener 的类，继承自 Node
+    def __init__(self):
+        super().__init__('listener')  # 调用父类的构造函数，初始化节点名为 'listener'
+        self.subscription = self.create_subscription(  # 创建一个订阅者
+            Twist,  # 消息类型为 Twist
+            'topic_cmd_vel',  # 订阅的主题名称
+            self.topic_callback,  # 回调函数
+            10  # 队列大小
+        )
+
+    def topic_callback(self, msg):  # 回调函数，接收 Twist 消息
+        # 使用 ROS 2 的日志宏打印信息
+        self.get_logger().info(
+            f"已接收 Twist message:\n"  # 打印的消息内容
+            f"  Linear: x = {msg.linear.x}, y = {msg.linear.y}, z = {msg.linear.z}\n"  # 打印线速度的 x、y、z 分量
+            f"  Angular: x = {msg.angular.x}, y = {msg.angular.y}, z = {msg.angular.z}"  # 打印角速度的 x、y、z 分量
+        )
+
+def main(args=None):
+    rclpy.init(args=args)  # 初始化 ROS 2 客户端库
+    listener = Listener()  # 创建一个 Listener 节点实例
+    rclpy.spin(listener)  # 开始自旋，处理回调函数
+    listener.destroy_node()  # 销毁节点
+    rclpy.shutdown()  # 关闭 ROS 2 客户端库
+
+if __name__ == '__main__':
+    main()  # 调用主函数
+修改配置
+setup.py文件如下：
+from setuptools import find_packages, setup
+
+package_name = 'topic_py'
+
+setup(
+    name=package_name,
+    version='0.0.0',
+    packages=find_packages(exclude=['test']),
+    data_files=[
+        ('share/ament_index/resource_index/packages',
+            ['resource/' + package_name]),
+        ('share/' + package_name, ['package.xml']),
+    ],
+    install_requires=['setuptools'],
+    zip_safe=True,
+    maintainer='racecar',
+    maintainer_email='racecar@todo.todo',
+    description='TODO: Package description',
+    license='TODO: License declaration',
+    tests_require=['pytest'],
+    entry_points={
+        'console_scripts': [
+            'topic_sub_py = topic_py.topic_sub_py:main',
+            'topic_pub_py = topic_py.topic_pub_py:main',
+        ]
+    },
+)
+
+执行
+编译：~/racecar$ colcon build
+新开终端，输入命令：
+ros2 run topic_py topic_pub_py
+ros2 run topic_py topic_sub_py

@@ -1,0 +1,99 @@
+实验二十六 建图算法讲解与切换
+实验目的
+1、理解激光雷达、IMU、SLAM和TF在二维建图链路中的不同作用。
+2、掌握GMapping + RF2O的基本原理，了解Cartographer 2D、Hector SLAM和SLAM Toolbox + RF2O + IMU方案的特点。
+3、掌握从现有Cartographer建图切换到GMapping + RF2O，并检查节点、话题、TF和RViz2地图的方法。
+4、能够根据墙体重影、里程计漂移和TF异常判断建图质量及故障位置。
+实验内容
+1、讲解GMapping + RF2O、Cartographer 2D、Hector SLAM和SLAM Toolbox + RF2O + IMU的原理与适用条件。
+2、分析gmapping.sh、Run_car.launch.py、RF2O与GMapping之间的数据和TF关系。
+3、停止现有建图程序，启动GMapping + RF2O并验证/scan、/odom_rf2o、/map和TF链。
+4、在WSL/RViz2中遥控建图、保存地图，并切换回项目默认的Cartographer建图方式。
+
+实验仪器
+1、进迭时空车一台，包含激光雷达、IMU和底盘控制器。
+2、计算机一台，安装MobaXterm、WSL、ROS2 Humble和RViz2。
+实验原理
+1、建图链路与TF职责
+二维建图包含环境观测、短期运动估计和全局地图估计三个层次。激光雷达通过/scan提供环境距离；RF2O根据连续激光帧估计短期运动；GMapping结合激光与里程计建立栅格地图。算法切换时，同一时刻只能保留一个map -> odom发布者。
+map --GMapping--> odom --RF2O--> base_footprint --静态TF--> laser_link
+/scan -> RF2O -> /odom_rf2o
+/scan + odom TF -> GMapping -> /map
+2、GMapping + RF2O
+GMapping使用Rao-Blackwellized粒子滤波。每个粒子保存一条候选轨迹和对应栅格地图；新激光到来后，算法先利用里程计进行运动预测，再通过扫描匹配修正位姿，并根据激光与地图的一致性更新权重和选择性重采样。进迭时空车没有编码器，因此由RF2O比较连续二维激光扫描，输出/odom_rf2o和odom -> base_footprint。GMapping本身不直接融合IMU。
+3、Cartographer 2D
+Cartographer 2D通过扫描匹配建立局部子地图，并可通过位姿图约束与全局优化修正累计误差。本项目当前使用/scan和/IMU_data，不使用外部里程计。Cartographer算法支持回环优化，但当前小车配置已关闭全局约束搜索和周期优化，因此实际运行表现以当前配置为准。
+4、Hector SLAM
+Hector SLAM在多分辨率栅格地图上直接优化当前激光扫描的位姿，典型配置不依赖轮式里程计，适合没有编码器的平台。它要求激光更新稳定、运动速度较低且环境几何结构充分；快速转弯、长直走廊、大面积玻璃和动态障碍物会削弱扫描匹配。经典Hector SLAM不以完整的位姿图回环优化为主要特点。
+5、SLAM Toolbox + RF2O + IMU
+SLAM Toolbox是基于Karto扫描匹配和位姿图优化的ROS2二维SLAM工具箱，支持闭环、位姿图序列化、继续建图和定位模式。SLAM Toolbox不直接融合IMU；推荐先由EKF融合RF2O里程计和IMU，再把融合后的odom -> base_footprint提供给SLAM Toolbox。此方案在本实验中用于原理比较，不作为已集成的运行步骤。
+/scan -> RF2O -> /odom_rf2o --+
+                               +-> EKF -> odom -> base_footprint
+/IMU_data --------------------+
+/scan + odom TF -> SLAM Toolbox -> map -> odom
+表1  二维激光建图方案对比
+方案
+核心原理
+传感器与里程计
+回环及工程特点
+本课程定位
+GMapping + RF2O
+Rao-Blackwellized粒子滤波、扫描匹配和栅格地图；RF2O提供激光里程计。
+GMapping使用/scan和odom TF；RF2O由连续激光帧输出/odom_rf2o，不直接使用IMU。
+没有独立位姿图后端；结构直观，依赖连续里程计和环境几何。
+本节实际演示的切换方案。
+Cartographer 2D
+扫描匹配、局部子地图和位姿图优化。
+本项目使用/scan和/IMU_data，不使用外部里程计。
+算法支持回环；本车当前配置关闭了全局约束搜索和周期优化。
+项目现有默认建图方案，用作切换基线。
+Hector SLAM
+在多分辨率栅格地图上直接优化激光扫描位姿。
+典型配置不依赖轮式里程计；要求雷达稳定且环境结构充分。
+经典方案全局回环能力较弱；快速运动或几何退化时易丢失。
+原理介绍，当前项目未集成。
+SLAM Toolbox + RF2O + IMU
+Karto扫描匹配、位姿图约束与图优化。
+RF2O与IMU先由EKF融合为连续odom TF；SLAM Toolbox使用/scan和该TF。
+支持闭环、位姿图序列化、继续建图和定位模式；TF与融合配置更复杂。
+升级方案介绍，当前项目未集成。
+实验步骤
+步骤一：启动GMapping + RF2O
+在MobaXterm主终端进入小车工作空间并启动切换后的建图脚本。
+cd ~/racecar
+bash gmapping.sh
+预期结果：终端依次显示底盘、雷达、IMU、RF2O和GMapping启动信息，并保持运行。
+图2  gmapping.sh启动GMapping 
+
+步骤三：检查节点和关键话题
+另开MobaXterm终端加载环境，检查RF2O、GMapping和三类关键话题。
+ros2 topic hz /scan
+ros2 topic hz /odom_rf2o
+ros2 topic echo /map --once --field info
+预期结果：RF2O和GMapping节点存在，/scan与/odom_rf2o持续输出，/map能够返回地图分辨率和尺寸信息。
+ 
+图3  RF2O、GMapping节点及/scan、/odom_rf2o、/map检查结果
+
+步骤四：检查TF链
+分别检查RF2O和GMapping负责的坐标变换。每条命令观察到持续输出后按Ctrl+C结束。
+ros2 run tf2_ros tf2_echo odom base_footprint
+ros2 run tf2_ros tf2_echo map odom
+预期结果：odom -> base_footprint由RF2O持续更新，map -> odom由GMapping持续更新，完整TF链连通。
+图4  map -> odom -> base_footprint的TF检查结果
+
+步骤六：低速遥控完成建图
+在MobaXterm另开终端启动遥控程序。
+ros2 run racecar racecar_teleop.py
+低速、匀速沿场地外围行驶，直线段保持稳定，转弯采用较大圆弧。第一圈覆盖主要边界，第二圈回到已经经过的区域，观察墙体是否基本重合。
+步骤七：保存GMapping地图
+建图完成后在MobaXterm另开终端保存地图，并检查生成文件。
+cd ~/racecar
+bash save.sh
+ 
+图7  GMapping地图保存成功及文件检查结果
+
+结果分析
+1、如果/scan正常但/odom_rf2o没有数据，先检查RF2O节点、雷达坐标方向和odom -> base_footprint。
+2、如果/odom_rf2o正常但/map不更新，检查GMapping节点、map -> odom、Fixed Frame和/map显示项。
+3、如果地图出现双墙或转弯撕裂，先降低车速并平滑转向，再判断RF2O是否在长走廊、玻璃或动态环境中发生漂移。
+4、如果地图或激光在两个位置间跳动，检查是否同时运行多个建图节点，或存在重复TF发布者。

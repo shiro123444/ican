@@ -1,0 +1,78 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+4
+授课题目（教学章、节或主题）：
+实验二十六 建图算法讲解与切换
+一、教学目标
+1、理解激光雷达、里程计、IMU、SLAM和TF在二维建图链路中的不同作用。
+2、掌握GMapping + RF2O原理，了解Cartographer 2D、Hector SLAM和SLAM Toolbox + RF2O + IMU的特点。
+3、掌握停止Cartographer、启动GMapping + RF2O以及检查节点、话题和TF的方法。
+4、能够在WSL/RViz2中完成建图观察、地图保存和算法切换验收。
+二、教学重点及难点
+重点：理解GMapping、RF2O与TF的职责，完成GMapping + RF2O启动、建图和保存。
+难点：区分算法能力与本车当前配置，理解SLAM Toolbox中RF2O、IMU、EKF和TF之间的关系，并避免重复TF发布。
+三、教学方法
+实验法、演示法、对比教学法、任务驱动法、启发式教学
+四、教学用具
+1、进迭时空车一台，包含激光雷达、IMU和底盘控制器。
+2、计算机一台，安装MobaXterm、WSL、ROS2 Humble和RViz2。
+3、具有墙角和固定障碍物的平整室内建图区域。
+五、教学过程设计
+（一）实验原理
+GMapping使用Rao-Blackwellized粒子滤波建立栅格地图，需要连续里程计进行运动预测；进迭时空车没有编码器，因此由RF2O根据连续激光帧提供/odom_rf2o和odom -> base_footprint。GMapping发布/map和map -> odom，不直接使用IMU。
+Cartographer 2D使用扫描匹配、局部子地图和位姿图。算法支持回环，但本车当前配置关闭全局约束搜索和周期优化。Hector SLAM在多分辨率栅格地图上直接优化激光位姿，典型配置不依赖轮式里程计。
+SLAM Toolbox基于Karto扫描匹配与位姿图优化，支持闭环、序列化和继续建图。SLAM Toolbox不直接融合IMU；RF2O和IMU应先由EKF融合，再向SLAM Toolbox提供连续odom TF。
+表1  二维激光建图方案对比
+方案
+核心原理
+传感器与里程计
+回环及工程特点
+本课程定位
+GMapping + RF2O
+Rao-Blackwellized粒子滤波、扫描匹配和栅格地图；RF2O提供激光里程计。
+GMapping使用/scan和odom TF；RF2O由连续激光帧输出/odom_rf2o，不直接使用IMU。
+没有独立位姿图后端；结构直观，依赖连续里程计和环境几何。
+本节实际演示的切换方案。
+Cartographer 2D
+扫描匹配、局部子地图和位姿图优化。
+本项目使用/scan和/IMU_data，不使用外部里程计。
+算法支持回环；本车当前配置关闭了全局约束搜索和周期优化。
+项目现有默认建图方案，用作切换基线。
+Hector SLAM
+在多分辨率栅格地图上直接优化激光扫描位姿。
+典型配置不依赖轮式里程计；要求雷达稳定且环境结构充分。
+经典方案全局回环能力较弱；快速运动或几何退化时易丢失。
+原理介绍，当前项目未集成。
+SLAM Toolbox + RF2O + IMU
+Karto扫描匹配、位姿图约束与图优化。
+RF2O与IMU先由EKF融合为连续odom TF；SLAM Toolbox使用/scan和该TF。
+支持闭环、位姿图序列化、继续建图和定位模式；TF与融合配置更复杂。
+升级方案介绍，当前项目未集成。
+活动一：明确数据流与TF职责
+讲解/scan -> RF2O -> /odom_rf2o，以及map -> odom -> base_footprint -> laser_link。
+强调同一时刻只能保留一个map -> odom发布者，算法切换必须先停止旧程序。
+活动二：启动GMapping + RF2O
+进入~/racecar，执行bash gmapping.sh，观察底盘、雷达、IMU、RF2O与GMapping启动日志。
+
+活动三：检查节点、话题和TF
+检查RF2O和slam_gmapping节点，检查/scan、/odom_rf2o和/map。
+使用tf2_echo检查odom -> base_footprint和map -> odom，确认两段TF持续更新且来源唯一。
+
+（七）课后小结
+回顾传感器、里程计和SLAM的分工；总结GMapping + RF2O的实际切换流程；说明Hector SLAM与SLAM Toolbox方案的适用条件。
+六、板书设计
+实验二十六 建图算法讲解与切换
+传感器观测 → 短期里程计 → 全局SLAM
+map --GMapping--> odom --RF2O--> base_footprint --静态TF--> laser_link
+Cartographer停止 → gmapping.sh → 节点/话题/TF → RViz2建图 → 保存地图 → 切换回Cartographer
+对比：GMapping + RF2O、Cartographer 2D、Hector SLAM、SLAM Toolbox + RF2O + IMU
+七、课后作业练习
+1、为什么没有编码器时，GMapping仍然需要RF2O，而Hector SLAM通常可以不接外部里程计？
+2、为什么从Cartographer切换到GMapping前，必须先停止原来的建图程序？
+3、在SLAM Toolbox + RF2O + IMU方案中，为什么IMU通常先与RF2O经过EKF融合，而不是直接作为SLAM Toolbox的输入？
+4、当地图出现双墙时，怎样初步区分是RF2O里程计漂移，还是GMapping建图链路的问题？
+八、教学反思
+学生容易把RF2O误认为建图算法，也容易把IMU误认为SLAM Toolbox的直接输入。教学中应先画清数据流和TF责任，再进行脚本切换；实验验收应同时检查话题、TF和地图质量。

@@ -1,0 +1,111 @@
+实验十五 二维地图栅格化原理讲解
+实验目的
+地图文件及原理讲解
+代码测试
+实验内容
+介绍栅格地图原理
+进行简单代码测试
+实验仪器
+计算机（Windows即可）          一台
+实验原理
+无
+实验步骤
+	地图文件介绍
+
+xxx.pgm 本质是一张图片，直接使用图片查看程序即可打开。
+xxx.yaml 保存的是地图的元数据信息，用于描述图片，内容格式如下:
+image: ai_map.pgm
+mode: trinary
+resolution: 0.05
+origin: [-10, -10, 0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.25
+image:被描述的图片资源路径，可以是绝对路径也可以是相对路径。
+resolution: 图片分片率(单位: m/像素)。
+origin: 地图中左下像素的二维姿势，为（x，y，偏航），偏航为逆时针旋转（偏航= 0表示无旋转）。
+occupied_thresh: 占用概率大于此阈值的像素被视为完全占用,166
+free_thresh: 占用率小于此阈值的像素被视为完全空闲,64
+negate: 是否应该颠倒白色/黑色自由/占用的语义。
+map_server 中障碍物计算规则:
+
+地图中的每一个像素取值在 [0,255] 之间，白色为 255，黑色为 0，该值设为 x；.map_server 会将像素值作为判断是否是障碍物的依据，首先计算比例: p = (255 - x) / 255.0，白色为0，黑色为1(negate为true，则p = x / 255.0)；
+根据计算的比例判断是否是障碍物，如果 p > occupied_thresh 那么视为障碍物，如果 p < free_thresh 那么视为无物。
+	原理
+地图栅格化：将连续的二维空间划分为离散的网格单元（格子）。每个网格单元对应现实世界中的一个区域，其状态可以是“空闲”、“被占用”或“未知”。
+
+分辨率：网格的分辨率决定了每个单元的大小，进而影响地图的细节程度。分辨率越高，地图越精细，但计算和存储开销也越大。
+传感器数据融合：机器人的传感器（如激光雷达）会提供环境的测量数据。这些数据被用来更新网格单元的状态。例如，如果激光雷达检测到某个方向上有障碍物，则对应方向的网格单元会被标记为“被占用”。
+
+地图更新：机器人在环境中移动时，传感器不断获取新的数据，地图会根据这些数据动态更新。通过这种方式，机器人可以逐步构建出环境的地图。
+	代码测试
+新建py文件/home/racecar/racecar/install/racecar/lib/racecar/map_test.py，添加可执行权限：
+
+修改代码如下：
+#!/usr/bin/env python3
+import rclpy
+from rclpy.node import Node
+from nav_msgs.msg import OccupancyGrid
+import numpy as np
+
+class GridMapNode(Node):
+    def __init__(self):
+        super().__init__('grid_map_node')
+        self.publisher = self.create_publisher(OccupancyGrid, 'map', 10)
+        self.timer = self.create_timer(1.0, self.publish_map)  # 每秒更新一次地图
+
+        # 初始化地图参数
+        self.map_width = 200  # 地图宽度（单位：格子数）
+        self.map_height = 100  # 地图高度（单位：格子数）
+        self.map_resolution = 0.1  # 地图分辨率（单位：米/格子）
+        self.map_origin_x = -5.0  # 地图原点的x坐标（单位：米）
+        self.map_origin_y = -5.0  # 地图原点的y坐标（单位：米）
+        self.map_data = np.zeros(self.map_width * self.map_height, dtype=np.int8)  # 地图数据初始化为0（未知）
+
+    def publish_map(self):
+        # 创建OccupancyGrid消息
+        map_msg = OccupancyGrid()
+        map_msg.header.stamp = self.get_clock().now().to_msg()
+        map_msg.header.frame_id = 'map'
+        map_msg.info.resolution = self.map_resolution
+        map_msg.info.width = self.map_width
+        map_msg.info.height = self.map_height
+        map_msg.info.origin.position.x = self.map_origin_x
+        map_msg.info.origin.position.y = self.map_origin_y
+        map_msg.info.origin.position.z = 0.0
+        map_msg.info.origin.orientation.x = 0.0
+        map_msg.info.origin.orientation.y = 0.0
+        map_msg.info.origin.orientation.z = 0.0
+        map_msg.info.origin.orientation.w = 1.0
+
+        # 假设更新地图数据（这里只是简单地将地图中心区域标记为“被占用”）
+        for i in range(self.map_width // 4, 2 * self.map_width // 4):
+            for j in range(self.map_height // 4, 2 * self.map_height // 4):
+                self.map_data[i + j * self.map_width] = 40  # 100表示“被占用”
+
+        map_msg.data = self.map_data.tolist()
+        self.publisher.publish(map_msg)
+        self.get_logger().info('Published map')
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = GridMapNode()
+    rclpy.spin(node)
+    node.destroy_node()
+    rclpy.shutdown()
+
+if __name__ == '__main__':
+    main()
+添加配置文件到/home/racecar/racecar/src/racecar/CMakeLists.txt，内容为：
+install(PROGRAMS
+  scripts/map_test.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+然后执行：ros2 run racecar map_test.py
+rviz2
+
+添加地图可视化
+
+然后简单调参查看效果，这里不一一列举。
+	其它
+如果vscode无法查看pgm图片：

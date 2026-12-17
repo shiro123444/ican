@@ -1,0 +1,997 @@
+进迭时空课程
+
+目录TOC \o "1-3" \h \u 
+	 HYPERLINK \l _Toc30927 1 硬件介绍	 PAGEREF _Toc30927 \h 3
+	 HYPERLINK \l _Toc13310 2 SSH连接与网络配置	 PAGEREF _Toc13310 \h 4
+	 HYPERLINK \l _Toc27721 1.1 安装MobaXterm软件	 PAGEREF _Toc27721 \h 4
+	 HYPERLINK \l _Toc24080 1.2 远程连接小车	 PAGEREF _Toc24080 \h 4
+	 HYPERLINK \l _Toc28727 1.3 网络配置	 PAGEREF _Toc28727 \h 5
+	 HYPERLINK \l _Toc7425 3 ROS2基础指令与Linux基础指令	 PAGEREF _Toc7425 \h 6
+	 HYPERLINK \l _Toc24532 3.1 ROS2相关命令	 PAGEREF _Toc24532 \h 6
+	 HYPERLINK \l _Toc8954 3.1.1 包与节点	 PAGEREF _Toc8954 \h 6
+	 HYPERLINK \l _Toc16664 3.1.2 话题通信	 PAGEREF _Toc16664 \h 6
+	 HYPERLINK \l _Toc20667 3.1.3 工作空间与编译	 PAGEREF _Toc20667 \h 6
+	 HYPERLINK \l _Toc16838 3.1.4 其它工具	 PAGEREF _Toc16838 \h 7
+	 HYPERLINK \l _Toc13562 3.2 Linux基础指令	 PAGEREF _Toc13562 \h 7
+	 HYPERLINK \l _Toc21969 3.2.1 常用	 PAGEREF _Toc21969 \h 7
+	 HYPERLINK \l _Toc23462 3.2.2 压缩解压	 PAGEREF _Toc23462 \h 7
+	 HYPERLINK \l _Toc18955 3.2.3 执行脚本	 PAGEREF _Toc18955 \h 8
+	 HYPERLINK \l _Toc5216 4 键盘遥控操作教程	 PAGEREF _Toc5216 \h 9
+	 HYPERLINK \l _Toc30018 4.1.1 快速测试	 PAGEREF _Toc30018 \h 9
+	 HYPERLINK \l _Toc20909 5 传感器数据可视化	 PAGEREF _Toc20909 \h 10
+	 HYPERLINK \l _Toc17195 6 遥控建图-地图保存与查看	 PAGEREF _Toc17195 \h 11
+
+	 硬件介绍
+（着重讲解电池充电注意事项）
+
+	 SSH连接与网络配置
+安装MobaXterm软件
+远程连接小车
+无人车已经配置了AP模式 （热点）：
+ssid：bianbu 
+密码：12345678
+使用电脑连接bianbu的WiFi即可：
+10.42.0.1
+然后打开MobaXterm
+
+有线连接小车（保底）
+连接网线
+配置自己电脑静态IP
+
+有线网口默认静态IP：192.168.10.123
+ssh  HYPERLINK "mailto:bianbu@192.168.10.123" bianbu@192.168.10.123
+密码：1
+网络配置
+无线网卡默认热点模式
+ssid：bianbu 
+密码：12345678
+切换连接WiFi  zk
+sudo nmcli device wifi connect zk password "18538748148"
+切换热点模式
+sudo nmtui
+
+先取消zk连接
+再sudo nmtui
+
+选中 Enter
+
+	 ROS2与Linux基础指令
+	ROS2相关命令
+包与节点
+指令
+作用
+示例或说明
+ros2 run <包名> <可执行文件>
+启动一个节点
+ros2 run turtlesim turtlesim_node
+ros2 run turtlesim turtle_teleop_key
+ros2 node list
+列出当前所有运行的节点
+-
+ros2 node info /<节点名>
+查看某个节点的详细信息（订阅/发布的话题、提供的服务等）
+ros2 node info /turtlesim
+
+话题通信
+指令
+作用
+示例或说明
+ros2 topic list
+列出当前所有活动的话题
+-
+ros2 topic echo /<话题名>
+在终端实时打印话题上发布的消息
+ros2 topic echo /turtle1/cmd_vel
+ros2 topic info /<话题名>
+查看话题的消息类型、发布者/订阅者数量
+ros2 topic info /turtle1/pose
+ros2 topic pub
+通过命令行手动发布消息到话题
+ros2 topic pub /turtle1/cmd_vel geometry_msgs/Twist "{linear: {x: 2.0}}"
+ros2 topic hz /<话题名>
+查看话题的发布频率
+ros2 topic hz /turtle1/pose
+
+工作空间与编译
+指令
+作用
+示例或说明
+colcon build
+编译整个工作空间中的所有包
+必须在工作空间根目录下执行
+colcon build --packages-select <包名>
+只编译指定的单个或多个包
+colcon build --packages-select my_package
+rosdep install
+安装工作空间中所有包的依赖项
+通常在使用colcon build前执行
+source install/setup.bash
+将编译好的包加载到当前终端环境
+编译后必须执行，否则找不到新编译的程序
+
+其它工具
+Rviz2
+
+  rqt 
+
+ tf2
+
+	Linux基础指令
+常用
+
+命令
+作用
+示例
+ls
+查看当前文件夹下的内容
+ls/dev
+pwd
+查看当前所在目录
+
+cd 
+切换文件夹
+cd ..
+mkdir 
+创建目录
+Mkdir -p work/src
+rm
+删除指定的文件名
+rm -r
+clear
+清屏
+
+ip
+查本机IP
+ip address show         ifconfig
+chmod
+添加权限
+sudo chmod -R 777 test/
+kill
+杀死进程
+killall -9 ros2
+ping
+测试与目标主机的连通性
+ping 10.42.0.1
+压缩解压
+压缩：zip -r racecar_6_15.zip racecar/
+解压：unzip racecar_6_15.zip
+执行脚本
+./car.sh
+bash car.sh
+
+	 键盘遥控操作教程
+如何修改速度一并讲解一下
+快速测试
+上电--远程连接--打开电调
+cd racecar
+bash mapping.sh
+
+ros2 run racecar racecar_teleop.py
+
+  
+
+ U（左转+前进）   i （前进）   o（右转+前进）
+   j （左转）        k（停止）    l（右转）
+   m （左转+倒退）   , （倒退）   .（右转+倒退）
+W（加速） s（减速）
+
+程序终止：ctrl+c即可关闭程序
+代码讲解
+键盘遥控不是发「速度 0.5 m/s」这类导航指令，而是把电调、舵机的 PWM 数值（例如油门 1553、转向 90）通过话题 /teleop_cmd_vel 交给底盘驱动。下面按「你怎么操作 → 代码算什么 → 车怎么动」说明。
+4.2.1 按一次 i 键，车里发生了什么
+
+上电并 SSH 登录后，典型顺序：终端 1 执行 bash car.sh 启动底盘；终端 2 执行 ros2 run racecar racecar_teleop.py，在终端 2 按 i。
+步骤
+你在哪里做
+结果
+1
+终端 2 按 i
+racecar_teleop 读到键 i
+2
+脚本内计算
+油门 PWM=1553，转向 PWM=90（实车 speed_start_value=53）
+3
+发布话题
+/teleop_cmd_vel，linear.x=1553，angular.z=90
+4
+racecar_driver
+teleop_TwistCallback → send_cmd(1553, 1500)
+5
+串口 /dev/car
+电调前进、舵机回中；按 k 发 1500/90 停车
+
+4.2.2 两个终端分别输入什么
+
+图 4-2  两个终端要做什么
+# 终端 1
+cd ~/workspace/racecar
+source install/setup.bash
+bash car.sh
+
+# 终端 2（在这里按键）
+cd ~/workspace/racecar
+source install/setup.bash
+ros2 run racecar racecar_teleop.py
+只练遥控：终端 1 用 car.sh 即可。
+边建图边遥控：终端 1 改为 bash mapping.sh（按 f 存图时焦点留在终端 1）；终端 2 仍是 teleop。
+4.2.3 racecar_teleop.py：按键如何变成 1553、90
+文件：~/workspace/racecar/src/racecar/scripts/racecar_teleop.py。改完需 colcon build --packages-select racecar。
+按 i（前进）时代码实际计算（无 w 加速偏置时）：
+control_speed = 1 * (53 + speed_bias) + 1500   # → 1553
+control_turn  = 0 * (60 + turn_bias) + 90      # → 90
+pub.publish(Twist(linear.x=1553, angular.z=90))  # 话题 /teleop_cmd_vel
+按 , 后退：在同样公式上多减 140，得到约 1407。
+按 j 左转：control_turn = 1×60+90 = 150；按 l 右转：30。
+按 w / s：不立刻动车，只改 speed_bias，下次按 i 时油门更大/更小。
+按 k：发布中位 1500 / 90，车停。
+4.2.4 racecar_driver：收到 1553 后怎么下发
+文件：~/workspace/racecar/src/racecar_driver/src/racecar_driver_node.cpp。car.sh 会启动该节点。
+遥控话题与导航话题是两条路，不要混用：
+话题
+谁发布
+linear.x含义
+驱动怎么处理
+/teleop_cmd_vel
+racecar_teleop
+油门 PWM，如 1553
+原样 send_cmd 给电调
+/teleop_cmd_vel
+racecar_teleop
+转向 PWM，如 90
+换算舵机 PWM 后 send_cmd
+/car_cmd_vel
+Nav2 等
+一般为速度量
+×100/×500 再加 1500 换算
+
+// 遥控回调（摘录）
+angle = 2500.0 - twist->angular.z * 2000.0 / 180.0;
+// angular.z=90 → angle≈1500
+send_cmd((uint16_t)twist->linear.x, (uint16_t)angle);
+4.2.5 键位表与调速改哪里
+按键
+小车动作
+发布的PWM约值
+i
+前进
+linear.x≈1553，angular.z=90
+,
+后退
+linear.x≈1407
+j / l
+原地左/右转
+angular.z≈150 / 30
+k
+停止
+1500 / 90
+w / s
+下次前进更快/更慢
+改 speed_bias
+a / d
+转向更猛/更轻
+改 turn_bias
+
+觉得…
+改这个变量
+文件
+按键后几乎不动
+增大 speed_start_value（现 53）
+racecar_teleop.py
+前进太猛
+减小 speed_start_value 或按 s
+racecar_teleop.py
+直行偏左/偏右
+改 turn_mid（现 90）
+racecar_teleop.py
+转弯不够
+增大 turn_start_value（现 60）
+racecar_teleop.py
+
+ros2 topic echo /teleop_cmd_vel
+# 按住 i 时应看到 linear.x: 1553.0  angular.z: 90.0
+更完整说明见 ~/workspace/racecar/doc/键盘遥控.md
+话题
+回调
+说明
+/teleop_cmd_vel
+teleop_TwistCallback
+linear.x 作油门 PWM；angular.z 换算舵机 PWM
+/car_cmd_vel
+TwistCallback
+导航用，×100/×500 与 ×1300 缩放
+按键
+作用
+i / ,
+前进 / 后退
+j / l
+左转 / 右转
+u o m .
+前进/后退 + 转向组合
+k、空格
+停止（回中位 PWM）
+w / s
+油门偏置 ±1（speed_bias，上限 450）
+a / d
+转向偏置 ±2（turn_bias，上限 80）
+参数
+实车默认
+调参效果
+speed_start_value
+53
+增大则单次按键更快
+speed_mid
+1500
+油门中位/停止
+turn_start_value
+60
+转向幅度
+turn_mid
+90
+直行舵机中位
+	 传感器数据可视化
+	雷达
+ros2 topic echo /scan
+
+	IMU
+/IMU_date
+ros2 topic echo /IMU_data
+
+	 遥控建图-地图保存与查看
+	快速测试
+上电 → 远程连接 → 打开电调。
+创建一个远程终端，输入：
+cd ~/workspace/racecar
+bash mapping.sh
+
+约 6 秒后出现快捷键提示。保持本终端焦点；另开终端可运行 
+ros2 run racecar racecar_teleop.py 
+遥控小车。
+建图过程在 RViz 中查看 /map、/scan。在本终端按 f 保存地图。
+
+保存路径：~/workspace/racecar/map/map_时间戳.pgm 与 .yaml
+程序终止：Ctrl+C。
+
+代码讲解
+racecar 工作区采用 Cartographer 2D SLAM（激光 + IMU），不依赖轮速里程计。启动命令：bash mapping.sh。
+6.2.1 整体架构
+
+图 6-1  建图数据流
+雷达：镭神 LSN10，驱动 lslidar_driver，话题 /scan。
+IMU：imu_get，话题 /IMU_data，frame_id 为 IMU_link。
+SLAM：cartographer_node + occupancy_grid_node，输出 /map。
+6.2.2 TF坐标系
+
+变换
+发布节点
+说明
+map → odom → base_footprint
+cartographer_node
+动态 TF
+base_footprint → laser_link
+static_transform_publisher
+平移 (0.07, 0, 0) m
+base_footprint → IMU_link
+static_transform_publisher
+平移 (0.1653, 0, 0) m
+
+6.2.3 文件调用关系
+mapping.sh
+│
+├─[后台] ros2 launch racecar Run_explorer.launch.py
+│   │
+│   ├─ racecar_driver_node
+│   ├─ joint_state_publisher
+│   │
+│   ├─ IncludeLaunch → lslidar_driver/lsn10_launch.py
+│   │       └── LaserScan，话题为 /scan
+│   │
+│   ├─ IncludeLaunch → imu_get/imu_get.launch.py
+│   │       └── Imu，话题 /IMU_data，frame_id = IMU_link
+│   │
+│   ├─ static_transform_publisher
+│   │       base_footprint → laser_link  (0.07, 0, 0, 0, 0, 0)
+│   ├─ static_transform_publisher
+│   │       base_footprint → IMU_link    (0.1653, 0, 0, 0, 0, 0)
+│   │
+│   ├─ [Timer 2.0s] IncludeLaunch → cartographer.launch.py    ★ 建图核心
+│   │       │
+│   │       ├─ Node: cartographer_node
+│   │       │     package: cartographer_ros
+│   │       │     args: -configuration_directory .../config/cartographer
+│   │       │           -configuration_basename racecar_2d.lua
+│   │       │     remappings: ('imu', '/IMU_data')
+│   │       │     订阅: /scan（Cartographer 默认）
+│   │       │     发布: TF、submap、轨迹等
+│   │       │
+│   │       └─ Node: cartographer_occupancy_grid_node
+│   │             args: -resolution 0.05 -publish_period_sec 1.0
+│   │             发布: /map
+│   │
+│   └─ Node: rviz2 -d rviz/racecar_cartographer.rviz
+│
+└─[前台] ros2 run nav2_waypoint_cycle nav2_waypoint_cycle
+        └── 线程读 stdin：f → _save_map() → map_saver_cli
+6.2.4 mapping.sh
+单终端完成建图与存图；按 f 时焦点须在本终端。
+cd ~/workspace/racecar
+bash mapping.sh
+可选参数：--save-map（退出保存 pbstream）、--no-rviz。
+6.2.5 cartographer.launch.py
+节点
+说明
+cartographer_node
+加载 racecar_2d.lua；remap：imu ← /IMU_data
+occupancy_grid_node
+resolution=0.05 m；publish_period_sec=1.0 s
+
+ros2 launch racecar cartographer.launch.py resolution:=0.03
+6.2.6 racecar_2d.lua 参数
+路径：src/racecar/config/cartographer/racecar_2d.lua（修改后 colcon build）。
+参数
+取值
+说明
+tracking_frame
+IMU_link
+与 IMU、静态 TF 一致
+provide_odom_frame
+true
+发布 odom 帧
+use_odometry
+false
+不用轮速计
+use_imu_data
+true
+融合 IMU
+min_range / max_range
+0.15 / 10.0 m
+按 LSN10 实测调整
+回环优化
+关闭
+RISC-V 长跑防地图撕裂
+
+6.2.7 地图保存
+方式
+操作
+输出路径
+运行中
+终端按 f
+~/workspace/racecar/map/map_*.pgm/.yaml
+退出
+mapping.sh --save-map + Ctrl+C
+src/racecar/map/carto_map_*.pbstream
+
+ros2 topic hz /scan
+ros2 topic hz /map
+ros2 run tf2_ros tf2_echo map base_footprint
+详见：~/workspace/racecar/doc/建图.md
+
+	 导航参数讲解
+本章说明 Nav2 导航参数在哪改、各参数含义，以及和键盘遥控速度链的区别。实车探索+导航一体时，主配置文件为 nav_carto.yaml（Cartographer 实时 /map，不用 AMCL）。
+整体架构与参数文件位置
+nav_one.sh  或  nav_multi.sh
+│
+├─ source racecar_common.sh
+│
+├─[后台] ros2 launch racecar Run_nav_carto.launch.py
+│   │     load_state_filename:=<pbstream>   map:=<yaml>
+│   │     （nav_multi 还可传 enable_nav2:=false / motion_enabled:=false）
+│   │
+│   ├─ racecar_driver_node
+│   ├─ joint_state_publisher
+│   ├─ IncludeLaunch → lslidar_driver/lsn10_launch.py  → /scan
+│   ├─ IncludeLaunch → imu_get/imu_get.launch.py         → /IMU_data
+│   ├─ static_transform_publisher ×3（laser / IMU / base_link）
+│   │
+│   ├─ [+2.0s] cartographer_localization.launch.py
+│   │       └── cartographer_node（pbstream 纯定位，不发 /map）
+│   ├─ [+2.5s] map_server + lifecycle_manager_map_server → 静态 /map
+│   ├─ [+3.5s] initialpose_to_cartographer.py → /initialpose
+│   ├─ [+5.0s] navigation_no_smoother.launch.py + nav_carto.yaml
+│   │       └── controller / planner / behavior / bt_navigator / waypoint_follower / velocity_smoother
+│   └─ rviz2 -d nav2_default_view.rviz
+│
+├─ sleep 15 → racecar_check_sensors
+│
+└─[前台] nav_one：无额外节点，RViz Goal 即走
+         nav_multi：ros2 run racecar get.py | go.py
+                  或 nav2_waypoint_cycle（--waypoint 模式）
+
+图 7-1  导航整体架构（探索模式）
+一键启动：
+cd ~/workspace/racecar 
+bash nav_one.sh
+时刻
+动作
+0s
+底盘、雷达、IMU、静态 TF、RViz
++2s
+Cartographer
++3s
+Nav2（nav_carto.yaml）
++6s
+前台 waypoint_cycle（终端 f/r/c）
+默认地图在 
+/home/bianbu/workspace/racecar/racecar.conf 
+的 NAV_MAP=map_xxx.yaml，需同名 .pbstream
+定位：Cartographer 加载 pbstream 纯定位；map_server 加载 yaml 提供 /map；雷达 /scan，IMU /IMU_data。
+RViz 先用 2D Pose Estimate 重定位，再用  设导航目标
+7.2 速度话题链（与 /teleop_cmd_vel 区分）
+
+图 7-2  Nav2 速度话题链
+自动导航不走 PWM 直传。Nav2 控制器输出经 velocity_smoother 平滑后，发布到 /car_cmd_vel，由 racecar_driver 的 TwistCallback 换算为电调/舵机 PWM。
+话题
+谁发布
+含义
+驱动处理
+/teleop_cmd_vel
+racecar_teleop
+油门/转向 PWM
+teleop 直传（见 4.2 章）
+/car_cmd_vel
+Nav2 等
+线速度、角速度
+×100/×500、×1300 后 send_cmd
+
+// racecar_driver_node.cpp（摘录）
+linear_x = twist->linear.x * 100 + 1500;
+if (linear_x > 0.09) linear_x = twist->linear.x * 500 + 1500;
+angle = 1500.0 + twist->angular.z * 1300;
+导航太快/太慢：先改 nav_carto.yaml 里 desired_linear_vel，不要只改 racecar_teleop.py。Ctrl+C 退出时 racecar_stop_car 先发 PWM 1500/1500 停车，再清理进程。
+7.4 控制器参数（FollowPath）
+插件：RegulatedPurePursuitController。下列为实车 nav_carto.yaml 当前值，在 controller_server -> FollowPath 下。
+
+参数
+当前值
+含义
+觉得…时怎么改
+desired_linear_vel
+0.33
+期望最大线速度 m/s
+太快/太慢首选此项
+regulated_linear_scaling_min_speed
+0.25
+弯道最低速
+甩尾可略降线速度或增大 min_radius
+regulated_linear_scaling_min_radius
+0.6
+触发弯道降速半径
+弯急可略增
+lookahead_dist
+0.3
+前瞻距离 m
+增大更平滑
+xy_goal_tolerance
+0.9
+到点平面误差 m
+停太远可略减
+yaw_goal_tolerance
+0.9
+到点航向 rad
+要对准可改 0.3～0.5
+min_x_velocity_threshold:
+0.1
+0.1m/s以下不执行
+
+min_theta_velocity_threshold
+
+0.4
+0.4rad/s内不执行
+
+cost_scaling_gain
+
+0.8
+
+机器人在靠近障碍物时自动减速比例
+
+allow_reversing
+false
+禁止倒车
+与实车一致一般不改
+
+ 规划器与代价地图
+全局规划：planner_server -> GridBased -> SmacPlannerHybrid。关键参数 minimum_turning_radius=0.6（与车转弯能力相关）。
+参数块
+关键项
+当前值
+调参提示
+planner
+minimum_turning_radius
+0.6 m
+规划失败可略减
+planner
+allow_unknown
+false
+慎改 true
+local/global costmap
+robot_radius
+0.60 m
+与车体尺寸一致
+inflation_layer
+inflation_radius
+0.25 m
+窄道卡住可略减；贴墙可略增
+scan
+obstacle_max_range
+2.5 m
+局部障碍检测距离
+
+footprint 矩形约 64cm×36cm：[-0.32,±0.18]～[0.32,±0.18]。穿窄道先核对 footprint 再动膨胀。
+7.7 常见问题与调参对照
+每次只改一个参数
+现象
+优先检查
+建议
+规划失败
+目标在障上、未知区
+换点；检查 /map 与 footprint
+转弯冲出
+速度过高
+降 desired_linear_vel
+到点不停/停太远
+容差
+调 xy_goal_tolerance、goal_reached_tol
+窄道卡住
+膨胀
+略减 inflation_radius（慎）
+与遥控抢控制
+双话题
+勿同时 teleop 与按 r 导航
+按 f 无效
+终端焦点
+勿点进 RViz
+
+ros2 topic echo /car_cmd_vel
+ros2 param get /controller_server FollowPath.desired_linear_vel
+更完整说明见 ~/workspace/racecar/doc/导航参数.md
+	 单点导航
+快速测试
+无人车单点导航
+创建远程终端并输入：
+cd workspace/racecar/
+bash nav_one.sh
+点击rviz弹窗打开地图界面，
+
+点的目标点过近，在xy_goal_tolerance，yaw_goal_tolerance内，会导致直接抵达目标点
+
+因为代价地图，目标点不可达
+
+单点成功
+
+图中灰色区域为膨胀区，彩色点云为雷达点云,等待导航加载完毕
+为什么提前停？
+0.73<0.9  所以停车
+
+点击rviz弹窗中的Nav2 Goal选项
+
+在地图上选择落点并拖拽鼠标方向，进行目标点设置
+
+松开鼠标后出现路线，此时无人车会自动运行到终点
+
+代码讲解
+单点导航用 RViz 的 Nav2 Goal 在地图上设一个带朝向的目标点，松手后 Nav2 自动规划并行驶。。参数仍在 nav_carto.yaml，详见第 7 章导航参数讲解。
+单点导航流程
+nav_one.sh
+│
+│
+├─[后台 setsid] ros2 launch racecar Run_nav_carto.launch.py
+│   │     load_state_filename:=<pbstream>   map:=<yaml>
+│   │
+│   ├─ racecar_driver_node          （package: racecar_driver）
+│   ├─ joint_state_publisher
+│   │
+│   ├─ IncludeLaunch → lslidar_driver/lsn10_launch.py
+│   │       └── LaserScan，话题一般为 /scan
+│   ├─ IncludeLaunch → imu_get/imu_get.launch.py
+│   │       └── Imu，话题 /IMU_data，frame_id = IMU_link
+│   │
+│   ├─ static_transform_publisher
+│   │       base_footprint → laser_link  (0.07, 0, 0, 0, 0, 0)
+│   ├─ static_transform_publisher
+│   │       base_footprint → IMU_link    (0.1653, 0, 0, 0, 0, 0)
+│   ├─ static_transform_publisher
+│   │       base_footprint → base_link   (z=0.15，供 Nav2 BT 用)
+│   │
+│   ├─ [Timer 2.0s] IncludeLaunch → cartographer_localization.launch.py  ★ 纯定位
+│   │       └── Node: cartographer_node
+│   │             lua: racecar_2d_localization.lua
+│   │             args: -load_state_filename <pbstream>
+│   │             remappings: ('imu', '/IMU_data')
+│   │             发布: map→odom TF；**不发布 /map**
+│   │
+│   ├─ [Timer 2.5s] map_server + lifecycle_manager_map_server
+│   │       └── 加载 yaml/pgm，发布静态 /map
+│   │
+│   ├─ [Timer 3.5s] Node: initialpose_to_cartographer.py
+│   │       └── 订阅 /initialpose（RViz 2D Pose Estimate）
+│   │
+│   ├─ [Timer 5.0s] IncludeLaunch → navigation_no_smoother.launch.py
+│   │       │     params_file: nav_carto.yaml（amcl → amcl_disabled）
+│   │       ├── controller_server
+│   │       ├── planner_server
+│   │       ├── behavior_server
+│   │       ├── bt_navigator          ← 单点：RViz /goal_pose
+│   │       ├── waypoint_follower
+│   │       └── velocity_smoother → /cmd_vel → driver → /car_cmd_vel
+│   │
+│   └─ Node: rviz2 -d rviz/nav2_default_view.rviz
+│
+├─ sleep 15 → racecar_check_sensors（/scan、/IMU_data 各 1 发布者）
+│
+└─[前台] 仅等待 launch 进程（**不**启动 waypoint_cycle / go.py / get.py）
+        用户：2D Pose Estimate → 2D Goal Pose → bt_navigator 即走
+
+RViz 选 Nav2 Goal，在地图单击落点并拖拽箭头定朝向，松开即发布 /goal_pose。bt_navigator 收到目标后走 NavigateToPose 行为树，依次调用 planner_server 与 controller_server。
+velocity_smoother 输出 /car_cmd_vel，racecar_driver 的 TwistCallback 换算 PWM 驱动底盘。默认地图：racecar.conf 的 NAV_MAP=map_xxx.yaml，需同名 .pbstream。
+步骤
+操作
+结果
+1
+bash explorer.sh
+Cartographer + Nav2 + RViz 就绪
+2
+RViz 点 Nav2 Goal
+进入设点模式
+3
+单击 + 拖拽 + 松开
+发布 /goal_pose，出现全局路径
+4
+自动
+小车沿路径驶向目标
+导航线速度准换PWM策略
+第一种  依赖刚启动的线速度，改
+
+第二种，依赖500的值
+
+改完代码，工作空间下编译
+cd workspace/racecar/
+colcon build
+
+  linear_x = twist->linear.x * cmdvel_linear_scale_ + pwm_speed_mid_ + cmdvel_linear_offset_;
+  // 1650   1500+0.09
+  if (linear_x >   0.09)
+    // 1*500+1500=2000
+    //  0.33*500+1500=1750
+    linear_x = twist->linear.x * 500 + pwm_speed_mid_;
+bt_navigator 与到点判定
+单点目标进入 Nav2 的第一站是 bt_navigator（nav_carto.yaml -> bt_navigator 块）。
+参数
+当前值
+含义
+单点调参
+goal_reached_tol
+0.6
+行为树到点容差 m
+停太远可略减
+transform_tolerance
+0.1
+TF 等待 s
+Goal 被拒时可略增
+odom_topic
+odom
+里程计话题
+须与 Cartographer 一致
+xy_goal_tolerance
+0.9
+goal_checker 平面误差 m
+与上项配合
+yaw_goal_tolerance
+0.9
+航向误差 rad
+要对准箭头改 0.3~0.5
+
+新 Goal 会取消上一次导航；RViz 再点一次即可改目标。
+
+接近终点减速
+单点「冲过头」常见原因：min_approach_linear_velocity (0.5) 大于 desired_linear_vel (0.33)，接近终点反而偏快。
+参数
+当前值
+觉得…时怎么改
+desired_linear_vel
+0.33
+整体太快/太慢首选
+min_approach_linear_velocity
+0.5
+到点冲过头 -> 改为 0.2~0.3
+approach_velocity_scaling_dist
+1.0
+增大 -> 更早减速
+use_rotate_to_heading
+false
+需先转再走可改 true
+
+规划失败与膨胀区
+RViz 设 Goal 后若无路径线：先看目标是否在灰色膨胀区或障碍上。
+参数块
+关键项
+当前值
+单点现象
+planner
+minimum_turning_radius
+0.6 m
+窄处规划失败可略减或换点
+planner
+allow_unknown
+false
+目标在未知区会失败
+costmap
+inflation_radius
+0.25 m
+过大窄道无路径
+costmap
+robot_radius / footprint
+0.60 m
+Goal 贴墙失败
+速度链 /car_cmd_vel
+单点与多点共用输出链：controller -> velocity_smoother -> /car_cmd_vel -> TwistCallback。
+// racecar_driver_node.cpp（摘录）
+linear_x = twist->linear.x * 100 + 1500;
+if (linear_x > 0.09) linear_x = twist->linear.x * 500 + 1500;
+angle = 1500.0 + twist->angular.z * 1300;
+调速优先改 nav_carto.yaml 的 desired_linear_vel，不要只改 racecar_teleop.py。遥控走 /teleop_cmd_vel（PWM 直传），与导航勿同时发速度。
+单点调参实例与验证
+
+现象
+优先检查
+建议
+点 Goal 无反应
+Nav2 是否 active
+多等几秒；ros2 lifecycle get /bt_navigator
+无路径线
+Goal 在障/膨胀区
+换点；查 inflation_radius
+到点冲过头
+接近速度
+降 min_approach_linear_velocity
+停距箭头太远
+容差过大
+降 xy_goal_tolerance、goal_reached_tol
+
+ros2 topic echo /goal_pose --once
+ros2 topic echo /car_cmd_vel
+ros2 param get /bt_navigator goal_reached_tol
+ros2 param get /controller_server goal_checker.xy_goal_tolerance
+更完整说明见 ~/workspace/racecar/doc/单点导航参数.md
+	 多点导航
+快速测试
+创建远程终端并输入：
+cd racecar/
+ 	bash explorer_multi.sh --no-loop
+
+点击rviz弹窗打开地图界面，图中灰色区域为膨胀区，彩色点云为雷达点云,等待导航加载完毕
+
+每点击一次rviz弹窗Publish Point的选项后，可设定一个目标点
+
+如图所示设定三个目标点后，回到终端可以看到出现设定点位记录
+
+按r即可开始按照设定点位进行前进。
+
+关闭程序按ctrl+c即可
+代码讲解
+	 摄像头数据可视化
+提取单色图像并显示出来
+	 串口配置教程
+	 镜像烧录与备份教程
+课程案例补充
+以下按课程文件夹中的实验资料整理，补充说明书中尚未展开的操作案例。设备编号、脚本名称、配置路径和参数以当前小车及对应实验文件为准。车辆运动测试前确认场地安全、停止方式可用，并从低速开始。
+摄像头图像查看与数据可视化
+设备检查
+连接小车后执行 ls -l /dev/video*，确认摄像头设备存在。使用MobaXterm图形窗口时执行 echo $DISPLAY 检查X11环境。若设备编号与程序默认值不同，先确认实际编号，再按实验程序配置。
+启动和查看
+根据案例选择图像查看方式：需要ROS2图像话题时，先启动对应相机驱动，再在rqt_image_view或RViz2选择实际图像话题；OpenCV案例则按实验命令直接运行程序。确认画面连续更新、颜色和方向正常，结束时关闭窗口并停止对应节点。
+常见问题
+无图像时依次检查设备是否存在、是否被其他程序占用、驱动是否运行、话题是否发布、X11是否可用。终端有数据但RViz无图像时核对显示类型、话题名称和Fixed Frame。
+串口绑定与雷达、IMU数据可视化
+实验目标
+将激光雷达、IMU和底盘控制器从可能变化的ttyUSB/ttyACM编号绑定为稳定的/dev/laser、/dev/imu和/dev/car，并验证ROS2数据。用户名、IP、端口和KERNELS值均按当前车辆填写。
+确认设备映射
+一次只拔插一个设备，比较设备列表并记录雷达、IMU、car分别对应的临时端口。不要直接沿用另一辆车的映射。对已确认端口查询udev属性：
+udevadm info --attribute-walk --name=/dev/ttyUSB0 --no-pager
+在输出中找到对应设备的KERNELS属性，按现有规则文件格式更新laser、imu、car三条规则。仅替换实际对应的属性值。更新并触发规则：
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+验证话题和RViz显示
+执行 ls -l /dev/laser /dev/imu /dev/car，确认链接存在且指向正确设备。启动课程建图程序，另开终端检查 /scan 和 /IMU_data。RViz2中添加LaserScan和IMU显示项，选择对应话题和正确Fixed Frame。car设备可用课程遥控节点验证底盘响应。
+链接不存在或错指设备时重新核对拔插记录和KERNELS值；链接正确但话题无数据时检查供电、串口权限、驱动节点和终端报错；终端有数据但RViz无显示时核对话题和坐标系。
+建图算法讲解与切换
+实验目标与原理
+建图链路由雷达/scan、里程计/odom、SLAM节点和TF坐标变换共同构成。课程资料比较Cartographer 2D、GMapping+RF2O、Hector SLAM及SLAM Toolbox等方案；实际可用插件以工作空间已安装配置为准。
+操作步骤
+停止当前建图程序，按实验文档启动GMapping与RF2O组合。依次检查/scan、/odom_rf2o、/map，以及map→odom→base_footprint→laser的TF链。打开RViz2设置Fixed Frame，遥控小车在开阔区域低速移动，观察地图并按项目方式保存。恢复默认方案前先停止当前节点，再启动项目默认Cartographer脚本。
+完成标志与排查
+地图能随车辆移动更新，墙体轮廓清楚，TF连续。/scan正常而/odom_rf2o无数据时检查RF2O节点和雷达坐标；里程计正常但地图不更新时检查SLAM节点、TF和/map显示项。
+全局路径规划算法切换
+实验目标与原理
+全局规划器依据地图、代价地图和起终点生成整体路径。课程实验对比NavFn和Theta Star等插件，观察路径搜索及拐角处理差异。
+操作步骤
+备份当前导航配置，按实验文档切换全局规划器插件并核对插件名称、参数文件和启动文件加载关系。按要求编译相关程序包并启动导航，在RViz中设置多个方向的目标点，观察路径生成及其与障碍代价区的关系。
+完成标志与排查
+目标点位于可通行区域时能生成连续路径。无路径时核对插件依赖与名称、配置文件是否实际加载、地图和代价地图是否有效，以及起终点是否落在障碍区。每次只改变一个规划器或参数，并保留原配置以便恢复。
+局部路径规划算法切换
+实验目标与原理
+局部控制器依据局部代价地图和全局路径输出速度。DWB对候选速度轨迹进行评分；MPPI通过采样并滚动预测控制序列选择代价较低的轨迹，可配置Ackermann运动模型，但计算量和调参量较大。
+操作步骤
+保存现有配置，按实验文档创建MPPI配置或切换DWB插件，核对FollowPath插件、参数文件和导航启动配置。按要求编译racecar程序包，启动后先以低速和短距离目标验证，再观察局部轨迹、速度话题和车辆转向。
+完成标志与排查
+局部轨迹能跟随全局路径，转向连续且无明显振荡。控制器未启动时检查插件依赖、配置路径和插件名称；计算延迟明显时降低采样规模或恢复较轻量配置，并低速复测。
+RPP路径跟踪算法
+实验目标与原理
+RPP（Regulated Pure Pursuit，受控纯追踪）根据路径前视点计算转向，并可按曲率和障碍距离调节线速度。实验资料中RPC规划算法案例讲解对应RPP控制器的配置。
+操作步骤
+在FollowPath配置中选择RegulatedPurePursuitController，检查前视距离、期望速度、曲率减速和接近目标减速参数。编译后先测试直线，再在宽阔弯道验证减速和转向，最后观察终点停车。
+调参思路
+直线摆动时先确认定位，再适当增加前视距离或降低期望速度；弯道切入迟缓时小幅减小前视距离；弯道过快时检查曲率速度调节及相关半径参数。每次只改一个参数并记录结果。
+导航调参与多点导航
+导航调参顺序
+先在RViz检查/scan与地图边缘是否大致重合，并确认小车模型朝向与实车一致；定位不准时先重新设置起始位姿。定位稳定后先给正前方短距离目标测试直线，再给侧向目标测试转弯，最后测试终点减速。
+观察与调参
+记录车头摆动、/cmd_vel角速度变化、转弯半径和终点停车情况。直线摇摆优先检查定位、期望速度、前视距离和速度阈值；转弯迟缓时再调整前视距离和曲率参数。课程实验中的数值作为起始参考，按当前车辆逐项验证。
+多点导航操作
+运行课程提供的多点导航程序，等待地图及膨胀层加载完成。在RViz依次设置目标点，回到终端核对点位记录，再按程序说明开始执行。观察目标是否按顺序到达，并确认起始定位和点位均处于可通行区域。
+若绕行或在终点附近旋转，先检查定位、目标位置和全局路径，再检查局部控制器及目标减速参数。
+视觉追踪案例
+实验目标与原理
+使用HSV颜色分割和轮廓定位找到红色或蓝色目标，根据目标中心偏差控制转向，根据目标面积控制前进或停车。目标丢失或退出时程序应发送停止命令。
+操作步骤
+首次测试将车轮架空，检查X11和摄像头设备并启动底盘驱动。运行实验提供的color_object_tracker.py红色模式，将目标依次移至画面左、中、右观察框、质心和转向变化；再逐渐靠近，确认近距离停车。移开目标验证丢失停车，切换蓝色模式重复测试。
+验收与排查
+红蓝目标均能显示检测框，左右移动触发相应转向，靠近或丢失目标时停车，按Q或Esc安全退出。无检测框时检查光照、颜色阈值和最小轮廓面积；无窗口时检查X11；方向异常时在架空状态检查摄像头朝向和转向参数。
+循单线与循双线案例
+循单线
+检查摄像头、X11和底盘驱动后运行single_color_line_follower.py。观察颜色掩膜、ROI、有效轮廓和质心；依次测试直线、缓弯、短暂丢线恢复和持续丢线停车。
+循双线
+运行dual_color_line_follower.py，观察左右掩膜、选中边界、车道中心和前视点。先验证双线跟踪，再遮挡一侧边界验证单侧跟踪，最后遮挡双线检查恢复及超时停车；结束后查看程序保存的诊断视频。
+调参与验收顺序
+先架空车轮确认停止中位和退出行为，再检查颜色掩膜与ROI，之后再调整候选质量、车道宽度、前视和转向参数。单线验证TRACKING、RECOVERY、LOST状态；双线验证BOTH、LEFT_ONLY、RIGHT_ONLY、RECOVERY、LOST状态。每次只改一个参数，从静态识别逐步过渡到低速地面测试。
+OpenCV红绿灯识别
+实验目标与原理
+直接读取USB摄像头，在ROI内进行平滑、HSV红绿范围分割和形态学处理，根据亮灯区域评分输出RED、GREEN或UNKNOWN。识别效果会受光线、反光、距离和目标大小影响。
+操作步骤
+检查摄像头编号和X11窗口，核对traffic_light_detector.py中的ROI、色域和评分参数后运行。分别让红灯、绿灯和无有效灯目标进入画面，观察状态、分数、帧率和位置框。先调整ROI和颜色掩膜，再检查识别稳定性。
+排查
+掩膜错误时检查光照和HSV范围；画面有框但状态跳变时检查评分阈值和连续帧稳定逻辑；无预览时检查X11、摄像头编号和设备占用。
+YOLOv5环境、数据集和模型训练
+建立训练环境
+在本地安装Miniconda，创建独立Python 3.10 yolov5环境，获取课程使用的YOLOv5源码并安装与硬件匹配的PyTorch及依赖。检查解释器路径、PyTorch、OpenCV和CUDA，再运行样例图片检测。LabelImg按课程资料使用独立环境安装，避免界面依赖与训练环境混杂。
+采集和整理数据集
+在小车检查摄像头与X11，使用课程录像程序采集不同距离、角度、光照和背景的红绿灯视频。使用抽帧程序生成训练集和验证集，检查图片清晰度、重复情况、类别数量及images/labels目录。dataset.yaml中的路径和类别名称要与标注一致。
+标注和训练
+在LabelImg选择YOLO格式，按课程约定green=0、red=1标注。确认图片与标签同名、边界框贴合目标、train与val目录匹配。退出标注环境后激活yolov5环境并检查GPU，按实验文档中的训练命令和轮数启动训练；检查日志、验证指标、预测可视化、best.pt和last.pt。
+验收与排查
+用验证图片检查检测框和类别。标签缺失时核对文件同名和目录结构；类别颠倒时检查names顺序及编号；GPU不可用时检查PyTorch与CUDA匹配。训练结束不代表模型已适用于实车，部署前还需检查验证结果。
+YOLO红绿灯模型车端部署
+模型转换与上传
+确认best.pt为待部署模型后，按课程流程导出ONNX，并检查opset、输入尺寸、输出维度及模型有效性。使用MobaXterm将ONNX模型和推理程序上传至小车目录，确认文件完整。
+启动与验证
+车端检查ONNX Runtime执行后端、摄像头设备和显示环境，按实验程序说明运行camera_detect.py。分别验证绿灯、红灯及红绿目标同时出现的场景；课程程序规定同时出现时RED优先。
+验收与排查
+终端显示模型、输入输出、执行后端、摄像头和识别状态信息，检测框与类别一致。模型打不开时核对路径、ONNX有效性和依赖；后端缺失时确认是否回退CPU；摄像头打不开时检查编号和占用；类别反转时核对训练类别顺序及推理程序配置。
+赛题验证与完赛程序检查
+验证准备
+赛题资料包含验证视频和完赛程序调试手册。运行前核对当次正式赛题规则、赛道布置、程序版本和小车编号，检查电量、遥控停止方式、雷达/摄像头及网络连接。人员离开车辆运行范围后再开始运动测试。
+分项验证
+按课程已有功能逐项检查：网络与系统启动、雷达和IMU数据、遥控前进转向与停止、建图和地图保存、单点导航、多点导航，以及赛题程序实际使用的视觉或路径跟踪功能。记录启动方式、终端提示、实际表现和恢复方式；先低速分项测试，再按比赛流程进行连续运行。
+验收记录
+每次只验证一个功能，保留地图、目标点、识别状态和运行结果。出现异常先停止车辆并保留日志，再检查传感器、节点、参数和程序版本。赛道尺寸、判分项、通过条件和完赛阈值以当次正式规则及调试手册为准。
+系统镜像备份与烧录
+备份前检查
+通过SSH登录后检查系统版本、分区和空间：
+cat /etc/os-release
+lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINTS
+df -h /
+准备课程提供的镜像脚本和Titan配置文件，按实验文档设置工作目录、镜像名及配置目录。确认空间充足并核对输出路径后启动备份，等待bootfs、rootfs导出、ZIP打包和完整性检查全部完成。将ZIP下载到本地并确认文件完整；在确认本地副本可用前，保留车端中间文件。
+烧录与首次启动
+准备Windows电脑、Titan Flasher、匹配镜像ZIP及可传输数据的Type-C线。按开发板说明进入FDL模式，在Titan Flasher扫描并确认目标设备后选择镜像、启动烧录并等待完成。期间保持供电和连接稳定。烧录后启动新板，等待首次启动和扩容完成，连接网络并通过SSH核对系统、工作空间和车辆程序。
+整车复核
+依次验证雷达/IMU话题、键盘遥控、建图、单点导航和多点导航。异常时记录终端提示和设备状态，定位到相应环节后再处理。镜像型号、系统版本和操作路径必须与目标开发板及课程资料匹配。
+资料使用说明
+ROS实验文档用于核对建图、导航、串口及规划算法细节；视觉实验文档用于核对摄像头、循线、识别、数据集和训练流程；烧录及备份实验文档用于核对Titan Flasher与系统镜像操作。遇到脚本名、设备编号或硬件版本不一致时，先按当前车辆及对应实验文件核实。
+新车首次使用与基础功能检查
+一、检查车辆与供电
+拆箱后确认电池、线缆、车体和传感器无明显损伤，电池按随箱充电器及电池说明操作。安装电池并确认接口方向正确，再打开小车电源和底盘电调开关。发现线缆破损、接口异常或电池状态异常时先停止使用并检查。
+二、连接网络并登录
+让电脑和小车连接到同一热点或局域网。热点名称和密码、车辆IP会因配置不同而变化，应从当前热点的已连接设备列表或网络设置中确认实际IP，不要照抄示例地址。使用MobaXterm新建SSH连接，填写当前用户名和IP后登录。
+三、检查工作空间与基础功能
+登录后进入racecar工作空间，查看当前目录中的启动脚本。按课程顺序检查建图、RViz显示、键盘遥控、地图保存、单点导航和多点导航。每次只启动当前步骤所需的程序，结束时在对应终端按Ctrl+C停止节点，再开始下一项。
+四、基础按键与地图流程
+课程遥控程序中，i前进、u/o转向、k停止，w/s调速；其他按键以当前遥控程序提示为准。建图后按项目脚本保存地图，记录地图文件和起始位置；导航测试前将小车放回起点附近并在RViz校准初始位姿。
+若SSH无法连接，先检查电脑与小车是否在同一网络及IP是否变化；遥控无响应时检查底盘驱动、遥控节点和急停状态；RViz显示异常时核对配置、话题和Fixed Frame。

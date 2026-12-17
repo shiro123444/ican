@@ -1,0 +1,87 @@
+实验三十四 训练与部署红绿灯识别
+实验目的
+标注训练
+模型转换
+部署
+实验内容
+制作训练集
+训练模型
+部署
+实验仪器
+计算机（Windows即可）          一台
+实验原理
+无
+实验步骤
+
+	配置训练环境
+以华为开发者套件教程为基础，参考链接： HYPERLINK "https://www.hiascend.com/document/detail/zh/Atlas200IDKA2DeveloperKit/23.0.RC2/Getting Started with Application Development/iaqd/iaqd_0001.html" 内容介绍-Atlas 200I DK A2开发者套件23.0.RC3-昇腾社区
+Anaconda3前面已安装，这里跳过。
+创建虚拟环境
+参考链接： HYPERLINK "https://www.hiascend.com/document/detail/zh/Atlas200IDKA2DeveloperKit/23.0.RC2/Getting Started with Application Development/iaqd/iaqd_0006.html" 创建conda虚拟环境-Atlas 200I DK A2开发者套件23.0.RC3-昇腾社区
+
+模型适配工具
+参考链接： HYPERLINK "https://www.hiascend.com/document/detail/zh/Atlas200IDKA2DeveloperKit/23.0.RC2/Getting Started with Application Development/iaqd/iaqd_0007.html" 安装、运行和升级工具-Atlas 200I DK A2开发者套件23.0.RC3-昇腾社区
+
+结果：
+
+	标注
+选择目标检测：
+
+依次将剩余图片标注：
+
+	训练
+点击：
+
+这里提示少于20张，所以咱们补齐，修改抽帧代码，命名初始编号为13：
+
+这里怎么操作都可，修改下面也可：
+
+然后标注，开始训练：
+
+等待结果：
+
+	模型转换
+我测试过两种方法：华为板载卡转换和虚拟机中Ubuntu转换，具体参考： HYPERLINK "https://www.hiascend.com/document/detail/zh/Atlas200IDKA2DeveloperKit/23.0.RC2/Getting Started with Application Development/iaqd/iaqd_0013.html" 模型推理-Atlas 200I DK A2开发者套件23.0.RC3-昇腾社区。
+板载卡转换
+接下来以无人车上华为开发者套件进行转换为例，首先新建test文件夹，上传训练好后的文件，解压，转换格式，然后进入root用户：sudo su
+
+执行：(base) root@davinci-mini:/home/davinci-mini/test/infer_project# python3 onnx2om.py
+
+这里需要等两个小时，但结果报错，无转换后结果：
+
+也可能成功：
+
+Ubuntu转换
+参考链接：安装CANN-CANN社区版8.2.RC1.alpha003-昇腾社区
+关于所用软件包，下载链接：社区版资源下载-资源下载中心-昇腾社区
+
+我上次安装的是：
+
+找不到完全相同版本，留一个离线版本自行选择：
+
+安装验证：
+racecar@racecar-virtual-machine:~$ cd Ascend/ascend-toolkit/latest/x86_64-linux/
+racecar@racecar-virtual-machine:~/Ascend/ascend-toolkit/latest/x86_64-linux$ cat ascend_toolkit_install.info 
+
+接下来才能进行模型转换，将训练好的压缩包传输进虚拟机，参考链接： HYPERLINK "https://www.hiascend.com/document/detail/zh/Atlas200IDKA2DeveloperKit/23.0.RC2/Getting Started with Application Development/iaqd/iaqd_0013.html" 模型推理-Atlas 200I DK A2开发者套件23.0.RC3-昇腾社区
+执行转换：~/Downloads/test/infer_project$ python3 onnx2om.py
+
+然后将infer_project文件夹压缩，重新放到华为板卡上：
+
+	推理测试
+解压：(base) root@davinci-mini:/home/davinci-mini/test# unzip  infer_project_om.zip
+
+参考：
+
+执行推理测试：
+(base) root@davinci-mini:/home/davinci-mini/test/infer_project# python3 om_infer.py --model=output/yolov5n_bs1.om --eval --visible
+发生报错：
+
+执行：pip install --upgrade torch torchvision
+
+即解决，但还有新的问题：
+The prediction result is empty. Please check if the dataset or the training process is correct.
+这里选择重新转换试一试，发现无用，我选择重新录视频，接下来略过前面过程。其实就是重新录视频、抽帧、训练。
+多次测试后发现，将数据集拆分改成0.1即可：
+
+测试结果：

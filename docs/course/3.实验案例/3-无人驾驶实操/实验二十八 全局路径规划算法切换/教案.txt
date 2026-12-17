@@ -1,0 +1,100 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+2
+授课题目（教学章、节或主题）：
+全局路径规划算法切换
+一、教学目标：
+1.切换NavFn规划算法
+2.切换Theta Star规划算法
+3.原算法调参
+二、教学重点及难点
+重点：了解切换规划算法
+难点：掌握调参建议
+三、教学方法：
+实验法、启发式教学
+教学用具：
+计算机和一台进迭时空车         
+五、教学过程设计
+活动一：原始全局路径规划算法：nav2_smac_planner/SmacPlannerHybrid
+
+活动二：切换NavFn算法
+/home/bianbu/racecar/src/racecar/config/nav_navfn.yaml
+修改对应代码为：
+planner_server: #规划器服务器参数
+  ros__parameters:
+    planner_plugins: ["GridBased"]
+    use_sim_time: True
+    expected_planner_frequency: 5.0     #预期的规划器频率。如果当前频率小于预期频率，则显示警告消息。
+    planner_server:
+      GridBased:
+        plugin: 'nav2_navfn_planner/NavfnPlanner'
+        use_astar: True
+        allow_unknown: True
+        tolerance: 1.0
+测试
+执行bash ~/racecar/nav.sh
+  ros2 run racecar go.py
+
+活动三：切换Theta Star Planner算法
+新建
+/home/bianbu/racecar/src/racecar/config/nav_ThetaStar.yaml
+修改对应代码为：
+planner_server: #规划器服务器参数
+  ros__parameters:
+    planner_plugins: ["GridBased"]
+    use_sim_time: False
+    expected_planner_frequency: 5.0     #预期的规划器频率。如果当前频率小于预期频率，则显示警告消息。
+    GridBased:
+      plugin: "nav2_theta_star_planner/ThetaStarPlanner"
+      how_many_corners: 8
+      w_euc_cost: 1.0
+w_traversal_cost:2.0
+
+活动四：原算法调参
+planner_server: #规划器服务器参数
+  ros__parameters:
+    planner_plugins: ["GridBased"]
+    use_sim_time: False
+    expected_planner_frequency: 5.0     #预期的规划器频率。如果当前频率小于预期频率，则显示警告消息。
+    GridBased:
+      plugin: "nav2_smac_planner/SmacPlannerHybrid" #Smac Hybrid-A* 规划器
+      tolerance: 0.1                      # 如果无法达到精确的姿势，则规划的容差(单位m)
+      downsample_costmap: false           # 是否将代价图下采样至另一个分辨率以进行搜索，如果代价图分辨率较高且计算资源有限，可以将其设置为   true 
+      downsampling_factor: 1              # 对代价图进行下采样的乘数因子，
+      allow_unknown: false                # 允许在未知空间搜索，如果环境中存在未知区域，可以设置为   true  ，以提高规划的鲁棒性。
+      max_iterations: 1000000             # 失败前搜索的最大迭代次数（以防无法到达），设置为 -1 以禁用，对于复杂的环境，可以适当增加迭代次数
+      max_on_approach_iterations: 1000    # 在公差范围内尝试达到目标的最大迭代次数，仅限 2D，确保在接近目标时有足够的迭代次数。
+      max_planning_time: 7.0              # 规划器进行规划、平滑和上采样的最大时间（以秒为单位）。
+      motion_model_for_search: "REEDS_SHEPP"    # 2D Moore, Von Neumann; Hybrid Dubin, Redds-Shepp; State Lattice set internally
+      cost_travel_multiplier: 2.0         #应用于搜索以避开高成本区域的成本乘数。以在避开障碍物和计算效率之间取得平衡
+      angle_quantization_bins: 64         #用于 SE2 搜索的角度箱数量。这可以是任何偶数，但好的基线是 64 或 72（以 5 度为增量）
+      analytic_expansion_ratio: 4.0       #规划器将尝试以与该值和最小启发式方法成比例的频率完成分析扩展。
+      # minimum_turning_radius: 1.6        #最小转弯半径
+      minimum_turning_radius: 0.6        #最小转弯半径
+      reverse_penalty: 10.0                #如果反向搜索，则对 SE2 节点应用启发式惩罚，减少反向行驶
+      change_penalty: 15.0                #如果在搜索中改变方向（例如从左到右），则对 SE2 节点应用启发式惩罚。
+      non_straight_penalty: 1.50          #如果在非直线方向上搜索，则对 SE2 节点应用启发式惩罚。
+      cost_penalty: 1.7                   #应用于 SE2 节点的姿势成本的启发式惩罚。
+      lookup_table_size: 20.0               #距离窗口的缓存大小
+      cache_obstacle_heuristic: True        #缓存障碍启发式，默认False
+      smoother:
+        max_iterations: 500 #平滑器平滑路径的最大迭代次数，以限制潜在的计算。
+        w_smooth: 0.5 #应用于平滑数据点的平滑权重
+        w_data: 0.1 #应用权重平滑以保留原始数据信息
+        tolerance: 1.0e-12 #终止平滑会话的参数容差变化量
+最小拐弯半径
+
+      
+课后小结： 
+   回顾本节课主要内容并归纳总结
+六、板书设计
+
+全局路径规划算法切换
+切换规划算法           调参建议
+七、课后作业练习
+练习切换规划算法
+八、教学反思
+	这节课结构完整，整体节奏把握较好

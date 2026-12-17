@@ -1,0 +1,109 @@
+实验六  图像处理-数据集制作
+实验目的
+1、理解从摄像头录像、视频抽帧到YOLOv5数据集目录的完整数据链。
+2、掌握使用record_dataset_video.py录制低延迟的视频。
+3、掌握使用video_to_dataset_images.py选择视频、设置抽帧间隔并划分训练集和验证集。
+4、能够检查images、labels和dataset.yaml的目录结构与内容。
+5、能够从清晰度、类别平衡、目标尺度、背景变化和重复程度评价数据集质量。
+实验内容
+1、检查MobaXterm X11显示环境和USB摄像头端口。
+2、核对录像程序的摄像头、分辨率、帧率、编码格式和输出目录。
+3、录制包含红灯、绿灯、距离、角度、光照和背景变化的视频。
+4、把抽帧程序设置为读取最新视频，并核对类别、抽帧间隔和数据划分比例。
+5、运行抽帧程序，生成训练图片、验证图片、空标签目录和dataset.yaml。
+6、统计图片数量、检查数据集结构并抽查图片质量。
+7、通过MobaXterm SFTP把数据集下载到本地电脑，为后续标注和训练做准备。
+实验仪器
+1、进迭时空车一台，安装USB摄像头并具备可用的/dev/video20设备。
+2、本地Windows计算机一台，使用MobaXterm连接小车并启用X11转发。
+3、红灯、绿灯或能够稳定呈现红绿两种状态的交通灯目标。
+4、具有不同距离、角度、光照、遮挡和背景条件的采集场景。
+实验原理
+1、record_dataset_video.py默认读取/dev/video20，以640×480、30 FPS采集画面，并使用MJPG编码保存AVI视频。输出文件采用dataset_年月日_时分秒.avi命名，避免不同录制任务互相覆盖。
+2、LatestFrameReader在独立线程中持续读取摄像头，只向主线程提供最新帧；摄像头缓冲区设置为1，用于减少旧帧积压造成的预览和控制延迟。
+3、AUTO_START_RECORDING默认为True，程序启动后立即写入视频。空格暂停或继续，Q、Esc或关闭窗口保存退出；没有X11预览时使用Ctrl+C保存退出。
+4、录像程序先把原始frame写入VideoWriter，再复制画面并绘制RECORDING、帧数、时间和FPS等提示，因此预览文字不会被保存到数据视频中。
+5、video_to_dataset_images.py支持AVI、MP4、MOV和MKV。INPUT_VIDEO为空时，程序会在VIDEO_DIRECTORY中选择修改时间最新的视频；填写文件名时则处理指定视频。
+6、EXTRACT_EVERY_N_FRAMES默认为5。对于30 FPS视频，每秒约保存6张图片；抽帧间隔越小，图片越密集，但相邻重复也越多。
+7、程序根据视频时间顺序划分数据：前80%的抽帧结果进入images/train，最后20%进入images/val。时间分割可以降低相邻帧同时进入训练集和验证集造成的数据泄漏。
+8、图片文件名由视频名称、六位图片序号和毫秒时间戳组成。程序同时创建labels/train、labels/val和dataset.yaml，但不会自动生成目标框标签。
+9、dataset.yaml当前写入两个类别red_light和green_light，并使用车端数据集绝对路径。数据复制到本地训练电脑后，需要在训练前确认path指向本地数据集目录。
+实验步骤
+本实验的录像、抽帧和车端目录检查均在MobaXterm中完成，不使用WSL或RViz2。开始前关闭其他占用摄像头的程序；如果dataset目录中已有重要数据，先通过SFTP备份，避免新旧实验结果混合。
+一、检查X11显示环境和摄像头
+echo $DISPLAY
+ls -l /dev/video20
+DISPLAY应有有效输出，/dev/video20应存在。若端口不存在，先执行ls -l /dev/video*确认实际摄像头设备。
+
+图1  X11显示环境和USB摄像头端口检查结果
+二、核对录像程序配置
+cd ~/racecar
+sed -n '1,65p' src/racecar/scripts/record_dataset_video.py
+确认摄像头编号20、分辨率640×480、30 FPS、MJPG编码、AVI扩展名、预览开启和自动开始录像。
+
+图2  record_dataset_video.py默认录像参数
+三、录制数据集视频
+cd ~/racecar
+python3 src/racecar/scripts/record_dataset_video.py
+窗口出现后确认状态为RECORDING。缓慢改变目标距离、角度、背景和光照，让红灯、绿灯、边缘位置、部分遮挡等场景进入画面。调整场景时按空格暂停，准备完成后再次按空格继续。
+结束时按Q或Esc。没有预览窗口时按Ctrl+C。终端应输出video saved、保存路径、总帧数和时长。
+
+图3  视频录制预览、RECORDING状态和保存日志
+四、检查保存的视频
+ls -lht src/racecar/scripts/video
+列表顶部应出现本次生成的dataset_时间戳.avi，文件大小应大于0。记录视频文件名和录制时间。
+
+图4  数据集视频文件名、大小和保存时间
+五、配置抽帧程序
+vim src/racecar/scripts/video_to_dataset_images.py
+把INPUT_VIDEO设置为空字符串，使程序自动选择刚录制的最新视频；确认类别、训练集比例、抽帧间隔和时间范围如下：
+INPUT_VIDEO = ""
+CLASS_NAMES = ["red_light", "green_light"]
+TRAIN_RATIO = 0.8
+EXTRACT_EVERY_N_FRAMES = 5
+START_TIME_SECONDS = 0.0
+END_TIME_SECONDS = 0.0
+如果只处理指定视频，也可以把INPUT_VIDEO写成视频目录中的文件名。END_TIME_SECONDS为0表示处理到视频结尾。
+六、运行视频抽帧程序
+cd ~/racecar
+python3 src/racecar/scripts/video_to_dataset_images.py
+终端应显示实际输入视频、源FPS、总帧数、抽帧间隔和保存目录，结束时输出finished、图片总数、train数量和val数量。
+
+图5  视频抽帧过程和train、val数量统计
+七、检查数据集目录和配置文件
+find src/racecar/scripts/dataset -maxdepth 3 -type d | sort
+应存在images/train、images/val、labels/train和labels/val。未标注时标签文件数量为0属于正常结果；dataset.yaml的nc应为2。
+
+图6  数据集目录、图片数量、空标签目录和dataset.yaml
+九、将数据集下载到本地电脑
+在MobaXterm SFTP文件浏览器中选择dataset目录并下载到本地课程数据目录。下载后核对images、labels和dataset.yaml是否完整。
+dataset.yaml当前path是车端目录。后续在本地电脑标注和训练时，应把path改为本地dataset目录，并保证train和val相对路径不变。
+实验结果
+1、成功打开/dev/video20并录制无预览文字覆盖的640×480 MJPG视频。
+2、视频以dataset_时间戳.avi保存，终端能够输出总帧数和录制时长。
+3、抽帧程序能够自动选择最新视频，并按照每5帧保存1张图片。
+4、图片按照时间顺序以80%和20%的比例写入images/train和images/val。
+5、程序成功创建labels/train、labels/val和包含两个类别的dataset.yaml。
+6、图片数量统计与程序日志一致，训练集和验证集均包含具有代表性的清晰图片。
+7、dataset目录已完整下载到本地电脑，为后续标注和YOLOv5训练做好准备。
+结果分析
+1、摄像头无法打开时，先检查/dev/video*端口和设备占用，再修改CAMERA_INDEX；不要先修改录像编码和抽帧参数。
+2、录像正常但没有窗口时，先检查MobaXterm X11和DISPLAY。程序检测不到DISPLAY时会关闭预览但继续录像，应使用Ctrl+C保存退出。
+3、抽帧提示输入视频不存在时，先核对VIDEO_DIRECTORY和实际录像文件名。录像默认生成dataset_时间戳.avi，设置INPUT_VIDEO为空可以自动选择最新视频。
+4、EXTRACT_EVERY_N_FRAMES控制数据密度。30 FPS下设置5约为每秒6张；增大到10约为每秒3张，可减少重复，但可能漏掉短暂姿态和光照变化。
+5、程序采用时间划分。若最后20%只录到单一灯光状态，验证集就缺少代表性，因此采集阶段要让类别和场景变化覆盖整段视频。
+6、labels目录为空不是抽帧失败。当前程序不负责目标框标注；训练前必须为有效图片生成同名YOLO标签文件。
+7、数据复制到本地后，dataset.yaml中的车端绝对路径不再有效。后续训练前需要更新path，并保持images/train和images/val相对路径结构。
+8、数据集不能只按数量验收。还应检查清晰度、类别平衡、目标尺度、角度、光照、背景、遮挡、重复程度以及train和val的代表性。
+思考题
+1、为什么录像程序只向主线程提供最新画面，而不按顺序缓存所有摄像头帧？
+2、30 FPS视频中，EXTRACT_EVERY_N_FRAMES从5改为10后，图片数量和数据多样性可能怎样变化？
+3、为什么程序按视频时间顺序划分train和val，而不是随机打散大量相邻帧？
+4、为什么抽帧完成并生成dataset.yaml后，还不能直接开始YOLOv5训练？
+5、判断一个抽帧数据集是否合格时，为什么不能只查看图片总数？
+参考答案
+1、只保留最新画面可以避免读取速度低于摄像头输出速度时积压旧帧，减小预览和录制控制的延迟。
+2、抽帧频率会从每秒约6张降低到每秒约3张，图片总数约减半，相邻重复通常减少；但间隔过大也可能漏掉短暂姿态、遮挡或光照变化。
+3、相邻视频帧非常相似，随机分配容易让几乎相同的画面同时出现在训练集和验证集，造成验证结果过于乐观。按时间分割能降低这种直接泄漏。
+4、抽帧程序只创建图片、空标签目录和数据集配置。训练前还需要为每张有效图片标注目标类别与边界框，生成同名YOLO标签文件，并确认训练电脑上的数据集路径正确。
+5、图片多不等于信息丰富。还要检查清晰度、类别平衡、目标大小、角度、背景、光照、遮挡、重复程度以及训练集和验证集的代表性。

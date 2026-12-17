@@ -1,0 +1,244 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+2
+授课题目（教学章、节或主题）：
+自定义消息通信
+一、教学目标：
+使用自定义消息并添加配置
+编写C++版本代码
+二、教学重点及难点
+重点：编写自定义消息并添加配置
+难点：编写C++版本代码
+三、教学方法：
+实验法、启发式教学
+教学用具：
+计算机
+五、教学过程设计
+活动一：教师介绍本课任务
+在实验六基础中的C++上，在topic_pub_cpp.cpp代码中使用自定义消息实现相同效果。
+活动二：编写自定义消息并添加配置
+1.创建功能包
+进入src目录下：cd racecar/src	
+ros2 pkg create diy_msg --build-type ament_cmake --node-name diy_msg
+2.编写自定义消息
+在功能包diy_msg中，新建的msg文件夹中创建一个新的.msg文件，例如DiyTwist.msg，并定义消息格式：
+float64 linear_x
+float64 linear_y
+float64 linear_z
+float64 angular_x
+float64 angular_y
+float64 angular_z
+
+3.修改 CMakeLists.txt  
+在该文件中添加以下内容，以确保自定义消息被正确生成：
+find_package(rosidl_default_generators REQUIRED)
+
+rosidl_generate_interfaces(${PROJECT_NAME}
+  "msg/DiyTwist.msg"
+)
+
+并注释：
+
+4.修改package.xml  
+在package.xml文件中添加以下内容，以声明自定义消息的依赖项：
+<build_depend>rosidl_default_generators</build_depend>
+<exec_depend>rosidl_default_runtime</exec_depend>
+<member_of_group>rosidl_interface_packages</member_of_group>
+
+5.编译
+在工作空间下：
+racecar@racecar-virtual-machine:~/Desktop/racecar$ colcon build
+
+查询自定义消息是否成功：
+racecar@racecar-virtual-machine:~/Desktop/racecar$ source install/setup.bash 
+racecar@racecar-virtual-machine:~/Desktop/racecar$ ros2 interface show diy_msg/msg/DiyTwist
+
+活动三：编写代码
+再创建一个功能包：
+ros2 pkg create diy_topic_cpp --build-type ament_cmake --dependencies rclcpp std_msgs diy_msg
+
+新建diy_topic_pub_cpp.cpp，粘贴代码：
+#include <chrono> // 包含 C++ 标准库中的时间相关功能
+#include <iostream> // 包含标准输入输出流功能
+#include <memory> // 包含智能指针等内存管理功能
+#include <thread> // 包含线程相关功能
+
+#include "rclcpp/rclcpp.hpp" // 包含 ROS 2 的 C++ 客户端库
+// #include "diy_topic_cpp/msg/custom_twist.hpp" // 包含自定义消息头文件，定义了 CustomTwist 消息类型
+#include "diy_msg/msg/diy_twist.hpp"
+// #include "base_interfaces_demo/msg/student.hpp"
+
+using namespace std::chrono_literals; // 使用 std::chrono 的字面量语法，例如 1s 表示 1 秒
+using diy_msg::msg::DiyTwist; // 
+
+// 定义一个名为 Talker 的类，继承自 rclcpp::Node
+class Talker : public rclcpp::Node
+{
+public:
+    // 构造函数，初始化节点名为 "talker"，并初始化 count_ 为 0
+    Talker() : Node("talker"), count_(0)
+    {
+        // 创建一个发布者，发布 CustomTwist 消息到 "topic_cmd_vel" 主题，队列大小为 10
+        publisher_ = this->create_publisher<DiyTwist>("diy_topic_cmd_vel", 10);
+        
+        // 创建一个定时器，每 1 秒调用一次 timer_callback 函数
+        timer_ = this->create_wall_timer(1s, std::bind(&Talker::timer_callback, this));
+    }
+
+private:
+    // 定时器回调函数
+    void timer_callback()
+    {
+        // 创建一个 CustomTwist 消息实例
+        auto message = DiyTwist();
+        
+        // 设置消息的线速度和角速度
+        message.linear_x = 1.0;
+        message.linear_y = 2.0;
+        message.linear_z = 3.0;
+        message.angular_x = 4.0;
+        message.angular_y = 5.0;
+        message.angular_z = 6.0;
+
+        // 使用 ROS 2 的日志宏打印信息
+        RCLCPP_INFO(
+            this->get_logger(), // 获取当前节点的日志记录器
+            "已发布 DiyTwist message:\n" // 打印的消息内容
+            "  Linear: x = %f, y = %f, z = %f\n" // 打印线速度的 x、y、z 分量
+            "  Angular: x = %f, y = %f, z = %f", // 打印角速度的 x、y、z 分量
+            message.linear_x, message.linear_y, message.linear_z, // 线速度的 x、y、z 分量
+            message.angular_x, message.angular_y, message.angular_z // 角速度的 x、y、z 分量
+        );
+
+        // 发布 CustomTwist 消息
+        publisher_->publish(message);
+    }
+
+    // 定时器的智能指针
+    rclcpp::TimerBase::SharedPtr timer_;
+    
+    // 发布者的智能指针
+    rclcpp::Publisher<DiyTwist>::SharedPtr publisher_;
+    
+    // 用于计数的变量（目前未使用）
+    size_t count_;
+};
+
+// 主函数
+int main(int argc, char *argv[])
+{
+    // 初始化 ROS 2 客户端库
+    rclcpp::init(argc, argv);
+    
+    // 创建一个 Talker 节点并开始自旋，处理回调函数
+    rclcpp::spin(std::make_shared<Talker>());
+    
+    // 关闭 ROS 2 客户端库
+    rclcpp::shutdown();
+    
+    // 返回 0 表示程序正常结束
+    return 0;
+}
+
+新建diy_topic_sub_cpp.cpp，粘贴代码：
+#include <iostream> // 包含标准输入输出流功能
+#include <memory> // 包含智能指针等内存管理功能
+#include "rclcpp/rclcpp.hpp" // 包含 ROS 2 的 C++ 客户端库
+// #include "diy_topic_cpp/msg/custom_twist.hpp" // 包含自定义消息头文件，定义了 CustomTwist 消息类型
+#include "diy_msg/msg/diy_twist.hpp"
+
+using diy_msg::msg::DiyTwist; // 
+
+// 定义一个名为 Listener 的类，继承自 rclcpp::Node
+class Listener : public rclcpp::Node
+{
+public:
+    // 构造函数，初始化节点名为 "listener"
+    Listener() : Node("listener")
+    {
+        // 创建一个订阅者，订阅 "topic_cmd_vel" 主题的 CustomTwist 消息
+        // 队列大小为 10，回调函数为 topic_callback
+        subscription_ = this->create_subscription<DiyTwist>(
+            "diy_topic_cmd_vel", 10,
+            std::bind(&Listener::topic_callback, this, std::placeholders::_1)
+        );
+    }
+
+private:
+    // 回调函数，当接收到消息时被调用
+    void topic_callback(const DiyTwist::SharedPtr msg) const
+    {
+        // 使用 ROS 2 的日志宏打印接收到的消息内容
+        RCLCPP_INFO(
+            this->get_logger(), // 获取当前节点的日志记录器
+            "已接收 DiyTwist message:\n" // 打印的消息内容
+            "  Linear: x = %f, y = %f, z = %f\n" // 打印线速度的 x、y、z 分量
+            "  Angular: x = %f, y = %f, z = %f", // 打印角速度的 x、y、z 分量
+            msg->linear_x, msg->linear_y, msg->linear_z, // 线速度的 x、y、z 分量
+            msg->angular_x, msg->angular_y, msg->angular_z // 角速度的 x、y、z 分量
+        );
+    }
+
+    // 订阅者的智能指针
+    rclcpp::Subscription<DiyTwist>::SharedPtr subscription_;
+};
+
+// 主函数
+int main(int argc, char *argv[])
+{
+    // 初始化 ROS 2 客户端库
+    rclcpp::init(argc, argv);
+    
+    // 创建一个 Listener 节点并开始自旋，处理回调函数
+    rclcpp::spin(std::make_shared<Listener>());
+    
+    // 关闭 ROS 2 客户端库
+    rclcpp::shutdown();
+    
+    // 返回 0 表示程序正常结束
+    return 0;
+}
+修改配置
+添加CMakeLists.txt文件内容如下：
+add_executable(diy_topic_pub_cpp src/diy_topic_pub_cpp.cpp)
+add_executable(diy_topic_sub_cpp src/diy_topic_sub_cpp.cpp)
+
+ament_target_dependencies(
+  diy_topic_pub_cpp
+  "rclcpp"
+  "std_msgs"
+  "diy_msg"
+)
+ament_target_dependencies(
+  diy_topic_sub_cpp
+  "rclcpp"
+  "std_msgs"
+  "diy_msg"
+)
+install(TARGETS 
+  diy_topic_pub_cpp
+  diy_topic_sub_cpp
+  DESTINATION lib/${PROJECT_NAME})
+执行
+编译：racecar@racecar-virtual-machine:~/Desktop/racecar$ colcon build
+新开终端，刷新环境变量：~/Desktop/racecar$ source install/setup.bash
+
+输入命令：
+ros2 run diy_topic_cpp diy_topic_pub_cpp
+ros2 run diy_topic_cpp diy_topic_sub_cpp
+
+本次实验到此结束了。
+
+课后小结： 
+   回顾本节课主要内容并归纳总结
+六、板书设计
+自定义消息通信
+编写自定义消息并添加配置           编写C++版本代码
+
+七、课后作业练习
+尝试编写C++版本代码
+八、教学反思
+这节课内容不太多，整体节奏较好

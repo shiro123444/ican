@@ -1,0 +1,80 @@
+教案
+授课方式
+实验课■　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+1
+授课题目（教学章、节或主题）：
+图像处理-红绿灯模型训练
+一、教学目标
+1、理解YOLO标签、类别编号和dataset.yaml的对应关系。
+2、掌握创建labelimg环境并使用LabelImg完成YOLO标注。
+3、能够检查train、val的图片标签数量和标注质量。
+4、能够激活yolov5环境并使用GPU训练150轮。
+5、能够分析训练日志、验证指标及best.pt与last.pt。
+二、教学重点及难点
+重点：LabelImg目录与YOLO格式、green=0/red=1、yolov5环境激活、训练命令和权重验收。
+难点：保持train与val标注标准一致，正确区分类别编号、训练损失和验证指标。
+三、教学方法：
+实验法、演示法、任务驱动法、标注对比法、训练日志分析法
+四、教学用具：
+1、本地Windows计算机一台，安装Miniconda并能够打开Anaconda Prompt。
+2、能够被PyTorch访问的NVIDIA显卡。
+3、YOLOv5源码、yolov5s.pt和红绿灯数据集。
+4、可完成150轮训练的磁盘空间和时间。
+五、教学过程设计
+活动一：讲解标注与训练数据链
+1、流程：images -> LabelImg -> YOLO标签 -> dataset.yaml -> train.py -> best.pt。
+2、YOLO每行保存类别编号和归一化目标框；当前类别必须为0=green、1=red。
+3、labelimg与yolov5使用独立Conda环境，分别隔离Qt界面依赖和PyTorch/CUDA依赖。
+4、目标框紧贴交通灯可见边缘，train和val使用同一标准。
+
+活动二：创建LabelImg环境并启动软件
+conda create -n labelimg python=3.8 -y
+conda activate labelimg
+pip install labelImg
+labelImg
+确认(labelimg)、Python 3.8和LabelImg窗口。
+
+活动三：标注训练集和验证集
+Open Dir分别选择dataset\images\train与dataset\images\val。
+Change Save Dir分别选择dataset\labels\train与dataset\labels\val。
+保存格式切换为YOLO，类别顺序使用green、red。
+演示紧框、类别选择、保存、切换下一张和返回抽查。
+
+活动四：检查数据集
+统计train和val图片、标签数量。
+type dataset\dataset.yaml
+抽查green标签第一列为0、red标签第一列为1，归一化坐标位于0～1。
+
+活动五：激活训练环境并检查GPU
+conda deactivate
+conda activate yolov5
+进入yolo工程目录
+python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CUDA unavailable')"
+训练模型前必须看到(yolov5)，且--device 0要求CUDA可用。
+
+活动六：训练红绿灯模型
+python train.py --img 640 --batch-size 2 --epochs 150 --data dataset/dataset.yaml --weights yolov5s.pt --device 0 --workers 0 --name traffic_light_fp32
+讲解img、batch size、epochs、data、weights、device、workers和name。
+观察标签扫描、GPU显存、损失、Precision、Recall和mAP。
+
+活动七：检查结果并总结
+检查runs\train\traffic_light_fp32及weights目录；目录重名时以终端保存路径为准。
+确认best.pt、last.pt、results.csv和可视化图，记录训练参数与最终指标。
+课内小结：先保证标签和类别正确，再确认yolov5环境与CUDA，最后用验证指标和best.pt验收训练。
+六、板书设计
+图像处理-红绿灯模型训练
+1、环境：labelimg(Python 3.8) / yolov5(PyTorch + CUDA)
+2、标注：images -> YOLO txt；0=green，1=red
+3、训练：640 / batch 2 / 150 epochs / yolov5s.pt / device 0
+4、指标：loss + Precision + Recall + mAP
+5、结果：best.pt / last.pt / results.csv / 可视化图
+七、课后作业练习
+1、为什么LabelImg环境和YOLOv5训练环境要分开创建？
+2、为什么LabelImg中的类别顺序必须与dataset.yaml中的names顺序一致？
+3、best.pt与last.pt分别代表什么，部署前应该优先测试哪一个？
+4、Windows训练命令中设置--workers 0有什么作用？
+5、如果训练损失持续下降但验证集mAP没有提升，应优先检查哪些问题？
+八、教学反思
+教学重点：区分labelimg与yolov5环境，核对类别编号和train/val目录，并结合验证指标与best.pt验收模型。

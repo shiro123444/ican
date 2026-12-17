@@ -1,0 +1,384 @@
+实验七 服务通信
+实验目的
+编写ROS服务、测试服务器和客户端C++版本。
+编写ROS服务、测试服务器和客户端Python版本。
+实验内容
+讲解ROS服务、测试服务器和客户端C++版本。
+讲解ROS服务、测试服务器和客户端Python版本。
+实验仪器
+计算机（Windows即可）          一台
+实验原理
+服务通信（Service Communication）是ROS（Robot Operating System）中的一种同步通信机制，用于实现节点之间的请求与响应交互。它与话题通信（Topic Communication）不同，话题通信是异步的，而服务通信是同步的，即客户端发送请求后会等待服务器的响应。
+实验步骤
+	任务简介
+在实验六基础上，在topic_pub_cpp.cpp代码中添加服务通信作为服务端，再写一个客户端提交标志位到服务端，服务端接收到请求后发送twist的0速度，并将成功响应结果返回客户端。
+	C++版本
+创建功能包
+进入src目录下：cd racecar/src	
+ros2 pkg create service_cpp --build-type ament_cmake --dependencies rclcpp geometry_msgs std_srvs --node-name service_pub_cpp
+编写代码
+新建service_pub_cpp.cpp，粘贴代码：
+#include <iostream> // 包含标准输入输出流功能
+#include <memory> // 包含智能指针等内存管理功能
+#include "rclcpp/rclcpp.hpp" // 包含 ROS 2 的 C++ 客户端库
+#include "std_srvs/srv/set_bool.hpp" // 包含 std_srvs/SetBool 服务的定义
+
+// 定义一个名为 ServiceSub 的类，继承自 rclcpp::Node
+class ServiceSub : public rclcpp::Node
+{
+public:
+    ServiceSub() : Node("service_sub") // 构造函数，初始化节点名为 "service_sub"
+    {
+        // 创建一个服务客户端，服务类型为 std_srvs::srv::SetBool，服务名为 "set_zero_velocity"
+        client_ptr_ = this->create_client<std_srvs::srv::SetBool>("set_zero_velocity");
+    }
+
+    // 发送服务请求的函数
+    void send_request()
+    {
+        // 等待服务服务器启动
+        while (!client_ptr_->wait_for_service(std::chrono::seconds(1)))
+        {
+            if (!rclcpp::ok())
+            {
+                RCLCPP_ERROR(this->get_logger(), "中断请求");
+                return;
+            }
+            RCLCPP_INFO(this->get_logger(), "服务未启动，等待...");
+        }
+
+        // 创建服务请求
+        auto request = std::make_shared<std_srvs::srv::SetBool::Request>();
+        request->data = true; // 设置请求数据为 true，表示请求将速度设置为 0
+
+        // 发送服务请求
+        client_ptr_->async_send_request(request, std::bind(&ServiceSub::response_callback, this, std::placeholders::_1));
+    }
+
+private:
+    // 服务响应回调函数
+    void response_callback(rclcpp::Client<std_srvs::srv::SetBool>::SharedFuture future)
+    {
+        // 等待服务响应
+        auto result = future.get();
+        // 打印服务响应
+        RCLCPP_INFO(
+            this->get_logger(),
+            "服务响应: success = %d, message = %s",
+            result->success, result->message.c_str()
+        );
+    }
+
+    rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr client_ptr_; // 服务客户端的智能指针
+};
+
+int main(int argc, char *argv[])
+{
+    rclcpp::init(argc, argv); // 初始化 ROS 2 客户端库
+    auto service_sub = std::make_shared<ServiceSub>(); // 创建一个 ServiceSub 节点实例
+    service_sub->send_request(); // 发送服务请求
+    rclcpp::spin(service_sub); // 开始自旋，处理回调函数
+    rclcpp::shutdown(); // 关闭 ROS 2 客户端库
+    return 0; // 返回 0 表示程序正常结束
+}
+新建topic_sub_cpp.cpp，粘贴代码：
+#include <iostream> // 包含标准输入输出流功能
+#include <memory> // 包含智能指针等内存管理功能
+#include "rclcpp/rclcpp.hpp" // 包含 ROS 2 的 C++ 客户端库
+#include "geometry_msgs/msg/twist.hpp" // 包含 geometry_msgs/Twist 消息的定义
+#include "std_srvs/srv/set_bool.hpp" // 包含 std_srvs/SetBool 服务的定义
+
+// 定义一个名为 ServicePub 的类，继承自 rclcpp::Node
+class ServicePub : public rclcpp::Node
+{
+public:
+    ServicePub() : Node("service_pub"), count_(0), zero_velocity_(false) // 构造函数，初始化节点名为 "service_pub"，并初始化 count_ 为 0 和 zero_velocity_ 为 false
+    {
+        // 创建一个发布者，发布 Twist 消息到 "topic_cmd_vel" 主题，队列大小为 10
+        publisher_ = this->create_publisher<geometry_msgs::msg::Twist>("topic_cmd_vel", 10);
+
+        // 创建一个定时器，每 1 秒调用一次 timer_callback 函数
+        timer_ = this->create_wall_timer(std::chrono::seconds(1), std::bind(&ServicePub::timer_callback, this));
+
+        // 创建一个服务服务器，服务类型为 std_srvs::srv::SetBool，服务名为 "set_zero_velocity"
+        // 当客户端请求服务时，调用 set_zero_velocity_callback 函数
+        service_ = this->create_service<std_srvs::srv::SetBool>("set_zero_velocity", std::bind(&ServicePub::set_zero_velocity_callback, this, std::placeholders::_1, std::placeholders::_2));
+    }
+
+private:
+    // 定时器回调函数，用于发布 Twist 消息
+    void timer_callback()
+    {
+        auto message = geometry_msgs::msg::Twist(); // 创建一个 Twist 消息实例
+
+        if (zero_velocity_) // 如果 zero_velocity_ 标志为 true
+        {
+            // 设置速度为 0
+            message.linear.x = 0.0;
+            message.linear.y = 0.0;
+            message.linear.z = 0.0;
+            message.angular.x = 0.0;
+            message.angular.y = 0.0;
+            message.angular.z = 0.0;
+        }
+        else
+        {
+            // 设置速度为非零值
+            message.linear.x = 1.0;
+            message.linear.y = 2.0;
+            message.linear.z = 3.0;
+            message.angular.x = 4.0;
+            message.angular.y = 5.0;
+            message.angular.z = 6.0;
+        }
+
+        // 使用 ROS 2 的日志宏打印信息
+        RCLCPP_INFO(
+            this->get_logger(),
+            "已发布 Twist message:\n"
+            "  Linear: x = %f, y = %f, z = %f\n"
+            "  Angular: x = %f, y = %f, z = %f",
+            message.linear.x, message.linear.y, message.linear.z,
+            message.angular.x, message.angular.y, message.angular.z
+        );
+
+        publisher_->publish(message); // 发布 Twist 消息
+    }
+
+    // 服务回调函数，用于处理客户端请求
+    void set_zero_velocity_callback(const std_srvs::srv::SetBool::Request::SharedPtr request, std_srvs::srv::SetBool::Response::SharedPtr response)
+    {
+        if (request->data) // 如果客户端请求将速度设置为 0
+        {
+            zero_velocity_ = true; // 设置 zero_velocity_ 标志为 true
+            response->success = true; // 设置响应的成功标志为 true
+            response->message = "Velocity set to zero"; // 设置响应消息
+        }
+        else
+        {
+            zero_velocity_ = false; // 设置 zero_velocity_ 标志为 false
+            response->success = false; // 设置响应的成功标志为 false
+            response->message = "Request denied"; // 设置响应消息
+        }
+    }
+
+    rclcpp::TimerBase::SharedPtr timer_; // 定时器的智能指针
+    rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr publisher_; // 发布者的智能指针
+    rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr service_; // 服务服务器的智能指针
+    size_t count_; // 用于计数的变量（目前未使用）
+    bool zero_velocity_; // 用于控制是否发送速度为 0 的标志
+};
+
+int main(int argc, char *argv[])
+{
+    rclcpp::init(argc, argv); // 初始化 ROS 2 客户端库
+    rclcpp::spin(std::make_shared<ServicePub>()); // 创建一个 ServicePub 节点并开始自旋，处理回调函数
+    rclcpp::shutdown(); // 关闭 ROS 2 客户端库
+    return 0; // 返回 0 表示程序正常结束
+}
+修改配置
+粘贴CMakeLists.txt文件如下：
+cmake_minimum_required(VERSION 3.8)
+project(service_cpp)
+
+if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+# find dependencies
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
+
+add_executable(service_pub_cpp src/service_pub_cpp.cpp)
+add_executable(service_sub_cpp src/service_sub_cpp.cpp)
+target_include_directories(service_pub_cpp PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_include_directories(service_sub_cpp PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+
+target_compile_features(service_pub_cpp PUBLIC c_std_99 cxx_std_17)  # Require C99 and C++17
+target_compile_features(service_sub_cpp PUBLIC c_std_99 cxx_std_17)  # Require C99 and C++17
+ament_target_dependencies(
+  service_pub_cpp
+  std_srvs
+  "rclcpp"
+  "geometry_msgs"
+)
+
+ament_target_dependencies(
+  service_sub_cpp
+  std_srvs
+  "rclcpp"
+  "geometry_msgs"
+)
+
+install(TARGETS service_pub_cpp
+  DESTINATION lib/${PROJECT_NAME})
+
+install(TARGETS service_sub_cpp
+  DESTINATION lib/${PROJECT_NAME})
+
+if(BUILD_TESTING)
+  find_package(ament_lint_auto REQUIRED)
+  # the following line skips the linter which checks for copyrights
+  # comment the line when a copyright and license is added to all source files
+  set(ament_cmake_copyright_FOUND TRUE)
+  # the following line skips cpplint (only works in a git repo)
+  # comment the line when this package is in a git repo and when
+  # a copyright and license is added to all source files
+  set(ament_cmake_cpplint_FOUND TRUE)
+  ament_lint_auto_find_test_dependencies()
+endif()
+
+ament_package()
+
+执行
+编译：~/racecar$ colcon build
+新开终端，输入命令：
+ros2 run service_cpp service_pub_cpp
+ros2 run service_cpp service_sub_cpp
+
+	Python版本
+创建功能包
+进入src目录下：cd racecar/src	
+ros2 pkg create service_py --build-type ament_python --dependencies rclpy geometry_msgs std_srvs --node-name service_pub_py
+将topic_pub_py.py代码粘贴到文件中：
+import rclpy  # 导入 ROS 2 的 Python 客户端库
+from rclpy.node import Node  # 导入 Node 类
+from std_srvs.srv import SetBool  # 导入 std_srvs/SetBool 服务类型
+
+class ServiceSub(Node):  # 定义一个名为 ServiceSub 的类，继承自 Node
+    def __init__(self):
+        super().__init__('service_pub')  # 调用父类的构造函数，初始化节点名为 'service_sub'
+        self.client_ = self.create_client(SetBool, 'set_zero_velocity')  # 创建一个服务客户端，服务名为 'set_zero_velocity'
+
+    def send_request(self):
+        while not self.client_.wait_for_service(timeout_sec=1.0):  # 等待服务服务器启动
+            self.get_logger().info('服务未启动，等待...')
+        request = SetBool.Request()  # 创建服务请求
+        request.data = True  # 设置请求数据为 True，表示请求将速度设置为 0
+        future = self.client_.call_async(request)  # 异步发送服务请求
+        future.add_done_callback(self.response_callback)  # 添加回调函数
+
+    def response_callback(self, future):
+        try:
+            response = future.result()  # 获取服务响应
+            self.get_logger().info(
+                f"服务响应: success = {response.success}, message = {response.message}"
+            )
+        except Exception as e:
+            self.get_logger().info(f"服务调用失败: {e}")
+
+def main(args=None):
+    rclpy.init(args=args)  # 初始化 ROS 2 客户端库
+    service_sub = ServiceSub()  # 创建一个 ServiceSub 节点实例
+    service_sub.send_request()  # 发送服务请求
+    rclpy.spin(service_sub)  # 开始自旋，处理回调函数
+    service_sub.destroy_node()  # 销毁节点
+    rclpy.shutdown()  # 关闭 ROS 2 客户端库
+
+if __name__ == '__main__':
+    main()  # 调用主函数
+
+编写代码
+新建topic_sub_py.py，粘贴代码：
+import rclpy  # 导入 ROS 2 的 Python 客户端库
+from rclpy.node import Node  # 导入 Node 类
+from geometry_msgs.msg import Twist  # 导入 Twist 消息类型
+from std_srvs.srv import SetBool  # 导入 std_srvs/SetBool 服务类型
+
+class ServicePub(Node):  # 定义一个名为 ServicePub 的类，继承自 Node
+    def __init__(self):
+        super().__init__('service_pub')  # 调用父类的构造函数，初始化节点名为 'service_pub'
+        self.publisher_ = self.create_publisher(Twist, 'topic_cmd_vel', 10)  # 创建一个发布者，发布 Twist 消息到 'topic_cmd_vel' 主题，队列大小为 10
+        timer_period = 1.0  # 定义定时器周期为 1 秒
+        self.timer = self.create_timer(timer_period, self.timer_callback)  # 创建一个定时器，每 1 秒调用一次 timer_callback 函数
+        self.service_ = self.create_service(SetBool, 'set_zero_velocity', self.set_zero_velocity_callback)  # 创建一个服务服务器，服务名为 'set_zero_velocity'
+        self.send_zero_velocity = False  # 添加一个标志位，用于控制是否发送速度为零的消息
+
+    def timer_callback(self):
+        if not self.send_zero_velocity:  # 如果标志位为 False，则继续发送非零速度
+            msg = Twist()  # 创建一个 Twist 消息实例
+            msg.linear.x = 1.0  # 设置线速度的 x 分量为 1.0
+            msg.linear.y = 2.0  # 设置线速度的 y 分量为 2.0
+            msg.linear.z = 3.0  # 设置线速度的 z 分量为 3.0
+            msg.angular.x = 4.0  # 设置角速度的 x 分量为 4.0
+            msg.angular.y = 5.0  # 设置角速度的 y 分量为 5.0
+            msg.angular.z = 6.0  # 设置角速度的 z 分量为 6.0
+        else:  # 如果标志位为 True，则发送速度为零的消息
+            msg = Twist()  # 创建一个 Twist 消息实例
+            msg.linear.x = 0.0  # 设置线速度的 x 分量为 0.0
+            msg.linear.y = 0.0  # 设置线速度的 y 分量为 0.0
+            msg.linear.z = 0.0  # 设置线速度的 z 分量为 0.0
+            msg.angular.x = 0.0  # 设置角速度的 x 分量为 0.0
+            msg.angular.y = 0.0  # 设置角速度的 y 分量为 0.0
+            msg.angular.z = 0.0  # 设置角速度的 z 分量为 0.0
+
+        # 使用 ROS 2 的日志宏打印信息
+        self.get_logger().info(
+            f"已发布 Twist message:\n"
+            f"  Linear: x = {msg.linear.x}, y = {msg.linear.y}, z = {msg.linear.z}\n"
+            f"  Angular: x = {msg.angular.x}, y = {msg.angular.y}, z = {msg.angular.z}"
+        )
+
+        self.publisher_.publish(msg)  # 发布 Twist 消息
+
+    def set_zero_velocity_callback(self, request, response):
+        if request.data:  # 如果客户端请求将速度设置为 0
+            self.send_zero_velocity = True  # 设置标志位为 True
+            response.success = True  # 设置响应的成功标志为 True
+            response.message = "Velocity set to zero"  # 设置响应消息
+        else:
+            self.send_zero_velocity = False  # 设置标志位为 False
+            response.success = False  # 设置响应的成功标志为 False
+            response.message = "Request denied"  # 设置响应消息
+        return response
+
+def main(args=None):
+    rclpy.init(args=args)  # 初始化 ROS 2 客户端库
+    service_pub = ServicePub()  # 创建一个 ServicePub 节点实例
+    rclpy.spin(service_pub)  # 开始自旋，处理回调函数
+    service_pub.destroy_node()  # 销毁节点
+    rclpy.shutdown()  # 关闭 ROS 2 客户端库
+
+if __name__ == '__main__':
+    main()  # 调用主函数
+
+修改配置
+setup.py文件如下：
+from setuptools import find_packages, setup
+
+package_name = 'service_py'
+
+setup(
+    name=package_name,
+    version='0.0.0',
+    packages=find_packages(exclude=['test']),
+    data_files=[
+        ('share/ament_index/resource_index/packages',
+            ['resource/' + package_name]),
+        ('share/' + package_name, ['package.xml']),
+    ],
+    install_requires=['setuptools'],
+    zip_safe=True,
+    maintainer='racecar',
+    maintainer_email='racecar@todo.todo',
+    description='TODO: Package description',
+    license='TODO: License declaration',
+    tests_require=['pytest'],
+    entry_points={
+        'console_scripts': [
+            'service_pub_py = service_py.service_pub_py:main',
+            'service_sub_py = service_py.service_sub_py:main',
+        ],
+    },
+)
+
+执行
+新开终端，输入命令：
+ros2 run service_py service_pub_py
+ros2 run service_py service_sub_py

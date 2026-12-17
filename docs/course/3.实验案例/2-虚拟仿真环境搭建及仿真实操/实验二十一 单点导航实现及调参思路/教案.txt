@@ -1,0 +1,104 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+1
+授课题目（教学章、节或主题）：
+单点导航实现及调参思路
+一、教学目标
+1.单点导航实现
+2.调参思路
+3.在 RViz 中设置小车初始位姿。
+4.使用 RViz 的目标点工具，一个点一个点发送导航目标。
+5.观察全局路径、局部路径和小车运动效果。
+二、教学重点及难点
+重点：复现单点导航
+难点：优化导航效果
+三、教学方法：
+实验法、启发式教学
+教学用具：
+计算机       
+五、教学过程设计
+活动一：单点导航
+启动命令打开终端，执行：
+cd ~/racecar
+bash nav_one.sh
+活动二：调参思路
+先定位准确 -> 再直道不摇晃 -> 再测试转弯
+看定位
+导航调参前，先看 RViz：
+- `/scan` 雷达点是否和地图边缘重合。
+- 小车模型方向是否和真实车头方向一致。
+如果定位不准，不要急着改局部规划参数。定位偏了以后，小车会以为自己在另一个位置，表现出来就是绕路、撞墙、走偏、目标点附近乱转。
+如果不重合，使用下图中的箭头重新设置小车起点。
+
+（2）跑直道，让小车不摇晃
+先在 RViz 里给一个正前方 1-2 米的目标点，让小车只跑直线。
+观察重点：
+- 车头是否左右摆动。
+- `/cmd_vel` 的角速度是否来回正负变化。
+如果直道都晃，优先调这些参数：
+```yaml
+controller_server:
+  ros__parameters:
+    min_x_velocity_threshold: 0.30
+    min_theta_velocity_threshold: 0.2
+    FollowPath:
+      desired_linear_vel: 0.27
+      lookahead_dist: 0.3
+      min_lookahead_dist: 0.2
+      max_lookahead_dist: 0.6
+      lookahead_time: 1.0
+```
+`min_x_velocity_threshold` 是线速度阈值。它不应该比小车实际期望速度还大。比如当前期望速度是：
+```yaml
+desired_linear_vel: 0.27
+```
+那么 `min_x_velocity_threshold` 如果设置成 `1.30`，就明显过大。它可能导致控制器把正常低速当成低于阈值的速度，实车上容易出现不走、顿挫、车头晃动或控制状态异常。
+建议范围：
+```yaml
+min_x_velocity_threshold: 0.05 - 0.30
+```
+直道车头左右摇晃时，可以尝试：
+- 适当增大 `lookahead_dist`，例如从 `0.3` 调到 `0.4`。
+- 适当增大 `min_lookahead_dist`，例如从 `0.2` 调到 `0.25`。
+- 降低 `desired_linear_vel`，例如从 `0.27` 调到 `0.22`。
+- 确认 `min_x_velocity_threshold` 不要大于 `desired_linear_vel`。
+调参理解：
+- 前瞻距离越大，小车看得越远，直道更稳，但转弯会变迟钝。
+- 前瞻距离越小，小车更灵活，但直道更容易左右修正过度。
+- 速度越快，车头越容易晃，尤其是定位和舵机响应有延迟时。
+（3）测试转弯性能
+直道稳定后，再给一个需要转弯的目标点，比如前方左侧或右侧 90 度附近的位置。
+观察重点：
+- 小车是否能顺利切入弯道。
+- 转弯半径是否太大。
+- 是否转弯时速度过快。
+- 是否转弯前明显犹豫或绕大圈。
+如果转弯不及时，可以尝试：
+- 减小 `lookahead_dist`，例如从 `0.4` 回到 `0.3`。
+- 减小 `max_lookahead_dist`，例如从 `0.6` 调到 `0.5`。
+- 降低直线速度 `desired_linear_vel`。
+- 适当降低 `regulated_linear_scaling_min_radius`，让小车在更急的弯道触发减速。
+相关参数：
+```yaml
+FollowPath:
+  regulated_linear_scaling_min_radius: 0.4
+  regulated_linear_scaling_min_speed: 0.18
+  use_regulated_linear_velocity_scaling: true
+```
+调参理解：
+- `regulated_linear_scaling_min_radius` 控制多急的弯开始减速。
+- `regulated_linear_scaling_min_speed` 控制转弯减速时最低还能给多少速度。
+- 如果转弯冲得太快，就降低 `desired_linear_vel` 或降低转弯最低速度。
+- 如果小车转弯太慢、快停住，可以适当提高 `regulated_linear_scaling_min_speed`。
+课后小结： 
+   回顾本节课主要内容并归纳总结
+六、板书设计
+单点导航实现及调参思路
+复现单点导航                   优化导航效果
+七、课后作业练习
+复习本课知识点
+八、教学反思
+	这节课内容精简，逻辑性强

@@ -1,0 +1,332 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+3
+授课题目（教学章、节或主题）：
+红绿灯识别并停车
+一、教学目标
+1.制作训练集
+2.模型转换
+3.部署
+二、教学重点及难点
+重点：制作训练集
+难点：模型转换及部署
+三、教学方法：
+实验法、启发式教学
+教学用具：
+计算机       
+五、教学过程设计
+活动一：修改识别启动文件
+新建/home/davinci-mini/test/infer_project/test.py文件：
+import os
+import time
+import cv2
+import json
+import yaml
+import argparse
+from tqdm import tqdm
+import numpy as np
+from collections import OrderedDict
+from pycocotools.coco import COCO
+from pycocotools.cocoeval import COCOeval
+import torch
+from ais_bench.infer.interface import InferSession
+
+from edge_infer.det_utils import letterbox, scale_coords, nms, xyxy2xywh
+
+def read_class_names(ground_truth_json):
+    with open(ground_truth_json, 'r') as file:
+        content = file.read()
+    content = json.loads(content)
+    categories = content.get('categories')
+    names = {}
+    for id, category in enumerate(categories):
+        category_name = category.get('name')
+        if len(category_name.split()) == 2:
+            temp = category_name.split()
+            category_name = temp[0] + '_' + temp[1]
+        names[id] = category_name.strip('\n')
+    return names
+def preprocess_img(img, input_shape):
+    img = img[..., ::-1].transpose(2, 0, 1)
+    img = img / 255.0
+    img = np.ascontiguousarray(img).astype(np.float16)
+    return img
+def draw_bbox(bbox, img0, color, wt, names):
+    det_result_str = ''
+    for idx, class_id in enumerate(bbox[:, 5]):
+        if float(bbox[idx][4]) < 0.05:
+            continue
+        img0 = cv2.rectangle(img0, (int(bbox[idx][0]), int(bbox[idx][1])), (int(bbox[idx][2]), int(bbox[idx][3])),
+                             color, wt)
+        img0 = cv2.putText(img0, str(idx) + ' ' + names[int(class_id)], (int(bbox[idx][0]), int(bbox[idx][1] + 16)),
+                           cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
+        img0 = cv2.putText(img0, '{:.4f}'.format(bbox[idx][4]), (int(bbox[idx][0]), int(bbox[idx][1] + 32)),
+                           cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
+        det_result_str += '{} {} {} {} {} {}\n'.format(
+            names[bbox[idx][5]], str(bbox[idx][4]), bbox[idx][0], bbox[idx][1], bbox[idx][2], bbox[idx][3])
+    return img0, det_result_str
+def main():
+    args = parse_args()
+    cfg = {
+        'conf_thres': 0.4,
+        'iou_thres': 0.5,
+        'input_shape': [640, 640],
+    }
+    class_names = read_class_names(args.ground_truth_json)
+    cap = cv2.VideoCapture(0)
+    if not cap.isOpened():
+        print("无法打开摄像头")
+        return
+    model = InferSession(args.device_id, args.model)
+    last_end_time = None  # 记录上一次处理结束时间
+    while True:
+        # 记录开始时间
+        start_time = time.time()
+        ret, frame = cap.read()
+        if not ret:
+            print("无法读取帧")
+            break
+        img_padded, scale_ratio, pad_size = letterbox(frame, new_shape=cfg['input_shape'])
+        img_batch = preprocess_img(img_padded, cfg['input_shape'])
+        img_batch = np.expand_dims(img_batch, axis=0)
+        infer_start = time.time()
+        output = model.infer([img_batch])
+        output = torch.tensor(output[0])
+        boxout = nms(output, conf_thres=cfg["conf_thres"], iou_thres=cfg["iou_thres"])
+        infer_time = time.time() - infer_start
+        if len(boxout) > 0:
+            pred_all = boxout[0].numpy()
+            scale_coords(cfg['input_shape'], pred_all[:, :4], frame.shape, ratio_pad=(scale_ratio, pad_size))
+            frame, det_result_str = draw_bbox(pred_all, frame, (0, 255, 0), 2, class_names)
+        # 显示推理时间
+        cv2.putText(frame, f"Inference Time: {infer_time * 1000:.2f} ms", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+        # 记录处理完这张图片的总时间
+        end_time = time.time()
+        if last_end_time is not None:
+            total_time = end_time - last_end_time
+            # 打印到终端
+            print(f"Processing Time: {total_time * 1000:.2f} ms")
+            # 显示在图像上
+            cv2.putText(frame, f"Processing Time: {total_time * 1000:.2f} ms", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+        last_end_time = end_time
+        cv2.imshow('Real-Time Detection', frame)
+        if cv2.waitKey(1) & 0xFF == ord('q'):
+            break
+        # 保存检测结果到 txt 文件
+        with open("/home/davinci-mini/infer_project/detection_results.txt", "w") as f:
+            f.write(det_result_str)
+    cap.release()
+    cv2.destroyAllWindows()
+def parse_args():
+    parser = argparse.ArgumentParser(description='YoloV5 offline model inference.')
+    parser.add_argument('--ground_truth_json', type=str, default="/home/davinci-mini/infer_project/test/test.json", help='annotation file path')
+    parser.add_argument('--model', type=str, default="/home/davinci-mini/infer_project/output/yolov5n_bs1.om", help='om model path')
+    parser.add_argument('--device-id', type=int, default=0, help='device id')
+    parser.add_argument('--eval', action='store_true', help='compute mAP')
+    parser.add_argument('--visible', action='store_true', help='draw detect result at image and save to output/img')
+    args = parser.parse_args()
+    return args
+if __name__ == '__main__':
+    main()
+1.调取模型路径
+
+2.输出结果
+将识别结果发送至detection_results.txt文件，方便ros系统调用
+
+3.测试
+在root用户下，执行：python3 /home/davinci-mini/infer_project/test.py
+
+活动二：读取txt文件
+因为om模型和ros2 humble的python环境冲突，无法同时运行，则通过将识别结果存入txt文件，再通过ros代码读取该文件，来获取红绿灯识别结果。
+新建/home/davinci-mini/racecar/src/racecar/scripts/light.py：
+#!/usr/bin/env python3
+import rclpy
+from rclpy.node import Node
+from std_msgs.msg import Bool
+import warnings
+warnings.filterwarnings("ignore", category=FutureWarning)
+
+class ZebraCrossingAndTrafficLightDetector(Node):
+    def __init__(self):
+        super().__init__('zebra_crossing_and_traffic_light_detector')
+        self.publisher_ = self.create_publisher(Bool, 'detection_result', 10)
+        self.timer = self.create_timer(0.1, self.timer_callback)  # 定时器调用 timer_callback 方法
+    def timer_callback(self):
+        try:
+            with open("/home/davinci-mini/infer_project/detection_results.txt", "r") as f:
+            # with open("/tmp/detection_results.txt", "r") as f:
+                det_result_str = f.read()
+        except FileNotFoundError:
+            self.get_logger().info("检测结果文件未找到")
+            return
+        if not det_result_str.strip():
+            # self.get_logger().info("检测结果为空")
+            return
+        # 解析检测结果
+        lines = det_result_str.strip().split('\n')
+        for line in lines:
+            parts = line.split()
+            if len(parts) < 6:
+                continue
+            class_name = parts[0]
+            confidence = float(parts[1])
+            x1, y1, x2, y2 = map(float, parts[2:6])  # 使用 float 而不是 int
+            if class_name == 'light' and confidence > 0.6:
+                self.get_logger().info(f"检测到红绿灯: {confidence:.2f}")
+                msg = Bool()
+                msg.data = True
+                self.publisher_.publish(msg)
+                self.get_logger().info("已发布停车消息")
+                return
+            if class_name == 'light' and confidence < 0.6:
+                self.get_logger().info(f"没有红绿灯: {confidence:.2f}")
+                msg = Bool()
+                msg.data = False
+                self.publisher_.publish(msg)
+        # self.get_logger().info("未检测到红绿灯")
+def main(args=None):
+    rclpy.init(args=args)
+    detector = ZebraCrossingAndTrafficLightDetector()
+    rclpy.spin(detector)
+    detector.destroy_node()
+    rclpy.shutdown()
+if __name__ == '__main__':
+    main()
+修改配置文件：
+
+编译：~/racecar$ colcon build --symlink-install --parallel-workers 8 --packages-select racecar
+添加可执行权限：略
+1.测试
+修改对应txt文件，打印结果会变：
+
+如果检测到红绿灯，会打印识别成功，并发布话题/detection_result，
+
+活动三：修改多点导航文件
+相比于go.py，增加了接收/detection_result话题的回调函数，并且在接收到识别成功标志位进行停车处理。
+新建/home/davinci-mini/racecar/src/racecar/scripts/go_light.py
+#!/usr/bin/env python3
+import rclpy
+from rclpy.action import ActionClient
+from rclpy.node import Node
+from nav2_msgs.action import NavigateThroughPoses
+from geometry_msgs.msg import PoseStamped, Twist
+from std_msgs.msg import Bool
+import csv
+import time
+class NavThroughPosesClient(Node):
+    def __init__(self):
+        super().__init__('nav_through_poses_client')
+        self._action_client = ActionClient(self, NavigateThroughPoses, 'navigate_through_poses')
+        self.cmd_vel_sub = self.create_subscription(Twist, '/cmd_vel', self.cmd_vel_callback, 10)
+        self.car_cmd_vel_pub = self.create_publisher(Twist, '/car_cmd_vel', 10)
+        self.detection_sub = self.create_subscription(Bool, '/detection_result', self.detection_callback, 10)
+        self.distance_remaining = None
+        self.is_paused = False  # 标志位，用于控制是否暂停导航
+        self.cooldown = False  # 标志位，用于记录是否处于冷却时间
+        self.cooldown_start = 0  # 记录冷却时间开始时刻
+    def send_goal(self, poses):
+        goal_msg = NavigateThroughPoses.Goal()
+        goal_msg.poses = poses
+        self._action_client.wait_for_server(timeout_sec=10.0)
+        self._send_goal_future = self._action_client.send_goal_async(goal_msg, feedback_callback=self.feedback_callback)
+        self._send_goal_future.add_done_callback(self.goal_response_callback)
+    def goal_response_callback(self, future):
+        goal_handle = future.result()
+        if not goal_handle.accepted:
+            self.get_logger().info('Goal rejected :(')
+            return
+        self.get_logger().info('Goal accepted :)')
+        self._get_result_future = goal_handle.get_result_async()
+        self._get_result_future.add_done_callback(self.get_result_callback)
+    def get_result_callback(self, future):
+        result = future.result().result
+        self.get_logger().info('Navigation result: {0}'.format(result))
+    def feedback_callback(self, feedback_msg):
+        feedback = feedback_msg.feedback
+        # if feedback.distance_remaining > 0.0:
+            # self.get_logger().info(f'Distance to target: {feedback.distance_remaining:.2f} meters')
+        if self.distance_remaining is not None and feedback.distance_remaining < 0.5 and not self.is_paused:
+            self.get_logger().info('Reached the target, stopping the robot.')
+            self.is_paused = True  # 设置标志位为暂停状态
+            twist = Twist()
+            twist.linear.x = 0.0
+            twist.angular.z = 0.0
+            self.car_cmd_vel_pub.publish(twist)
+            # self.distance_remaining = feedback.distance_remaining
+    def cmd_vel_callback(self, msg):
+        if self.is_paused:
+            # 如果暂停状态，不转发速度命令
+            return
+        self.car_cmd_vel_pub.publish(msg)
+        # self.get_logger().info(f'Distance to target: {self.distance_remaining:.2f} meters')
+    def detection_callback(self, msg):
+        if msg.data and not self.cooldown:
+            # 如果检测到斑马线或交通灯，并且不在冷却时间
+            self.get_logger().info('Detection result received, stopping the robot.')
+            self.is_paused = True  # 设置暂停标志
+            self.cooldown = True  # 设置冷却标志
+            self.cooldown_start = time.time()  # 记录冷却开始时间
+            twist = Twist()
+            twist.linear.x = 0.0
+            twist.angular.z = 0.0
+            self.car_cmd_vel_pub.publish(twist)
+            # 启动一个计时器，在4秒后恢复行驶
+            self.timer = self.create_timer(4.0, self.resume_navigation)
+    def resume_navigation(self):
+        # 恢复行驶，并清除冷却标志
+        self.is_paused = False
+        self.cooldown = False
+        self.get_logger().info('Resuming navigation after cooldown period.')
+        self.timer.cancel()  # 取消计时器
+def read_waypoints_from_csv(filename):
+    waypoints = []
+    with open(filename, 'r') as f:
+        reader = csv.reader(f)
+        for row in reader:
+            if len(row) == 4:  # Ensure each row has x, y, z, w
+                waypoints.append({
+                    "x": float(row[0]),
+                    "y": float(row[1]),
+                    "z": float(row[2]),
+                    "w": float(row[3])
+                })
+    return waypoints
+def main(args=None):
+    rclpy.init(args=args)
+    client = NavThroughPosesClient()
+    # 从CSV文件读取导航点
+    waypoints = read_waypoints_from_csv('/home/davinci-mini/racecar/src/racecar/scripts/out_test.csv')
+    # 将导航点转换为 PoseStamped 消息
+    poses = []
+    for point in waypoints:
+        pose = PoseStamped()
+        pose.header.frame_id = 'map'
+        pose.header.stamp.sec = 0
+        pose.pose.position.x = point["x"]
+        pose.pose.position.y = point["y"]
+        pose.pose.position.z = point["z"]
+        pose.pose.orientation.w = point["w"]
+        poses.append(pose)
+    client.send_goal(poses)
+    rclpy.spin(client)
+if __name__ == '__main__':
+    main()
+1.简单讲解
+接收话题：
+
+识别到后进行停车处理：
+
+2.测试
+
+课后小结： 
+   回顾本节课主要内容并归纳总结
+六、板书设计
+红绿灯识别并停车
+制作训练集       训练模型       部署
+七、课后作业练习
+在计算机上练习模型转换
+八、教学反思
+	这节课结构完整，节奏紧凑

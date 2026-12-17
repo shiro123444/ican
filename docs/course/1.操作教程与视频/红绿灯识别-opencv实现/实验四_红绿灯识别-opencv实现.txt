@@ -1,0 +1,543 @@
+实验四  红绿灯识别-opencv实现
+实验目的
+1、理解USB摄像头到OpenCV红绿灯状态显示的完整数据链。
+2、掌握V4L2摄像头打开、MJPG采集参数和最新帧读取线程的作用。
+3、掌握ROI、GaussianBlur、HSV双红色范围、绿色范围及形态学处理方法。
+4、能够分析灯芯定位、识别稳定性、显示模式及关键参数的调节方法。
+实验内容
+1、检查MobaXterm X11显示环境和USB摄像头端口。
+2、核对traffic_light_detector.py中的摄像头、ROI、色域、评分和定位参数。
+3、直接运行OpenCV识别程序并检查摄像头打开信息。
+4、观察结果窗口中的状态、分数、帧率和亮灯位置框。
+5、分别验证红灯、绿灯和无有效目标时的稳定状态。
+实验仪器
+1、进迭时空车一台，安装USB摄像头并具备可用的/dev/video20设备。
+2、本地Windows计算机一台，使用MobaXterm连接小车并启用X11转发。
+3、能够稳定呈现红灯和绿灯状态的交通灯目标。
+4、具有不同距离、角度、亮度及红绿背景干扰物的实验场景。
+实验原理
+1、程序不订阅ROS2图像话题，而是通过cv2.VideoCapture直接打开摄像头索引20，对应/dev/video20。数据链为USB摄像头 -> V4L2 -> BGR图像 -> ROI与HSV处理 -> 颜色评分 -> 稳定状态 -> OpenCV窗口。
+2、摄像头优先使用CAP_V4L2打开，失败时使用默认后端重试；随后设置MJPG、640×480、30 FPS和缓冲区大小1。
+3、LatestFrameReader在后台持续采集，只向识别循环提供最新一帧，避免处理速度低于采集速度时积累旧画面。
+4、每帧先使用5×5高斯滤波，再只分析垂直30%～78%、水平5%～95%的ROI。红色HSV范围为(0,45,70)～(15,255,255)和(163,45,70)～(179,255,255)，绿色为(32,25,70)～(105,255,255)。
+5、颜色掩膜使用3×3核先执行开运算去除小噪点，再执行闭运算连接邻近区域和填补小孔洞。
+6、程序以8邻域连通域为候选，过滤面积小于40像素的区域，并把V通道高于150的亮度贡献累加为分数；每种颜色只保留最强连通域的分数。
+7、最高分低于45时原始状态为UNKNOWN；否则选择分数更高的颜色，分数相等时判为RED。原始状态连续出现2帧后才更新稳定状态并在终端输出。
+8、亮灯位置框与颜色状态判定相互独立。程序在获胜颜色附近搜索低饱和、高亮度的白色灯芯，并按位置、面积、长宽比和尺寸筛选。默认窗口显示灯芯掩膜而非原始画面；程序不发布ROS2消息，也不控制车辆。
+实验步骤
+本实验在MobaXterm中直接运行OpenCV程序，并通过X11观察结果窗口，不使用usb_cam、ROS2图像话题、WSL或RViz2。开始前关闭其他占用USB摄像头的程序。
+一、检查X11显示环境和摄像头
+echo $DISPLAY
+ls -l /dev/video20
+DISPLAY应有有效值，/dev/video20应存在。若端口不存在，执行ls -l /dev/video*核对实际设备。
+
+图1  X11显示环境和USB摄像头检查结果
+二、核对识别程序参数
+程序源码如下：
+#!/usr/bin/env python3
+
+"""Recognize whether the red or green traffic light is illuminated."""
+
+import os
+import sys
+import threading
+import time
+
+import cv2
+import numpy as np
+
+# ======================== User configuration ========================
+
+CAMERA_INDEX = 20
+CAMERA_WIDTH = 640
+CAMERA_HEIGHT = 480
+CAMERA_FPS = 30.0
+DISPLAY_SCALE = 0.5
+DISPLAY_FPS = 15.0
+SHOW_CAMERA_IMAGE = False
+
+# Only the middle band containing the traffic-light box is analyzed.  The
+# whiteboard decorations above and floor reflections below are ignored.
+ROI_TOP_RATIO = 0.30
+ROI_BOTTOM_RATIO = 0.78
+ROI_LEFT_RATIO = 0.05
+ROI_RIGHT_RATIO = 0.95
+
+# Relaxed masks keep the colored halo around an overexposed white lamp center.
+COLOR_HSV_RANGES = {
+    "red": [
+        ((0, 45, 70), (15, 255, 255)),
+        ((163, 45, 70), (179, 255, 255)),
+    ],
+    "green": [
+        ((32, 25, 70), (105, 255, 255)),
+    ],
+}
+
+BLUR_KERNEL = 5
+MORPH_KERNEL = 3
+MIN_COMPONENT_AREA = 40
+
+# Only brightness above this value contributes to the score.  The score is
+# the equivalent number of fully bright colored pixels in the strongest blob.
+SCORE_VALUE_FLOOR = 150
+MIN_ACTIVE_SCORE = 45.0
+CONFIRM_FRAMES = 2
+
+# Visualization-only localization. Red is on the left and green is on the
+# right. The winning color component is used directly for the rectangle.
+LOCALIZE_TOP_RATIO = 0.34
+LOCALIZE_BOTTOM_RATIO = 0.72
+MARKER_PADDING = 4
+LOCALIZE_WHITE_VALUE = 220
+LOCALIZE_WHITE_MAX_SATURATION = 100
+LOCALIZE_COLOR_DILATE_KERNEL = 61
+MIN_WHITE_CORE_AREA = 80
+MAX_WHITE_CORE_AREA = 10000
+
+# ===================================================================
+
+def validate_configuration():
+    errors = []
+    if CAMERA_WIDTH <= 0 or CAMERA_HEIGHT <= 0 or CAMERA_FPS <= 0:
+        errors.append("camera width, height and fps must be greater than zero")
+    if DISPLAY_SCALE <= 0 or DISPLAY_FPS <= 0:
+        errors.append("display scale and fps must be greater than zero")
+    if not 0.0 <= ROI_TOP_RATIO < ROI_BOTTOM_RATIO <= 1.0:
+        errors.append("vertical ROI ratios are invalid")
+    if not 0.0 <= ROI_LEFT_RATIO < ROI_RIGHT_RATIO <= 1.0:
+        errors.append("horizontal ROI ratios are invalid")
+    for name, kernel in (
+        ("BLUR_KERNEL", BLUR_KERNEL),
+        ("MORPH_KERNEL", MORPH_KERNEL),
+    ):
+        if kernel < 1 or kernel % 2 == 0:
+            errors.append(f"{name} must be a positive odd integer")
+    if MIN_COMPONENT_AREA < 1:
+        errors.append("MIN_COMPONENT_AREA must be at least 1")
+    if not 0 <= SCORE_VALUE_FLOOR < 255:
+        errors.append("SCORE_VALUE_FLOOR must be in [0, 255)")
+    if MIN_ACTIVE_SCORE < 0:
+        errors.append("MIN_ACTIVE_SCORE must be >= 0")
+    if CONFIRM_FRAMES < 1:
+        errors.append("CONFIRM_FRAMES must be at least 1")
+    if not 0.0 <= LOCALIZE_TOP_RATIO < LOCALIZE_BOTTOM_RATIO <= 1.0:
+        errors.append("localization ratios are invalid")
+    if MARKER_PADDING < 0:
+        errors.append("MARKER_PADDING must be >= 0")
+    if not 0 <= LOCALIZE_WHITE_VALUE <= 255:
+        errors.append("LOCALIZE_WHITE_VALUE must be between 0 and 255")
+    if not 0 <= LOCALIZE_WHITE_MAX_SATURATION <= 255:
+        errors.append("LOCALIZE_WHITE_MAX_SATURATION must be between 0 and 255")
+    if (
+        LOCALIZE_COLOR_DILATE_KERNEL < 1
+        or LOCALIZE_COLOR_DILATE_KERNEL % 2 == 0
+    ):
+        errors.append("LOCALIZE_COLOR_DILATE_KERNEL must be a positive odd integer")
+    if MIN_WHITE_CORE_AREA < 1 or MAX_WHITE_CORE_AREA < MIN_WHITE_CORE_AREA:
+        errors.append("white-core area limits are invalid")
+    return errors
+
+class LatestFrameReader:
+    """Continuously capture frames and expose only the newest one."""
+
+    def __init__(self, capture):
+        self.capture = capture
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.frame = None
+        self.sequence = 0
+        self.last_frame_time = 0.0
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def _run(self):
+        while not self.stop_event.is_set():
+            ok, frame = self.capture.read()
+            if not ok or frame is None:
+                time.sleep(0.01)
+                continue
+            with self.lock:
+                self.frame = frame
+                self.sequence += 1
+                self.last_frame_time = time.monotonic()
+
+    def latest(self):
+        with self.lock:
+            return self.sequence, self.frame, self.last_frame_time
+
+    def stop(self):
+        self.stop_event.set()
+        self.thread.join(timeout=1.0)
+        self.capture.release()
+
+class TrafficLightDetector:
+    def __init__(self):
+        self.stable_state = "UNKNOWN"
+        self.pending_state = "UNKNOWN"
+        self.pending_count = 0
+        self.red_score = 0.0
+        self.green_score = 0.0
+        self.active_marker = None
+        self.active_mask = None
+
+    @staticmethod
+    def make_color_mask(hsv, color, roi_mask):
+        mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
+        for lower, upper in COLOR_HSV_RANGES[color]:
+            interval = cv2.inRange(
+                hsv,
+                np.array(lower, dtype=np.uint8),
+                np.array(upper, dtype=np.uint8),
+            )
+            mask = cv2.bitwise_or(mask, interval)
+        mask = cv2.bitwise_and(mask, roi_mask)
+        kernel = np.ones((MORPH_KERNEL, MORPH_KERNEL), dtype=np.uint8)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+        return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+
+    @staticmethod
+    def strongest_blob_score(mask, value_channel):
+        component_count, labels, stats, _ = cv2.connectedComponentsWithStats(
+            mask, connectivity=8
+        )
+        best_score = 0.0
+        value_span = float(255 - SCORE_VALUE_FLOOR)
+        for label in range(1, component_count):
+            area = int(stats[label, cv2.CC_STAT_AREA])
+            if area < MIN_COMPONENT_AREA:
+                continue
+            pixels = value_channel[labels == label].astype(np.float32)
+            brightness = np.clip(
+                (pixels - SCORE_VALUE_FLOOR) / value_span, 0.0, 1.0
+            )
+            score = float(np.sum(brightness))
+            best_score = max(best_score, score)
+        return best_score
+
+    @staticmethod
+    def locate_active_lamp(
+        color_mask, saturation_channel, value_channel, state
+    ):
+        if state not in ("RED", "GREEN"):
+            return None, np.zeros_like(color_mask)
+        height, width = value_channel.shape
+        top = int(height * LOCALIZE_TOP_RATIO)
+        bottom = int(height * LOCALIZE_BOTTOM_RATIO)
+        middle = width // 2
+        left = 0 if state == "RED" else middle
+        right = middle if state == "RED" else width
+
+        search_mask = np.zeros_like(color_mask)
+        search_mask[top:bottom, left:right] = 255
+        white_mask = cv2.inRange(
+            saturation_channel, 0, LOCALIZE_WHITE_MAX_SATURATION
+        )
+        white_mask = cv2.bitwise_and(
+            white_mask,
+            cv2.inRange(value_channel, LOCALIZE_WHITE_VALUE, 255),
+        )
+        color_kernel = cv2.getStructuringElement(
+            cv2.MORPH_ELLIPSE,
+            (LOCALIZE_COLOR_DILATE_KERNEL, LOCALIZE_COLOR_DILATE_KERNEL),
+        )
+        near_color_mask = cv2.dilate(color_mask, color_kernel)
+        marker_mask = cv2.bitwise_and(white_mask, near_color_mask)
+        marker_mask = cv2.bitwise_and(marker_mask, search_mask)
+        cleanup_kernel = np.ones((5, 5), dtype=np.uint8)
+        marker_mask = cv2.morphologyEx(
+            marker_mask, cv2.MORPH_OPEN, cleanup_kernel
+        )
+        marker_mask = cv2.morphologyEx(
+            marker_mask, cv2.MORPH_CLOSE, cleanup_kernel
+        )
+
+        component_count, labels, stats, _ = cv2.connectedComponentsWithStats(
+            marker_mask, connectivity=8
+        )
+        best_marker = None
+        best_component_mask = np.zeros_like(color_mask)
+        best_area = 0
+        for label in range(1, component_count):
+            x = int(stats[label, cv2.CC_STAT_LEFT])
+            y = int(stats[label, cv2.CC_STAT_TOP])
+            box_width = int(stats[label, cv2.CC_STAT_WIDTH])
+            box_height = int(stats[label, cv2.CC_STAT_HEIGHT])
+            area = int(stats[label, cv2.CC_STAT_AREA])
+            if not MIN_WHITE_CORE_AREA <= area <= MAX_WHITE_CORE_AREA:
+                continue
+            aspect_ratio = box_width / float(max(box_height, 1))
+            if not 0.50 <= aspect_ratio <= 2.0:
+                continue
+            if box_width > width * 0.25 or box_height > height * 0.30:
+                continue
+            if area <= best_area:
+                continue
+            x = max(0, x - MARKER_PADDING)
+            y = max(0, y - MARKER_PADDING)
+            box_width = min(width - x, box_width + MARKER_PADDING * 2)
+            box_height = min(height - y, box_height + MARKER_PADDING * 2)
+            best_marker = (
+                x,
+                y,
+                box_width,
+                box_height,
+            )
+            best_component_mask.fill(0)
+            best_component_mask[labels == label] = 255
+            best_area = area
+        return best_marker, best_component_mask
+
+    def analyze(self, frame):
+        blurred = cv2.GaussianBlur(frame, (BLUR_KERNEL, BLUR_KERNEL), 0)
+        hsv = cv2.cvtColor(blurred, cv2.COLOR_BGR2HSV)
+        saturation_channel = hsv[:, :, 1]
+        value_channel = hsv[:, :, 2]
+        height, width = frame.shape[:2]
+        top = int(height * ROI_TOP_RATIO)
+        bottom = int(height * ROI_BOTTOM_RATIO)
+        left = int(width * ROI_LEFT_RATIO)
+        right = int(width * ROI_RIGHT_RATIO)
+        roi_mask = np.zeros((height, width), dtype=np.uint8)
+        roi_mask[top:bottom, left:right] = 255
+
+        masks = {
+            color: self.make_color_mask(hsv, color, roi_mask)
+            for color in ("red", "green")
+        }
+        self.red_score = self.strongest_blob_score(masks["red"], value_channel)
+        self.green_score = self.strongest_blob_score(
+            masks["green"], value_channel
+        )
+
+        highest_score = max(self.red_score, self.green_score)
+        if highest_score < MIN_ACTIVE_SCORE:
+            raw_state = "UNKNOWN"
+        elif self.green_score > self.red_score:
+            raw_state = "GREEN"
+        else:
+            raw_state = "RED"
+        winning_mask = masks[raw_state.lower()] if raw_state != "UNKNOWN" else None
+        if winning_mask is None:
+            self.active_marker = None
+            self.active_mask = np.zeros_like(value_channel)
+        else:
+            self.active_marker, self.active_mask = self.locate_active_lamp(
+                winning_mask,
+                saturation_channel,
+                value_channel,
+                raw_state,
+            )
+        return raw_state
+
+    def update_state(self, raw_state):
+        if raw_state == self.pending_state:
+            self.pending_count += 1
+        else:
+            self.pending_state = raw_state
+            self.pending_count = 1
+        if self.pending_count >= CONFIRM_FRAMES and raw_state != self.stable_state:
+            self.stable_state = raw_state
+            print(
+                f"traffic light: {self.stable_state} "
+                f"red_score={self.red_score:.1f} "
+                f"green_score={self.green_score:.1f}",
+                flush=True,
+            )
+
+def open_camera():
+    capture = cv2.VideoCapture(CAMERA_INDEX, cv2.CAP_V4L2)
+    if not capture.isOpened():
+        capture.release()
+        capture = cv2.VideoCapture(CAMERA_INDEX)
+    if not capture.isOpened():
+        return None
+    capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+    capture.set(cv2.CAP_PROP_FRAME_WIDTH, CAMERA_WIDTH)
+    capture.set(cv2.CAP_PROP_FRAME_HEIGHT, CAMERA_HEIGHT)
+    capture.set(cv2.CAP_PROP_FPS, CAMERA_FPS)
+    capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    return capture
+
+def make_preview(frame, detector):
+    if SHOW_CAMERA_IMAGE:
+        return frame.copy()
+    if detector.active_mask is None:
+        mask = np.zeros(frame.shape[:2], dtype=np.uint8)
+    else:
+        mask = detector.active_mask
+    return cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
+
+def draw_overlay(preview, detector, raw_state, measured_fps):
+    if detector.active_marker is not None:
+        x, y, width, height = detector.active_marker
+        marker_color = (0, 0, 255) if raw_state == "RED" else (0, 255, 0)
+        cv2.rectangle(
+            preview,
+            (x, y),
+            (x + width, y + height),
+            marker_color,
+            2,
+        )
+    lines = (
+        f"STATE={detector.stable_state} raw={raw_state} FPS={measured_fps:.1f}",
+        f"red_score={detector.red_score:.1f} green_score={detector.green_score:.1f}",
+        "Q/Esc: quit",
+    )
+    for index, line in enumerate(lines):
+        y = 28 + index * 26
+        cv2.putText(
+            preview,
+            line,
+            (10, y),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            (0, 0, 0),
+            4,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            preview,
+            line,
+            (10, y),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            (0, 255, 0),
+            2,
+            cv2.LINE_AA,
+        )
+
+def main():
+    errors = validate_configuration()
+    if errors:
+        for error in errors:
+            print(f"configuration error: {error}", file=sys.stderr)
+        return 2
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        print("warning: DISPLAY is not set; enable SSH X11 forwarding")
+
+    detector = TrafficLightDetector()
+    capture = open_camera()
+    if capture is None:
+        print(f"camera open failed: /dev/video{CAMERA_INDEX}", file=sys.stderr)
+        return 1
+
+    actual_width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+    actual_height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    print(f"camera opened: /dev/video{CAMERA_INDEX} ({actual_width}x{actual_height})")
+
+    reader = LatestFrameReader(capture)
+    reader.start()
+    window_name = "Racecar Traffic Light Detector"
+    last_sequence = -1
+    last_display_time = 0.0
+    next_display_time = 0.0
+    measured_fps = 0.0
+    window_has_frame = False
+
+    try:
+        cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+        first_frame_deadline = time.monotonic() + 5.0
+        while True:
+            sequence, frame, last_frame_time = reader.latest()
+            now = time.monotonic()
+            if frame is None:
+                if now >= first_frame_deadline:
+                    print("read frame failed", file=sys.stderr)
+                    return 1
+            elif now - last_frame_time > 2.0:
+                print("camera stream stopped", file=sys.stderr)
+                return 1
+            elif sequence != last_sequence:
+                raw_state = detector.analyze(frame)
+                detector.update_state(raw_state)
+                last_sequence = sequence
+
+                if now >= next_display_time:
+                    if last_display_time > 0.0:
+                        instant_fps = 1.0 / max(now - last_display_time, 1e-6)
+                        measured_fps = (
+                            instant_fps
+                            if measured_fps == 0.0
+                            else measured_fps * 0.85 + instant_fps * 0.15
+                        )
+                    last_display_time = now
+                    preview = make_preview(frame, detector)
+                    draw_overlay(preview, detector, raw_state, measured_fps)
+                    if DISPLAY_SCALE != 1.0:
+                        preview = cv2.resize(
+                            preview,
+                            None,
+                            fx=DISPLAY_SCALE,
+                            fy=DISPLAY_SCALE,
+                            interpolation=cv2.INTER_AREA,
+                        )
+                    cv2.imshow(window_name, preview)
+                    next_display_time = now + 1.0 / DISPLAY_FPS
+                    window_has_frame = True
+
+            key = cv2.waitKey(1) & 0xFF
+            if key in (ord("q"), ord("Q"), 27):
+                break
+            if (
+                window_has_frame
+                and cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1
+            ):
+                break
+            time.sleep(0.001)
+    except cv2.error as exc:
+        print(f"OpenCV X11 window error: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        pass
+    finally:
+        reader.stop()
+        cv2.destroyAllWindows()
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+确认摄像头索引20、640×480、30 FPS、ROI范围、红绿HSV范围、3×3形态学核、MIN_COMPONENT_AREA=40、MIN_ACTIVE_SCORE=45和CONFIRM_FRAMES=2。
+三、直接运行红绿灯识别程序
+python3 src/racecar/scripts/traffic_light_detector.py
+终端应显示camera opened: /dev/video20 (宽×高)，并弹出Racecar Traffic Light Detector窗口。若打开失败，程序会输出camera open failed。
+默认SHOW_CAMERA_IMAGE=False，窗口主体显示灯芯二值掩膜，左上角叠加稳定状态、原始状态、显示帧率以及红绿分数，我这里将SHOW_CAMERA_IMAGE改为true。
+
+图3  程序直接打开/dev/video20和初始结果窗口
+四、验证RED、GREEN和UNKNOWN状态
+让红灯进入ROI，连续保持至少2帧，确认终端输出traffic light: RED，窗口显示STATE=RED。
+切换到绿灯并保持稳定，确认终端输出traffic light: GREEN，窗口显示STATE=GREEN。
+移走有效目标或使两种颜色分数都低于45，确认原始状态变为UNKNOWN，并在连续2帧后更新稳定状态。
+每次稳定状态发生变化时，终端会同时输出red_score和green_score；状态未变化时不会逐帧重复打印。
+
+图4  RED、GREEN和UNKNOWN稳定状态及终端分数
+实验结果
+1、程序能够直接打开/dev/video20，并按MJPG、640×480和目标30 FPS采集图像。
+2、后台采集线程能够持续提供最新帧，识别循环不会因旧帧堆积而明显滞后。
+3、ROI内的红色和绿色区域能够经过高斯滤波、HSV分割及开闭运算形成候选掩膜。
+4、程序能够根据最强连通域的亮度加权分数输出唯一的RED、GREEN或UNKNOWN原始状态。
+5、相同原始状态连续出现2帧后，稳定状态才更新并在终端打印一次。
+结果分析
+1、出现camera open failed时，先检查/dev/video20是否存在以及是否被其他程序占用，再核对CAMERA_INDEX。
+2、终端显示摄像头已打开但没有窗口时，先检查MobaXterm X11和DISPLAY，再检查OpenCV窗口错误。
+3、默认窗口背景较黑并不表示摄像头没有画面。SHOW_CAMERA_IMAGE=False时只显示灯芯掩膜，应结合状态、分数和终端信息判断。
+4、红灯或绿灯漏检时，先确认目标位于ROI内，再检查对应HSV范围；降低S、V下限可提高召回，但会增加灰白反光或背景误检。
+5、状态持续为UNKNOWN时，重点观察最强连通域是否达到面积40，以及亮度加权分数是否达到45；SCORE_VALUE_FLOOR越高，暗色像素对分数的贡献越小。
+6、状态在RED、GREEN和UNKNOWN之间抖动时，可适当增大CONFIRM_FRAMES，但稳定状态的响应延迟也会增加。
+7、状态正确但矩形框缺失时，不应优先修改颜色状态阈值。应检查白色灯芯的V≥220、S≤100、面积80～10000、长宽比0.50～2.0以及左右半区和垂直范围。
+8、DISPLAY_SCALE和DISPLAY_FPS只控制窗口大小与刷新频率，不直接改变每帧识别结果；SHOW_CAMERA_IMAGE只改变预览背景。
+思考题
+1、为什么本程序运行时不需要启动usb_cam，也不需要检查/camera/image_raw？
+2、最强连通域亮度加权分数与直接统计颜色像素面积有什么区别？
+3、为什么可能出现状态已经是RED或GREEN，但窗口中没有亮灯矩形框？
+4、增大CONFIRM_FRAMES会怎样影响状态稳定性和响应速度？
+5、SHOW_CAMERA_IMAGE=False时窗口主要显示什么？该参数会不会改变识别结果？
+参考答案
+1、程序通过cv2.VideoCapture直接打开/dev/video20并获得BGR帧，没有使用ROS2摄像头节点和图像话题。
+2、直接统计面积时所有颜色像素权重相同；本程序只累加V通道高于150的亮度贡献，越亮的像素贡献越大，并且只取最强连通域。
+3、颜色状态由HSV颜色分数决定，矩形框由获胜颜色附近的白色灯芯筛选决定。颜色评分通过并不保证灯芯同时满足亮度、饱和度、面积、形状和位置条件。
+4、增大后可减少短时噪声导致的状态切换，但必须等待更多连续帧，因此响应会变慢。
+5、窗口主要显示通过筛选的白色灯芯掩膜以及状态、分数和帧率叠加信息。该参数只切换预览背景，不改变分析和状态判定。

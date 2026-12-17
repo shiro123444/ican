@@ -1,0 +1,109 @@
+实验八 功能包相关讲解
+实验目的
+了解功能包系统依赖项。
+熟悉ROS launch的使用。
+实验内容
+1、介绍功能包系统依赖项及修改。
+2、简单演示ROS launch。
+实验仪器
+计算机（Windows即可）          一台
+实验原理
+在ROS系统中，功能包依赖项是确保功能包能够正确编译和运行的关键。通过在package.xml文件中声明编译依赖和运行依赖，可以明确功能包所需的其他功能包或系统库，从而在构建和运行过程中由ROS构建系统（如Catkin）自动管理和加载这些依赖项。而ROS launch则是一种用于简化节点启动和管理的工具，通过编写.launch.py文件，可以集中定义多个节点的启动方式和参数，使得节点的启动更加高效和灵活。
+实验步骤
+	依赖讲解
+package.xml介绍
+ package.xml是 ROS 功能包的描述文件，它包含了功能包的元数据，例如功能包的名称、版本、依赖项等。
+<build_depend>：编译时依赖的功能包。
+<exec_depend>：运行时依赖的功能包。
+CMakeLists.txt讲解
+CMakeLists.txt是 ROS 功能包的构建脚本文件，它定义了功能包的构建过程，包括编译源代码、生成可执行文件、安装文件等。
+find_package()：函数查找功能包的依赖项。
+target_link_libraries() ：函数链接依赖项的库。
+测试
+如果在话题通信中的C++演示时，使用下面命令创建功能包：
+ros2 pkg create topic_cpp_incomplete  --build-type ament_cmake --dependencies rclcpp --node-name topic_pub_cpp_incomplete
+则缺少geometry_msgs依赖项，发现代码编译错误，
+
+提示找不到geometry_msgs/msg/twist.hpp，这时需要添加该依赖才能解决。
+
+find_package(geometry_msgs REQUIRED)
+ament_target_dependencies(
+  topic_pub_cpp_incomplete
+  "geometry_msgs"
+  "rclcpp"
+)
+
+	演示ROS launch
+编写文件
+以话题和服务通信C++为例，先在topic_cpp功能包下新建launch文件夹，添加 service_sub_cpp.launch.py，粘贴下面代码：
+from launch import LaunchDescription
+from launch_ros.actions import Node
+
+def generate_launch_description():
+    return LaunchDescription([
+        Node(
+            package='service_cpp',
+            executable='service_sub_cpp',
+            name='service_sublisher',
+            output='screen'
+        ),
+        Node(
+            package='topic_cpp',
+            executable='topic_sub_cpp',
+            name='topic_subscriber',
+            output='screen'
+        )
+    ])
+添加 service_pub_cpp.launch.py，粘贴下面代码：
+from launch import LaunchDescription
+from launch_ros.actions import Node
+
+def generate_launch_description():
+    return LaunchDescription([
+        Node(
+            package='service_cpp',
+            executable='service_pub_cpp',
+            name='service_publisher',
+            output='screen'
+        )
+    ])
+添加CMakeLists.txt文件如下内容：
+install(DIRECTORY
+  launch
+  DESTINATION share/${PROJECT_NAME}
+)
+
+测试
+编译后继续，
+在终端中运行以下命令启动 launch 文件:
+ros2 launch service_cpp service_sub_cpp.launch.py
+ros2 launch service_cpp service_pub_cpp.launch.py
+
+	演示sh脚本
+编写脚本
+跑过实车的都知道car.sh，nav.sh等脚本文件，具体什么原理这里用一个示例简单介绍下。首先在工作空间下添加一个service.sh文件，然后粘贴如下内容：
+#!/bin/bash
+# Function to handle termination
+# Trap Ctrl+C (SIGINT)
+trap terminate SIGINT
+
+# 启动 aunch 文件
+echo "启动服务端节点"
+ros2 launch service_cpp service_sub_cpp.launch.py &
+sub=$!
+
+# 等待6秒
+sleep 6
+
+# 启动  节点
+echo "启动客户端节点"
+ros2 launch service_cpp service_pub_cpp.launch.py &
+pub=$!
+
+echo "所有节点已启动"
+
+#Wait for all background processes to complete
+wait $sub  $pub
+测试
+在工作空间目录下，运行：
+bash service.sh

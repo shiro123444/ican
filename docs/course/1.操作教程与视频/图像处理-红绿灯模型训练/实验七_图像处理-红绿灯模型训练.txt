@@ -1,0 +1,108 @@
+实验七  图像处理-红绿灯模型训练
+实验目的
+1、理解YOLO目标框标签格式、类别编号和dataset.yaml之间的对应关系。
+2、掌握创建独立labelimg环境、安装并使用LabelImg完成YOLO格式标注的方法。
+3、能够分别标注train和val，并检查图片、标签、类别及路径的一致性。
+4、能够激活yolov5环境，使用GPU和指定参数训练150轮红绿灯模型。
+5、能够检查训练日志、验证指标、best.pt、last.pt和可视化结果。
+实验内容
+1、创建并验证Python 3.8的labelimg独立环境。
+2、安装LabelImg并设置训练图片目录、标签保存目录和YOLO格式。
+3、按照green=0、red=1的顺序标注训练集和验证集。
+4、核对图片与标签数量、同名关系、标签取值和dataset.yaml。
+5、退出labelimg环境并激活yolov5训练环境。
+6、检查CUDA设备并使用给定命令训练150轮。
+7、检查训练目录、权重、指标图和典型训练问题。
+实验仪器
+1、本地Windows计算机一台，已安装Miniconda并能够打开Anaconda Prompt。
+2、可用于训练的NVIDIA显卡，以及能够访问该显卡的yolov5环境。
+3、YOLOv5源码、yolov5s.pt预训练权重和已抽帧的红绿灯数据集。
+实验原理
+1、本实验使用两个独立Conda环境：labelimg环境使用Python 3.8和LabelImg完成图形化标注；yolov5环境使用PyTorch和CUDA完成模型训练。分开环境可减少Qt与训练依赖冲突。
+2、YOLO标签文件必须与图片同名，扩展名为.txt。每行格式为class_id x_center y_center width height，后四项均相对于图像宽高归一化到0～1。
+3、当前dataset.yaml中nc为2，names顺序为green、red，因此类别编号0表示green，类别编号1表示red。LabelImg的类别顺序与标签编号必须保持一致。
+4、目标框应紧贴交通灯可见边缘，不能只框发光灯芯，也不能包含过多无关背景。train和val必须采用相同标注标准。
+5、dataset.yaml使用path指定数据集根目录，train和val分别指向images/train与images/val。YOLOv5会根据图片路径自动寻找labels目录下的同名标签。
+6、训练使用yolov5s.pt进行迁移学习。--img 640指定输入尺寸，--batch-size 2指定批量大小，--epochs 150指定最大训练轮数。
+7、--device 0使用第0块CUDA显卡，--workers 0关闭Windows数据加载子进程，--name traffic_light_fp32设置训练结果目录名称。
+8、训练过程计算box_loss、obj_loss和cls_loss，并在验证集上输出Precision、Recall和mAP。best.pt保存验证指标最佳权重，last.pt保存最后一轮权重。
+9、训练是否成功不能只看损失下降，还要检查标签扫描、训练完整结束、验证指标、混淆矩阵、样本可视化和best.pt是否生成。
+实验步骤
+本实验全部在本地Windows计算机的Anaconda Prompt中完成。开始前确认YOLOv5源码、dataset目录和yolov5s.pt均已准备完成。
+一、创建并检查LabelImg独立环境
+conda create -n labelimg python=3.8 -y
+conda activate labelimg
+python --version
+
+图1  labelimg环境创建、激活和Python检查结果
+命令行左侧应显示(labelimg)，Python版本应为3.8.x，首个python路径应位于envs\labelimg目录。
+二、安装并启动LabelImg
+pip install labelImg
+labelImg
+
+图2  LabelImg安装和图形界面启动结果
+安装结束不应出现ERROR，执行labelImg后应弹出图形化标注窗口。
+三、配置训练集标注目录和格式
+点击Open Dir，选择自己电脑的数据集保存目录。
+点击Change Save Dir，选择数据集标签目录。
+把保存格式切换为YOLO，并按照green、red顺序建立类别，确认green编号0、red编号1。
+
+图3  训练图片目录、标签目录、YOLO格式和类别顺序
+标注文件必须保存到labels/train，不能与图片混放；类别顺序必须与dataset.yaml完全一致。
+四、标注训练集
+逐张绘制紧贴交通灯可见边缘的矩形框，选择green或red并保存。模糊、类别不可辨认或目标完全遮挡的图片应先清理。
+
+图4  green与red训练图片目标框标注结果
+切换下一张图片前确认标签已经保存。完成后随机返回若干图片，检查框的位置、大小、类别和漏标情况。
+五、切换到YOLOv5训练环境并检查GPU
+conda deactivate
+conda activate yolov5
+python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CUDA unavailable')"
+
+图6  yolov5环境激活和CUDA设备检查结果
+命令行左侧应显示(yolov5)。由于训练命令使用--device 0，检查结果必须为CUDA可用并输出GPU名称。
+六、启动红绿灯模型训练
+进入yolo项目目录
+python train.py --img 640 --batch-size 2 --epochs 150 --data dataset/dataset.yaml --weights yolov5s.pt --device 0 --workers 0 --name traffic_light_fp32 
+weights=yolov5s.pt表示迁移学习，device=0使用GPU，workers=0适配Windows，name设置实验目录。
+
+图7  150轮训练命令、标签扫描和训练日志
+程序应完成标签扫描并逐轮输出GPU显存、损失和验证指标，不应出现标签缺失、类别越界或CUDA错误。
+首次结果通常保存到runs\train\traffic_light_fp32；同名目录已存在时可能自动增加编号，以终端保存提示为准。
+七、检查训练过程与结果文件
+
+图8  Precision、Recall、mAP和训练可视化结果
+检查results.csv、训练批次图、标签分布、混淆矩阵以及best.pt和last.pt；记录训练目录、总轮数、GPU、最终指标和权重路径，优先测试best.pt。
+
+图9  best.pt、last.pt和完整实验记录
+训练成功可以验证模型识别率
+python val.py --weights runs/train/traffic_light_fp32/weights/best.pt --data dataset/dataset.yaml --img 640 --device 0
+实验结果
+1、成功创建Python 3.8的labelimg环境，并启动LabelImg图形界面。
+2、训练集和验证集均使用YOLO格式完成标注，目标框紧贴交通灯可见边缘。
+3、类别编号与dataset.yaml一致：green为0，red为1。
+4、训练图片118张与标签118个对应，验证图片29张与标签29个对应。
+5、成功激活yolov5环境，PyTorch能够访问第0块CUDA显卡。
+6、YOLOv5使用640输入、batch size 2和yolov5s.pt完成150轮训练。
+7、训练目录中生成results.csv、可视化结果、best.pt和last.pt。
+结果分析
+1、LabelImg无法启动时，先确认当前激活的是Python 3.8的labelimg环境，再检查labelImg安装和Qt依赖。
+2、训练提示找不到标签时，检查图片与标签是否同名，以及train、val标签是否保存到对应labels目录。
+3、红绿类别颠倒时，抽查标签第一列和dataset.yaml的names顺序；当前必须为0=green、1=red。
+4、--device 0报错时，先检查yolov5环境中的torch.cuda.is_available()和GPU名称，不能通过修改数据集解决CUDA问题。
+5、显存不足时先把batch-size从2降为1；仍不足时再考虑减小img。每次只改一个参数并记录影响。
+6、训练损失下降但验证mAP较低时，优先检查错标、漏标、框选标准、类别平衡、场景差异和相邻重复，不要盲目增加epochs。
+7、找不到traffic_light_fp32目录时，应查看终端最终保存路径；已有同名目录会导致结果目录自动增加编号。
+8、最终验收顺序为：数量对应 -> 类别一致 -> 标注一致 -> YAML有效 -> CUDA可用 -> 训练结束 -> 权重生成 -> 验证指标合理。
+思考题
+1、为什么LabelImg环境和YOLOv5训练环境要分开创建？
+2、为什么LabelImg中的类别顺序必须与dataset.yaml中的names顺序一致？
+3、best.pt与last.pt分别代表什么，部署前应该优先测试哪一个？
+4、Windows训练命令中设置--workers 0有什么作用？
+5、如果训练损失持续下降但验证集mAP没有提升，应优先检查哪些问题？
+参考答案
+1、LabelImg依赖Python 3.8和Qt界面组件，YOLOv5训练依赖PyTorch和CUDA。分开环境可减少版本冲突并便于单独维护。
+2、YOLO标签只保存数字类别编号，模型通过names顺序解释编号含义。不一致会导致类别语义颠倒。
+3、best.pt是验证指标最佳的权重，last.pt是最后一轮权重。部署前通常优先测试best.pt，并保留last.pt用于继续训练或对比。
+4、它关闭PyTorch数据加载子进程，可减少Windows下多进程启动、冻结或路径问题，但加载性能可能略低。
+5、先检查错标、漏标、框选标准、类别编号、train与val分布、重复图片和样本量，再考虑训练参数。

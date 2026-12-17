@@ -1,0 +1,122 @@
+实验五  图像处理-yolo环境的配置
+实验目的
+1、理解Conda虚拟环境的作用，以及独立环境对Python版本和依赖管理的意义。
+2、掌握在本地Windows计算机上安装Miniconda并验证Conda的方法。
+3、能够创建、激活和检查名为yolov5的Python 3.10虚拟环境。
+4、掌握获取YOLOv5源码、安装PyTorch和requirements.txt依赖的完整流程。
+5、能够通过PyTorch检查和YOLOv5样例推理判断环境是否配置成功。
+实验内容
+1、在本地Windows计算机上下载并安装64位Miniconda。
+2、使用Anaconda Prompt检查Conda，并创建Python 3.10的yolov5环境。
+3、安装Git并克隆Ultralytics官方YOLOv5仓库。
+4、根据计算机硬件选择CPU或NVIDIA GPU版PyTorch，再安装YOLOv5依赖。
+5、检查Python、PyTorch、OpenCV和CUDA状态。
+6、使用yolov5s.pt对官方样例图片执行目标检测，并检查输出结果。
+7、导出环境配置，形成可复现的实验记录。
+实验仪器
+1、本地Windows 10或Windows 11计算机一台，使用64位操作系统。
+2、可用磁盘空间不少于10 GB，并具备稳定的互联网连接。
+4、NVIDIA显卡为可选设备；没有可用显卡时使用CPU完成本实验。
+实验原理
+1、Conda通过独立目录保存Python解释器和软件包。激活环境时，终端会把该环境的解释器放到命令搜索路径前面，使不同项目可以使用互不干扰的Python和依赖版本。
+2、本实验不在base环境中安装YOLOv5依赖，而是创建名为yolov5的独立环境。环境名称出现在命令行左侧后，python和python -m pip才会指向该环境。
+3、YOLOv5是基于PyTorch的单阶段目标检测项目。本实验使用Ultralytics官方yolov5代码仓库中的detect.py、requirements.txt和预训练权重，不使用其他YOLO版本的命令替代。
+4、requirements.txt描述运行YOLOv5所需的NumPy、OpenCV、Pillow、PyYAML、PyTorch和TorchVision等依赖。使用python -m pip执行安装，可减少把软件包装入错误解释器的风险。
+5、PyTorch计算既可以在CPU上完成，也可以调用兼容的NVIDIA GPU。torch.cuda.is_available()为True表示当前PyTorch能够访问CUDA；为False时仍可用CPU完成样例检测。
+6、detect.py读取输入图像，完成图像缩放、模型前向推理和非极大值抑制，再把类别、置信度和目标框绘制到结果图中。首次运行时会自动下载yolov5s.pt预训练权重。
+7、环境是否成功不能只看安装命令有没有报错，还要同时检查解释器路径、关键软件包导入、PyTorch计算设备以及YOLOv5输出图片。
+实验步骤
+本实验全部在本地Windows计算机完成。开始前保存正在编辑的文件，确认网络连接和磁盘空间正常。本实验统一使用Anaconda Prompt执行命令。
+一、下载Miniconda安装程序
+打开Conda官方Windows安装说明或Miniconda下载页面，下载文件名以Miniconda3开头、以Windows-x86_64.exe结尾的64位安装程序。
+Conda英文安装说明：https://docs.conda.io/projects/conda/en/stable/user-guide/install/windows.html
+Miniconda页面： HYPERLINK "https://docs.conda.io/miniconda.html" https://docs.conda.io/miniconda.html
+Anaconda中文安装教程：https://blog.csdn.net/qq_34463511/article/details/159837882
+
+图1  Miniconda 64位Windows安装程序下载页面
+二、安装Miniconda
+双击安装程序，依次选择Next、I Agree和Just Me。安装路径采用安装程序给出的当前用户默认路径；保持默认选项完成安装，不要求手工把Conda加入系统PATH。
+安装结束后，从Windows开始菜单打开Anaconda Prompt。不要使用系统中已有的其他Python终端代替首次验证。
+
+图2  Miniconda安装选项与安装完成界面
+三、验证Conda安装
+conda --version
+conda list
+conda info
+conda --version应输出版本号，conda list应列出base环境中的软件包，conda info应显示当前Conda安装目录。
+
+图3  Conda版本、软件包列表和安装信息
+四、创建并激活YOLOv5虚拟环境
+conda create -n yolov5 python=3.10 -y
+conda activate yolov5
+python --version
+conda env list
+命令行左侧应出现(yolov5)，Python版本应为3.10.x。
+
+图4  yolov5虚拟环境创建、激活和解释器路径
+五、安装Git并获取YOLOv5源码
+git clone https://github.com/ultralytics/yolov5.git
+cd yolov5
+git rev-parse --short HEAD
+仓库目录中应能看到detect.py、train.py、requirements.txt、models和utils等内容。记录提交编号，便于后续课程使用同一份代码。
+
+图5  YOLOv5官方仓库下载结果与源码目录
+六、安装PyTorch
+（1）官方地址： HYPERLINK "https://pytorch.org" https://pytorch.org
+（2）CUDA的选择：如何看自己电脑适合哪个版本
+①方式一：右键，打开NVIDIA控制面板
+
+点击左下角的系统信息
+
+组件里面观察，CUDA低于驱动版本号即可，我这里是12.8.51
+
+②终端输入：nvidia-smi
+
+（3）安装torch+cuda
+                                                                                      
+七、安装YOLOv5依赖
+python -m pip install -r requirements.txt
+安装完成后，终端结尾不应出现ERROR、No matching distribution found或依赖冲突。警告信息需要结合最后的验证命令判断。
+
+图6  PyTorch和YOLOv5依赖安装完成结果
+八、验证Python、PyTorch和OpenCV
+python -c "import sys, torch, cv2; print(sys.executable); print('torch=', torch.__version__); print('opencv=', cv2.__version__); print('cuda=', torch.cuda.is_available()); print('device_count=', torch.cuda.device_count())"
+命令应正常输出当前环境解释器、PyTorch版本和OpenCV版本。CPU环境的cuda=False属于正常结果；计划使用GPU时应确认cuda=True且device_count不小于1。
+
+图7  Python解释器、PyTorch、OpenCV和CUDA检查结果
+九、运行YOLOv5样例检测
+cd /yolov5
+python detect.py --weights yolov5s.pt --source data/images/bus.jpg --device cpu
+首次运行会下载yolov5s.pt。终端应显示检测类别和保存目录，结果图片位于runs\detect\exp或后续自动编号的exp目录中。已验证GPU可用时，可把--device cpu改为--device 0。
+
+图8  YOLOv5样例检测日志和目标框结果图
+实验结果
+1、在本地Windows计算机上完成Miniconda安装，Anaconda Prompt能够正常执行Conda命令。
+2、成功创建并激活名为yolov5的Python 3.10虚拟环境。
+3、成功获取Ultralytics官方YOLOv5仓库。
+4、PyTorch、TorchVision、OpenCV及requirements.txt中的依赖安装完成。
+5、验证命令能够输出正确的Python路径、软件包版本和计算设备状态。
+6、detect.py能够加载yolov5s.pt并完成bus.jpg检测，输出图片中包含目标框、类别和置信度。
+结果分析
+1、命令行左侧出现(yolov5)只能说明环境已激活，还必须通过where python确认实际解释器位于envs\yolov5目录。
+2、torch.cuda.is_available()为False不代表YOLOv5环境失败。若本实验采用CPU路线，只要样例检测成功即可；若目标是GPU训练，则需要检查NVIDIA驱动和PyTorch安装路线。
+3、detect.py能够运行说明Python代码和主要依赖可用；结果图片被正确保存，进一步证明模型权重、图像读取、推理和结果绘制链路完整。
+4、首次推理速度会受到权重下载和模型初始化影响，不能直接用第一次运行时间评价计算性能。后续比较CPU与GPU速度时应使用相同图片、模型和图像尺寸。
+5、使用独立环境后，后续数据集处理、红绿灯训练和YOLOv5识别课程都应先执行conda activate yolov5，再进入同一YOLOv5源码目录。
+常见问题与处理
+1、提示'conda不是内部或外部命令'：从开始菜单打开Anaconda Prompt重新执行，不要立即手工修改系统PATH。
+2、命令行仍显示(base)：执行conda activate yolov5，再通过where python检查解释器路径。
+3、提示'git不是内部或外部命令'：确认yolov5环境已激活，然后重新执行conda install -c conda-forge git -y。
+4、git clone或权重下载失败：确认浏览器能够访问GitHub和权重下载地址，检查代理设置和网络连接后重试。
+5、pip安装出现依赖错误：确认当前目录包含requirements.txt，并使用python -m pip而不是不确定归属的pip命令。
+6、计划使用GPU但cuda=False：检查NVIDIA显卡驱动，再按照PyTorch官方选择器重新安装与驱动兼容的CUDA版PyTorch。
+7、样例运行成功但找不到图片：查看终端最后一行的保存目录；重复运行时目录会从exp自动增加为exp2、exp3等。
+思考题
+1、为什么不建议直接在Conda的base环境中安装YOLOv5全部依赖？
+2、为什么本实验要求使用python -m pip，而不是只输入pip？
+3、torch.cuda.is_available()为False时，如何判断当前实验是否仍然成功？
+4、为什么仅看到pip安装成功，不能证明YOLOv5环境已经配置完成？
+参考资料
+1、Conda官方Windows安装说明：https://docs.conda.io/projects/conda/en/stable/user-guide/install/windows.html
+2、Ultralytics官方YOLOv5仓库：https://github.com/ultralytics/yolov5
+3、PyTorch官方本地安装选择器：https://pytorch.org/get-started/locally/

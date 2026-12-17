@@ -1,0 +1,44 @@
+实验十八 人工智能赛道环境搭建
+实验目的
+在gazebo搭建赛道环境
+进行建图
+实验内容
+搭建虚拟赛道环境
+重新建图
+实验仪器
+计算机（Windows即可）          一台
+实验原理
+无
+实验步骤
+	Gazebo搭建环境
+新建gazebo世界为：
+/home/racecar/racecar/src/ackermann_gazebo/worlds/race.world
+
+然后终端命令：gazebo
+搭建边框：
+
+移动赛道到小车起点：
+
+保存地图：
+
+	建图测试
+改加载的世界：
+
+执行命令：bash racecar/gmapping.sh
+ros2 run racecar racecar_teleop.py
+
+建图测试通过，接下来处理些细节问题。
+	处理建模细节
+锥桶
+安装gazebo模型库，打开网址： HYPERLINK "https://github.com/osrf/gazebo_models" https://github.com/osrf/gazebo_models
+将下载好的模型传进虚拟机，然后移动到/usr/share/gazebo-11/
+但会权限不足：
+
+解决方法很多，这里只演示一种：sudo nautilus
+
+解压后，将里面文件夹全选复制到在/usr/share/gazebo-11/models文件夹下，然后启动gazebo,检查是否有有模型：
+gazebo racecar/src/ackermann_gazebo/worlds/race.world
+
+然后添加锥桶：
+
+保存到/home/racecar/racecar/src/ackermann_gazebo/worlds/race.world

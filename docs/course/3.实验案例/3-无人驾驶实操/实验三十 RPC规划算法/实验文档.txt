@@ -1,0 +1,67 @@
+实验二十九 RPC规划算法
+实验目的
+RPC规划算法的演示
+实验内容
+简单讲解
+实车测试
+实验仪器
+计算机（Windows即可）          一台
+进迭时空车                     一台
+实验原理
+无
+实验步骤
+	RPP算法
+原理：RPP在经典纯追踪几何追踪法的基础上，引入基于路径曲率和横向跟踪误差的动态速度调节机制；算法会实时计算前方路径的弯曲程度以及机器人相对于规划路径的偏离距离，并据此成反比地动态调整行驶速度——弯道越急、偏离越大，速度降得越低，从而让机器人以与前方路况和自身姿态相匹配的安全速度来完成圆弧追踪。
+优点：其最大优势是显著提升了高速场景下路径跟踪的稳定性与鲁棒性，通过模拟人类“入弯减速、出弯加速”的驾驶逻辑，能有效防止急弯侧滑或甩尾，使整体运动轨迹更加平滑柔顺，大幅减少传统算法在曲率突变处的剧烈震荡，实测跟踪精度通常可提升40%以上。
+缺点：若参数设置不当，在狭窄或复杂地形中容易因速度与转向逻辑冲突而出现“死锁震荡”（在原地犹豫不前），并且算法性能严重依赖全局路径的平滑度，若输入路径噪声较大，会引发不必要的频繁加减速，影响执行器寿命。
+2、切换算法
+新建/home/bianbu/racecar/src/racecar/config/nav_navfn.yaml文件，找到对应位置：
+  FollowPath:
+      plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+      desired_linear_vel: 0.55
+      # 无编码器平台的 RF2O 速度有波动，使用较长的固定前视距离减少直线左右纠偏
+      lookahead_dist: 1.2
+      min_lookahead_dist: 0.9                          
+      max_lookahead_dist: 1.5                          
+      lookahead_time: 1.0    
+      # 最大角速度                          
+      rotate_to_heading_angular_vel: 0.5              #如果使用旋转至航向，则这是要使用的角速度。
+      transform_tolerance: 0.1                         #TF 变换容差
+      use_velocity_scaled_lookahead_dist: false       #关闭基于 RF2O 瞬时速度的动态前视，避免前视距离跳变
+      min_approach_linear_velocity: 0.50               # 接近目标时应用的最小速度阈值
+      approach_velocity_scaling_dist: 0.3   #越大，越早开始接近目标减速            # 距离变换路径末端的积分距离，在此距离处开始应用速度缩放。
+      #注意：默认为代价地图的前向范围减去一个代价地图单元长度。
+      use_collision_detection: false                    #是否启用碰撞检测。
+
+      max_allowed_time_to_collision_up_to_carrot: 1.0  #use_collision_detection为真，投射速度命令以检查碰撞的时间true。它被限制为所选前瞻距离的最大距离。
+      
+      use_regulated_linear_velocity_scaling: true      #是否使用受控的曲率特征
+      # 拐弯要减速
+      use_cost_regulated_linear_velocity_scaling: true #是否使用受管制的接近障碍物功能
+
+      regulated_linear_scaling_min_radius: 0.4         #触发调节功能的转弯半径。请记住，转弯越急，半径就越小
+
+      regulated_linear_scaling_min_speed: 0.55         #低于此速度车辆动力不足，转弯也保持可行驶速度
+      # 车先转向，再出发
+      use_rotate_to_heading: false                      # 使用完整规划器时是否启用旋转到粗略航向和目标方向。
+      rotate_to_heading_min_angle: 0.785               #use_rotate_to_heading如果启用，则路径方向和起始机器人方向之间的差异将触发原地旋转。
+
+      max_angular_accel: 10.0                           #旋转至航向时允许的最大角加速度（如果启用）
+      max_robot_pose_search_dist: 3.0                 #沿路径搜索最接近机器人姿势的最大综合距离。#-->10.0
+      #注意：默认设置为最大代价地图范围，因此除非本地代价地图内存在循环，否则不应手动设置。
+      use_interpolation: true                         #启用路径上姿势之间的插值以进行前瞻点选择。帮助稀疏路径避免引起不连续的指令速度。
+      cost_scaling_dist: 0.2 #use_cost_regulated_linear_velocity_scaling如果启用，则触发线速度缩放的最小障碍物距离。
+      #注意：设置的值应小于或等于inflation_radiuscostmap 膨胀层中设置的值，因为膨胀用于计算与障碍物的距离
+      cost_scaling_gain: 0.4 #乘数增益应小于或等于 1.0，用于在 范围内有障碍物时进一步调整速度cost_scaling_dist。
+      #注意：值越低，减速越快。
+      inflation_cost_scaling_factor: 10.0               #局部代价地图中膨胀层设置的值cost_scaling_factor。
+      #注意：该值应与使用膨胀单元格值准确计算与障碍物的距离完全相同
+      goal_dist_tol: 0.08
+      # 不允许倒车
+      allow_reversing: false  
+修改导航参数文件加载：
+
+3、运行程序
+（1）进入工作空间：cd racecar
+（2）编译程序：colcon build
+（3）运行程序:bash nav_one.sh

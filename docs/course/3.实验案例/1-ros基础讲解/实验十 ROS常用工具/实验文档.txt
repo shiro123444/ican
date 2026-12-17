@@ -1,0 +1,26 @@
+实验十 学习ROS常用工具
+实验目的
+了解Rviz、Gazebo等工具
+理解tf坐标系
+实验内容
+1、使用相关工具
+2、学习tf坐标系
+实验仪器
+计算机（Windows即可）          一台
+实验原理
+无
+实验步骤
+	Rviz
+RViz2 是 ROS2（Robot Operating System 2）中的一款强大且常用的三维可视化工具，能够将机器人运行过程中的各种数据（如图像、点云、地图、TF 坐标系变换和机器人模型等）以直观的三维图形形式展示出来，帮助开发者快速理解数据并进行调试。它还支持插件机制，允许用户根据需求扩展功能，以满足不同的可视化需求。RViz2 在机器人开发中广泛应用于数据调试、仿真测试和数据分析等场景，是机器人开发者不可或缺的重要工具。
+启动：rviz2
+
+	Gazebo
+安装： sudo apt install ros-humble-gazebo-ros-pkgs
+测试：ros2 pkg prefix gazebo_ros
+
+仿真演示：ros2 launch ackermann_gazebo bot.launch.py
+遥控：ros2 run teleop_twist_keyboard teleop_twist_keyboard
+
+	学习tf坐标系
+
+ros2 run tf2_tools view_frames

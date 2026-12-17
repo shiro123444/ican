@@ -1,0 +1,109 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+3
+授课题目（教学章、节或主题）：
+EKF定位与里程计标定
+一、教学目标：
+1.了解卡尔曼滤波定位
+2.熟悉相关代码
+3.里程计
+二、教学重点及难点
+重点：学习底盘代码，了解单点导航与多点导航命令区别
+难点：简单测试
+三、教学方法：
+实验法、启发式教学
+教学用具：
+计算机和一台HW-Autocar           
+五、教学过程设计
+活动一：教师讲解拓展卡尔曼滤波原理（EKF）
+EKF是基于非线性系统的卡尔曼滤波器，通过将非线性系统线性化，来对系统的状态进行估计。在机器人定位中，它结合了机器人的运动模型和观测模型，利用来自不同传感器的测量数据，如轮式里程计、IMU、视觉里程计等，来估计机器人的位置和姿态。
+在ROS2中，通常会使用  robot_localization  包中的  ekf_localization_node  节点来实现EKF定位。该节点可以同时融合多个传感器的数据，通过配置文件来指定传感器数据的话题、类型以及对应的协方差等参数。
+优势：能够有效融合多源传感器数据，提高定位的准确性和可靠性，对于处理非线性系统具有较好的适应性，可广泛应用于各种复杂环境下的机器人定位任务。
+局限性：EKF的性能依赖于系统模型和观测模型的准确性，以及对噪声统计特性的假设。如果模型不准确或噪声特性不符合假设，可能会导致定位误差增大。此外，EKF需要对非线性系统进行线性化，这可能会引入一定的近似误差。
+卡尔曼滤波
+基本概念：是一种高效的自递归滤波器，可以从一系列有噪声的测量中估算出系统的状态。它通过建立系统的动态模型和观测模型，利用贝叶斯估计方法，对系统的状态进行最优估计。
+工作过程：包括两个主要步骤，即预测和更新。在预测阶段，根据系统的动态模型，利用上一时刻的状态估计值和控制输入，预测出当前时刻的状态估计值和协方差矩阵；在更新阶段，根据观测模型，将当前时刻的测量值与预测值进行比较，计算出卡尔曼增益，然后利用卡尔曼增益对预测值进行修正，得到最终的状态估计值和协方差矩阵。
+活动二：代码实现
+Run_car.launch.py
+在\racecar\src\racecar\launch\Run_car.launch.py中调用EKF功能包：
+    robot_ekf = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(launch_dir, 'ekf.launch.py')),
+        launch_arguments={'carto_slam':carto_slam}.items(),            
+    )
+ekf.launch.py
+在ekf.launch.py中调用了ekf.yaml，定义了输出的odom话题：odom_combined，具体代码为：
+ekf_config = Path(get_package_share_directory('racecar'), 'config', 'ekf.yaml')
+            Node(
+                condition=IfCondition(carto_slam),
+                package='robot_localization',
+                executable='ekf_node',
+                name='carto_ekf_filter_node',
+                parameters=[ekf_carto_config],
+                remappings=[('/odometry/filtered','odom_combined')]
+               ),
+ekf.yaml
+再转到ekf.yaml文件，简单讲几个点：
+two_d_mode: true  # 启用二维模式，适用于平面运动的机器人
+publish_tf: true  # 是否发布tf变换
+publish_acceleration: false  # 是否发布加速度信息
+map_frame: map  # 地图坐标系的名称
+odom_frame: odom_combined  # 里程计坐标系的名称
+base_link_frame: base_footprint  # 机器人基座坐标系的名称
+world_frame: odom_combined  # 世界坐标系的名称
+
+ publish_tf: true
+
+在配置中，接收了里程计话题，odom0: encoder
+        odom0_config: [false, false, false,  # 里程计数据的配置，定义了哪些状态变量被使用
+                        false, false, false,
+                        true,  true,  false,
+                        false, false, true,
+                        false, false, false]
+还有IMU数据，imu0: IMU_data 
+        imu0_config: [false, false, false,  # IMU数据的配置，定义了哪些状态变量被使用
+                        false,  false,  true,
+                        false, false, false,
+                        false,  false,  false,
+                        false,  false,  false]
+活动三：里程计标定
+运行建图：bash ~/gmapping.sh
+
+运行命令：ros1 topic echo /odom_combined
+
+车没动，值为0或者接近为0。
+
+调参流程
+将这行代码的结果乘以4，使定位结果出现偏差。
+
+重新启动建图代码：bash ~/gmapping.sh
+
+因为车没动，所以刚开始没有错误。然后执行遥控代码测试：
+ros2 run racecar racecar_teleop.py
+此处车实际走不到1.6米，话题打印结果的X为5.4米，如下图：
+
+那就需要计算一个比例作为因数，校正里程计定位：
+
+发现4倍关系，再处理下代码：
+
+验证
+重新启动建图代码：bash ~/gmapping.sh
+遥控：ros2 run racecar racecar_teleop.py
+
+从图中可以看出建图正常，打印话题再检验下：
+
+车实际走约3.2米，打印3.23米，基本在正常误差范围内。
+
+实车坐标系
+
+课后小结： 
+   回顾本节课主要内容并归纳总结
+六、板书设计
+EKF定位与里程计标定
+学习底盘代码  了解单点导航与多点导航命令区别  简单测试
+七、课后作业练习
+复习本课所学的底盘代码
+八、教学反思
+	这节课内容丰富，结构完整

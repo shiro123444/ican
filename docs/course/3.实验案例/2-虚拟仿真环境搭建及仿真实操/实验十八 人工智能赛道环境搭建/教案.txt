@@ -1,0 +1,60 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+1
+授课题目（教学章、节或主题）：
+人工智能赛道环境搭建
+一、教学目标：
+1.在gazebo搭建赛道环境
+2.进行建图
+二、教学重点及难点
+重点：搭建虚拟赛道环境
+难点：重新建图
+三、教学方法：
+实验法、启发式教学
+教学用具：
+计算机
+五、教学过程设计
+活动一：Gazebo搭建环境
+新建gazebo世界为：
+/home/racecar/racecar/src/ackermann_gazebo/worlds/race.world
+
+然后终端命令：gazebo
+搭建边框：
+
+移动赛道到小车起点：
+
+保存地图：
+
+活动二：建图测试
+改加载的世界：
+
+执行命令：bash racecar/gmapping.sh
+ros2 run racecar racecar_teleop.py
+
+建图测试通过，接下来处理些细节问题。
+活动三：处理建模细节
+锥桶
+安装gazebo模型库，打开网址：https://github.com/osrf/gazebo_models
+将下载好的模型传进虚拟机，然后移动到/usr/share/gazebo-11/
+但会权限不足：
+
+解决方法很多，这里只演示一种：sudo nautilus
+
+解压后，将里面文件夹全选复制到在/usr/share/gazebo-11/models文件夹下，然后启动gazebo,检查是否有有模型：
+gazebo racecar/src/ackermann_gazebo/worlds/race.world
+
+然后添加锥桶：
+
+保存到/home/racecar/racecar/src/ackermann_gazebo/worlds/race.world    
+课后小结： 
+   回顾本节课主要内容并归纳总结
+六、板书设计
+人工智能赛道环境搭建
+搭建虚拟赛道环境                   重新建图
+七、课后作业练习
+在计算机上进行建图
+八、教学反思
+	这节课结构完整，构思巧妙

@@ -1,0 +1,70 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+4
+授课题目（教学章、节或主题）：
+实验二十三 串口绑定与数据可视化
+一、教学目标
+1、认识新车上的激光雷达、IMU和底盘控制器三类串口设备。
+2、掌握拔插确认USB端口、查询KERNELS属性和修改串口规则文件的方法。
+3、掌握固定串口别名、ROS2话题数据和RViz显示结果的验证方法。
+二、教学重点及难点
+重点：建立laser、imu、car与三类设备的正确对应关系，完成串口绑定。
+难点：根据实际拔插结果准确记录端口号和KERNELS值，避免沿用其他车辆参数。
+三、教学方法
+实验法、演示法、任务驱动法、启发式教学
+四、教学用具
+用于远程连接和录屏的计算机一台
+进迭时空小车一台，包含激光雷达、IMU和底盘控制器
+五、教学过程设计
+实验原理
+Linux按发现顺序分配ttyUSB或ttyACM编号；udev依据KERNELS属性创建固定别名；驱动通过固定串口读取硬件并发布ROS2数据。
+活动一：填写远程连接信息并认识设备
+1、填写本车实际用户名和IP地址，使用ssh连接，不沿用其他车辆账号。
+
+认识三类设备：laser-激光雷达、imu-IMU、car-底盘控制器。
+雷达：雷达和car都是白色的线，自己顺着实车的线找
+
+IMU：第一张图是IMU的实际安装位置，第二张是IMU的连接端口
+
+car：
+
+活动二：拔插设备并记录USB端口
+1、查看串口列表，一次只拔插一个设备，对比新增或消失的端口。
+ll /dev/ttyUSB*
+ll /dev/ttyACM*
+分别记录雷达、IMU和底盘控制器的实际临时端口号。
+
+活动三：查询KERNELS并修改规则文件
+把命令中的空白部分替换为上一步确认的实际端口号，并分别查询雷达、IMU和car设备。
+udevadm info --attribute-walk --name=/dev/ttyUSB0 --no-pager
+udevadm info --attribute-walk --name=/dev/ttyUSB1 --no-pager
+udevadm info --attribute-walk --name=/dev/ttyACM0 --no-pager
+在输出中找到对应设备区域的第三个looking at的KERNELS值，填入对应传感器配置文件
+
+活动四：重启并校验固定串口
+1、执行sudo reboot，重新连接后检查三个固定名称。
+ll /dev/laser /dev/imu /dev/car
+三个名称应存在并分别指向正确的临时端口。
+
+活动五：终端数据与RViz可视化
+1、运行bash ~/racecar/gmapping.sh启动现有建图流程。
+2、使用ros2 topic echo /IMU_data和ros2 topic echo /scan检查IMU、雷达数据。
+
+实验结果与分析
+验收时确认三个固定名称正确、IMU和雷达话题持续输出、RViz显示正常、底盘驱动无串口错误。
+若固定名称异常，先复核拔插记录和KERNELS；若有名称但无数据，再查供电、权限和驱动；若终端有数据但RViz无显示，再查话题和Fixed Frame。
+课后小结：串口绑定应遵循“认识设备-拔插确认端口-查询KERNELS-修改规则-重启验证-查看数据”的顺序。
+六、板书设计
+实验二十三 串口绑定与数据可视化
+雷达-laser　IMU-imu　底盘控制器-car
+认识设备 → 拔插确认端口 → 查询KERNELS → 修改racecar.rules → 重启验证 → 终端/RViz
+/dev/laser　/dev/imu　/dev/car　/scan　/IMU_data
+七、课后作业练习
+1、为什么不能直接把ttyUSB0长期写在驱动配置中？
+2、设备换到另一个USB物理接口后，为什么可能需要重新查询KERNELS属性？
+3、固定串口名称正确但/scan没有数据时，应按什么顺序排查？
+八、教学反思
+录课时应使用新车现场查询结果，避免展示其他车辆的用户名、IP或KERNELS值；每完成一步立即验证，便于定位设备映射错误。

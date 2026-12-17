@@ -1,0 +1,73 @@
+教案
+授课方式
+实验课■　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+1
+授课题目（教学章、节或主题）：
+图像处理-yolo环境的配置
+一、教学目标
+1、理解Conda虚拟环境对Python版本和依赖隔离的作用。
+2、掌握在本地Windows计算机上安装和验证Miniconda的方法。
+3、能够创建、激活和检查Python 3.10的yolov5环境。
+4、能够获取官方YOLOv5源码并安装PyTorch和项目依赖。
+5、能够通过解释器、软件包、计算设备和样例推理完成环境验收。
+二、教学重点及难点
+重点：Miniconda安装、Conda环境创建、YOLOv5源码与依赖安装、样例推理验证。
+难点：区分base与yolov5环境，保证pip对应当前解释器，并根据硬件正确选择CPU或GPU版PyTorch。
+三、教学方法：
+实验法、演示法、任务驱动法、故障对比法、启发式教学
+四、教学用具：
+1、本地Windows 10或Windows 11计算机一台，使用64位操作系统。
+2、稳定的互联网连接和不少于10 GB的可用磁盘空间。
+3、浏览器、Miniconda、Anaconda Prompt和Git。
+4、NVIDIA显卡为可选设备；无可用显卡时采用CPU路线。
+五、教学过程设计
+活动一：讲解Conda与YOLOv5环境原理
+1、Conda环境把Python解释器和软件包保存在独立目录中，激活环境后改变命令搜索路径。
+2、本课使用官方yolov5仓库中的detect.py和requirements.txt，不用其他YOLO版本的命令替代。
+3、环境验收链路：解释器路径 -> 软件包导入 -> 计算设备 -> 模型推理 -> 输出图片。
+活动二：下载并安装Miniconda
+演示从Conda官方页面下载Windows x86_64安装程序，按Just Me和默认安装选项完成安装。
+从开始菜单打开Anaconda Prompt，执行：
+conda --version
+conda list
+conda info
+0-3636645
+活动三：创建并检查yolov5环境
+conda create -n yolov5 python=3.10 -y
+conda activate yolov5
+python --version
+where python
+conda env list
+强调命令行左侧出现(yolov5)
+0-2596515
+活动四：获取YOLOv5源码
+conda install -c conda-forge git -y
+cd /d %USERPROFILE%\Documents
+mkdir AI
+cd AI
+git clone https://github.com/ultralytics/yolov5.git
+cd yolov5
+确认detect.py、train.py、requirements.txt、models和utils存在
+0-2068195
+活动五：安装PyTorch和YOLOv5依赖
+CPU路线执行：
+python -m pip install --upgrade pip
+python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+GPU路线使用PyTorch官方安装选择器生成与驱动兼容的Windows Pip命令，两条路线只选其一。
+python -m pip install -r requirements.txt
+
+0-3851275活动六：执行环境验收与样例推理
+python -c "import sys, torch, cv2; print(sys.executable); print(torch.__version__); print(cv2.__version__); print(torch.cuda.is_available())"
+python detect.py --weights yolov5s.pt --source data/images/bus.jpg --device cpu
+检查终端检测类别、保存目录以及runs\detect\exp*中的结果图。GPU验证成功后可使用--device 0。
+1651018770600-1201420课内小结：先确认环境，再确认依赖，最后用真实推理结果验收；后续YOLOv5课程统一激活yolov5环境。
+六、课后作业练习
+1、为什么不建议直接在Conda的base环境中安装YOLOv5全部依赖？
+2、为什么本实验要求使用python -m pip，而不是只输入pip？
+3、torch.cuda.is_available()为False时，如何判断当前实验是否仍然成功？
+4、为什么仅看到pip安装成功，不能证明YOLOv5环境已经配置完成？
+八、教学反思
+本节课与实验文档保持一致。教学中应重点检查学生是否真正进入yolov5环境、python与pip是否属于同一解释器，以及样例推理是否生成结果图。下载速度受网络影响时，可把等待时间用于讲解CPU与GPU安装路线、环境隔离和常见错误，不能把安装命令无报错当作最终验收。
+官方资料：Conda Windows安装说明、Ultralytics YOLOv5仓库和PyTorch本地安装选择器。

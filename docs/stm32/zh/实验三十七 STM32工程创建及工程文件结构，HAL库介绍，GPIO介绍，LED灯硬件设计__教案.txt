@@ -1,0 +1,99 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+2
+授课题目（教学章、节或主题）：
+HEL库讲解+LED测试
+一、教学目标
+新建HEL库工程
+工程架构讲解
+LED闪烁测试
+烧录程序
+二、教学重点及难点
+重点：了解新建HEL库工程和工程架构
+难点：学会LED闪烁测试和烧录程序
+三、教学方法：
+实验法、启发式教学
+教学用具：
+计算机       
+五、教学过程设计
+活动一：新建HEL库工程
+
+参考链接： HYPERLINK "https://www.bilibili.com/video/BV1zhDdYoEWJ/?vd_source=7470fafbb744902fe92e7d0d7c0aa5f3" STM32CubeMX新建文件出现crdb.zip不能下载bug解决办法_哔哩哔哩_bilibili
+
+双击：
+
+配置LED引脚：
+
+Keil会加载下载arm包的页面：
+
+此时已通过编译。
+想避免每次打开下载包页面，双击：
+
+双击刚新建的工程，不会再弹出：
+
+活动二：工程架构讲解
+
+Application/MDK-ARM
+包含与 MDK-ARM（Keil uVision）开发环境相关的文件。这些文件可能包括项目特定的配置文件、启动文件、链接脚本等，用于设置编译器和链接器的选项，以及定义项目的构建过程。
+Application/User/Core
+存放用户编写的应用程序代码。这里可以包含主程序文件（如main.c）、用户定义的函数、数据处理逻辑等。它是用户自定义逻辑的主要存放位置，与硬件驱动和库函数分离，便于管理和维护。
+Drivers/STM32F1xx_HAL_Driver
+包含了 STM32F1 系列微控制器的硬件抽象层（HAL）驱动。HAL 驱动提供了一组标准化的函数，用于访问和控制微控制器的硬件外设，如 GPIO、UART、SPI 等。这些驱动简化了硬件操作，使得开发者可以更容易地与硬件交互。Drivers/CMSIS
+CMSIS（Cortex Microcontroller Software Interface Standard）文件夹包含了与 ARM Cortex 微控制器相关的软件接口标准实现。它提供了一组通用的函数和宏定义，用于支持 Cortex 处理器的底层操作，如系统控制、中断管理等。CMSIS 还包含了启动文件（如   system_stm32f1xx.c  ），这些文件负责初始化系统和配置微控制器的时钟。
+活动三：LED闪烁代码
+1.原理
+
+2.代码
+使用keil打开新建的工程：LED
+
+在下面位置添加代码：
+HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);
+HAL_Delay(300);
+HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_SET);
+HAL_Delay(300);
+
+编译通过：
+
+活动四：下载程序
+这里推荐使用STLINK，首先准备该硬件：
+
+1.安装驱动
+
+插入STLINK到电脑的USB中，打开设备管理器：
+
+即驱动安装成功
+2.连线
+
+3.Keil配置
+
+下载成功，按下复位键：
+活动五：测试
+1.快闪
+使用代码：
+
+结果：
+false
+2.慢闪
+使用代码：
+
+结果：
+false
+3.常亮
+使用代码：
+
+结果：
+false
+课后小结： 
+   回顾本节课主要内容并归纳总结
+
+六、板书设计
+HEL库讲解+LED测试
+新建HEL库工程       工程架构讲解
+LED闪烁测试          烧录程序
+七、课后作业练习
+烧录程序练习
+八、教学反思
+	这节课内容丰富，节奏紧凑

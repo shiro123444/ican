@@ -1,0 +1,111 @@
+教案
+授课方式
+实验课▇　讨论课□　理论课□　习题课□　其他□
+课时
+安排
+3
+授课题目（教学章、节或主题）：
+底盘功能包代码讲解
+一、教学目标：
+1.了解底盘运动原理
+2.熟悉相关代码
+3.简单测试
+二、教学重点及难点
+重点：学习底盘代码，了解单点导航与多点导航命令区别
+难点:进行简单测试
+三、教学方法：
+实验法、启发式教学
+教学用具：
+计算机一台和HW-Autocar 一台
+五、教学过程设计
+活动一：vscode远程登录
+下载Remote - SSH插件：
+
+然后点击：
+
+然后填入以下配置：
+
+具体内容为：
+Host davinci-mini.local
+    HostName davinci-mini.local
+    User davinci-mini 
+点击：
+
+输入两次密码后：
+
+再次输入密码：
+
+现在打开的是华为开发板里/home/davinci-mini/racecar/下的文件，即代码的工作空间下，下面有个远程终端，使用很方便：
+
+活动二：学习racecar_driver.cpp文件
+更改C++文件需要在工作空间下编译：
+davinci-mini@davinci-mini:~/racecar$ colcon build --symlink-install --parallel-workers 8 --packages-select racecar_driver
+打开串口
+this->declare_parameter<std::string>("serial_port", "/dev/car");
+this->declare_parameter<int>("baud_rate", 38400);
+接收话题
+/cmd_vel
+/car_cmd_vel
+/teleop_cmd_vel
+公式转换
+导航
+linear_x = twist->linear.x * 100 + 1500;
+angle = 1500.0 - twist->angular.z * 667;
+命令：ros2 run racecar racecar_teleop.py
+      ros2 run racecar_driver racecar_driver_node
+
+遥控
+ 90度，2500-1000=1500
+ angle = 2500.0 - twist->angular.z * 2000.0 / 180.0;
+ linear_x = twist->linear.x;
+下发指令
+send_cmd(static_cast<uint16_t>(twist->linear.x), static_cast<uint16_t>(angle));
+活动三：理解单点多点命令区别
+在使用多点导航时，调用了一个NavigateThroughPoses行为树，导致在终点难以停车的bug，遂在多点时将/cmd_cel中继成/car_cmd_vel:
+    def cmd_vel_callback(self, msg):
+        # if  self.distance_remaining > 0.5 and not self.is_paused:
+        if self.distance_remaining is not None and self.distance_remaining > 0.5 and not self.is_paused:
+            # 否则，正常转发速度命令
+            self.car_cmd_vel_pub.publish(msg)
+由go.py决定何时停车：
+    def feedback_callback(self, feedback_msg):
+        feedback = feedback_msg.feedback
+        if  feedback.distance_remaining > 0.0:
+            self.get_logger().info(f'Distance to target: {feedback.distance_remaining:.2f} meters')
+            self.distance_remaining = feedback.distance_remaining
+            # 如果距离目标点的距离小于 1 米，发送停止命令
+            if self.distance_remaining is not None and feedback.distance_remaining < 0.5 and not self.is_paused:
+                self.get_logger().info('Reached the target, stopping the robot.')
+                self.is_paused = True  # 设置标志位为暂停状态
+                twist = Twist()
+                twist.linear.x = 0.0
+                twist.angular.z = 0.0
+                self.car_cmd_vel_pub.publish(twist)
+根据调用溯源，发现代码只有底盘调用不一样：
+
+实际只有话题接收不一致：
+
+活动四：简单测试
+修改遥控线速度增加20，以多点底盘文件为例，
+/home/davinci-mini/racecar/src/racecar_driver/src/racecar_driver_node.cpp
+
+不编译，不执行，如下图：
+davinci-mini@davinci-mini:~/racecar$ bash car.sh
+davinci-mini@davinci-mini:~/racecar$ ros2 run racecar racecar_teleop.py
+
+编译：
+davinci-mini@davinci-mini:~/racecar$ colcon build --symlink-install --parallel-workers 8 --packages-select racecar_driver
+执行：
+davinci-mini@davinci-mini:~/racecar$ bash car.sh
+davinci-mini@davinci-mini:~/racecar$ ros2 run racecar racecar_teleop.py
+结果为：
+      
+课后小结： 
+   回顾本节课主要内容并归纳总结
+六、板书设计
+底盘功能包代码讲解
+学习底盘代码  了解单点导航与多点导航命令区别    简单测试
+七、课后作业练习
+利用本课所学进行简单测试
+八、教学反思
+	这节课内容丰富，结构完整
