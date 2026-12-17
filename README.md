@@ -19,13 +19,14 @@ racecar/
 │   ├─ presets/    参数预设（出厂 / 自定义多档；deploy.ps1 单独复制）
 │   └─ yolo_traffic_light_node.py
 ├─ pc/           电脑端工具
-│   ├─ deploy.ps1          一键部署 car/ → 车
-│   ├─ local_console.py    本地控制台服务（多车 + 自动发现 + 连接测试）
-│   ├─ 启动控制台.cmd      双击启动本地控制台 → 127.0.0.1:8090
-│   ├─ racecar_find.py     局域网自动找车
-│   ├─ forward_start.ps1 / forward_stop.ps1 / lan_relay.py   8088 端口中继
-│   └─ notify_pc.ps1 / patch_go_multi_lap.py
-├─ map_anno/     地图标注 + 跑车工具（自包含，命令都在这个目录下敲）
+│   ├─ deploy.py / deploy.sh / deploy.ps1          一键部署 car/ → 车（跨平台 + Windows）
+│   ├─ local_console.py / console.sh / 启动控制台.cmd  本地控制台服务 → 127.0.0.1:8090
+│   ├─ racecar_find.py                                局域网自动找车
+│   ├─ forward.py / forward_*.sh / forward_*.ps1 / lan_relay.py   8088 端口中继
+│   ├─ notify.py / notify.sh / notify_pc.ps1          桌面提醒
+│   ├─ lichtblick.sh / 打开Lichtblick.cmd             浏览器版 RViz
+│   └─ patch_go_multi_lap.py
+├─ map_anno/     地图标注 + 跑车工具（含 car_ssh.py 跨平台传输与 start_anno.sh / car_doctor.sh）
 ├─ docs/         项目文档 + stm32/（厂商课件的英译）
 ├─ tools/        一次性维护脚本（库去重 / docx 转文本 / 补墙）
 └─ xquant/       YOLO 模型量化（标定集另行传递，不入库）
@@ -33,15 +34,42 @@ racecar/
 
 ## 五分钟上手
 
+### macOS / Linux（使用系统自带 OpenSSH，无需装 PuTTY）
+
+```bash
+git clone <仓库地址> racecar
+cd racecar
+
+# 1) 配车端连接（本机私有，不会进仓库；默认直接使用系统 ssh/scp，无需改 plink/pscp）
+cp map_anno/car.example.json map_anno/car.json
+# 编辑 map_anno/car.json，填写车端 host、port 和 password，或用 identity_file 指定 SSH 私钥
+
+# 2) 自检：配置 / OpenSSH / 22 端口 / SSH 登录 / 远端目录
+./map_anno/car_doctor.sh             # 或 python3 map_anno/car_doctor.py
+
+# 3) 打开标注工具
+./map_anno/start_anno.sh             # → http://127.0.0.1:8099
+
+# 4) 本地控制台（可选：连多台车 / 自动发现）
+./pc/console.sh                      # → http://127.0.0.1:8090
+
+# 5) 部署到车（默认只预览，--go 才真传）
+./pc/deploy.sh
+./pc/deploy.sh --go --check
+```
+
+### Windows
+
 ```powershell
 git clone <仓库地址> racecar
 cd racecar
 
 # 1) 配车端连接（本机私有，不会进仓库）
 copy map_anno\car.example.json map_anno\car.json
-#    改里面的 plink / pscp 两行，指到你机器上的 PuTTY
+#    在 car.json 中填写车端 host、port 和 password，使用 OpenSSH 密钥时可填写 identity_file
+#    如使用 PuTTY，改里面的 plink / pscp 两行（无 PuTTY 也可走 Windows OpenSSH）
 
-# 2) 自检：配置 / plink / 22 端口 / SSH 登录 / 远端目录
+# 2) 自检：配置 / SSH / 22 端口 / SSH 登录 / 远端目录
 python map_anno\car_doctor.py        # 或双击 map_anno\car_doctor.cmd
 
 # 3) 打开标注工具
@@ -60,18 +88,18 @@ pc\deploy.ps1 -Go -Check
 
 ## 常用命令
 
-| 想干什么 | 命令 |
-|---|---|
-| 车端连接自检 | `python map_anno\car_doctor.py` |
-| 本地标注 / 地图管理 | `map_anno\启动标注.cmd` → `127.0.0.1:8099` |
-| 本地控制台（多车） | `pc\启动控制台.cmd` → `127.0.0.1:8090` |
-| 部署 car/ 到车 | `pc\deploy.ps1 -Go` |
-| 局域网找车 | `python pc\racecar_find.py --watch` |
-| 8088 控制台端口中继 | `powershell -File pc\forward_start.ps1` |
-| 路线体检 | `cd map_anno; python check_route.py test_map_run` |
-| 导出航点 CSV | `cd map_anno; python export_csv.py test_map_run` |
-| 车上跑一轮全流程 | `cd map_anno; python run_task1.py --all` |
-| 急停 | `cd map_anno; python run_task1.py --stop` |
+| 想干什么 | macOS / Linux | Windows |
+|---|---|---|
+| 车端连接自检 | `./map_anno/car_doctor.sh` | `python map_anno\car_doctor.py` |
+| 本地标注 / 地图管理 | `./map_anno/start_anno.sh` → `127.0.0.1:8099` | `map_anno\启动标注.cmd` → `127.0.0.1:8099` |
+| 本地控制台（多车） | `./pc/console.sh` → `127.0.0.1:8090` | `pc\启动控制台.cmd` → `127.0.0.1:8090` |
+| 部署 car/ 到车 | `./pc/deploy.sh --go` | `pc\deploy.ps1 -Go` |
+| 局域网找车 | `python3 pc/racecar_find.py --watch` | `python pc\racecar_find.py --watch` |
+| 8088 控制台端口中继 | `./pc/forward_start.sh`（停：`./pc/forward_stop.sh`） | `powershell -File pc\forward_start.ps1` |
+| 路线体检 | `cd map_anno && python3 check_route.py test_map_run` | `cd map_anno; python check_route.py test_map_run` |
+| 导出航点 CSV | `cd map_anno && python3 export_csv.py test_map_run` | `cd map_anno; python export_csv.py test_map_run` |
+| 车上跑一轮全流程 | `cd map_anno && python3 run_task1.py --all` | `cd map_anno; python run_task1.py --all` |
+| 急停 | `cd map_anno && python3 run_task1.py --stop` | `cd map_anno; python run_task1.py --stop` |
 
 ## 文档索引
 
@@ -102,7 +130,7 @@ pc\deploy.ps1 -Go -Check
 
 ## 已知限制
 
-- 车端推拉依赖 **PuTTY（plink / pscp）**，目前是 Windows 优先；Linux/macOS 队友可以装 PuTTY，或把 `serve.py` 的调用改成 `ssh`/`scp`。
+- 车端推拉支持 **OpenSSH（macOS / Linux / Windows 内置 `ssh`/`scp`）与 PuTTY（Windows `plink`/`pscp`）**，通过 `map_anno/car_ssh.py` 按平台自动选择。
 - `map_anno/serve.py` 只绑 `127.0.0.1`，不对外网开放。
 - **本地控制台**（`pc/local_console.py`）直连车端需要新版 `car/racecar_web.py`（CORS + `/api/ping`）；旧版车端仍可直接用浏览器开 `http://<车IP>:8088`，但本地版会提示先部署。
-- `map_anno/selftest.mjs` 需要本机 Chrome + Node，仅用于 UI 自测，不影响标注。
+- `map_anno/selftest.mjs` 需要本机 Chrome + Node，已支持自动查找 macOS / Linux / Windows 的 Chrome，仅用于 UI 自测。

@@ -17,7 +17,10 @@
   * “净距” = 原始距离 - 该侧安装偏置（不会小于 0）。
 """
 
+import json
 import math
+import os
+import time
 
 # 遥控语义：linear.x 是电机 PWM（1500=停），angular.z 是舵机角度（90=回正）
 NEUTRAL_LIN = 1500.0
@@ -30,6 +33,18 @@ PWM_MAX = 1680.0
 # 舵机机械量程 PWM 1089..1911 → 角度约 127..53°，留 1° 余量
 ANG_MIN = 54.0
 ANG_MAX = 126.0
+
+# 统一中位补偿常数（整数 neutral_servo_pwm 为唯一权威值）
+NEUTRAL_SERVO_PWM = 1500
+SERVO_PWM_MIN = 1100.0
+SERVO_PWM_MAX = 1900.0
+SERVO_REL_MAX_DEG = 36.0
+SERVO_REL_MAX_PWM = 400.0
+TRIM_MAX_PWM = 166          # 166 * 0.09 = 14.94°，严格落在旧 ±15° 内
+TRIM_WARN_PWM = 50          # 4.50°
+TRIM_SYMMETRIC_PWM = 111    # 9.99°（left=right=26° 下保持双侧对称的上限）
+TRIM_MAX_DEG = 15.0
+VALID_PWM_TYPES = ("integer", "double", "unknown")
 
 SCAN_MAX_RANGE = 6.0
 
@@ -240,3 +255,225 @@ def clamp_command(lin, ang, trim=0.0, ang_lo=ANG_MIN, ang_hi=ANG_MAX):
     ang = finite_float(ang, NEUTRAL_ANG) + finite_float(trim, 0.0)
     return (max(PWM_MIN, min(PWM_MAX, lin)),
             max(float(ang_lo), min(float(ang_hi), ang)))
+
+
+def _parse_strict_int(val, name):
+    if isinstance(val, bool) or val is None:
+        raise ValueError("%s 必须是整数" % name)
+    if isinstance(val, int):
+        return int(val)
+    if isinstance(val, float):
+        if not math.isfinite(val) or not val.is_integer():
+            raise ValueError("%s 必须是整数" % name)
+        return int(val)
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            raise ValueError("%s 不能为空" % name)
+        try:
+            return int(s, 10)
+        except ValueError as exc:
+            raise ValueError("%s 必须是整数：%s" % (name, val)) from exc
+    raise ValueError("%s 必须是整数" % name)
+
+
+def _parse_strict_float(val, name):
+    if isinstance(val, bool) or val is None:
+        raise ValueError("%s 必须是有限数字" % name)
+    try:
+        out = float(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("%s 不是数字：%s" % (name, val)) from exc
+    if not math.isfinite(out):
+        raise ValueError("%s 不是有限数字" % name)
+    return out
+
+
+def pwm_to_trim_deg(neutral_pwm):
+    """整数 neutral_servo_pwm -> 遥控角度补偿 trim_deg（正=修偏左，负=修偏右）。"""
+    u0 = _parse_strict_int(neutral_pwm, "neutral_servo_pwm")
+    return round((NEUTRAL_SERVO_PWM - u0) * 0.09, 3)
+
+
+def trim_deg_to_pwm(deg):
+    """遥控角度补偿 trim_deg -> 最近整数 neutral_servo_pwm。"""
+    dval = _parse_strict_float(deg, "deg")
+    return int(round(NEUTRAL_SERVO_PWM - dval * 2000.0 / 180.0))
+
+
+def trim_tier(offset_pwm):
+    """补偿分级：normal(<=50) / warn(51..111) / extended(112..166)。"""
+    off = abs(int(offset_pwm))
+    if off <= TRIM_WARN_PWM:
+        return "normal"
+    if off <= TRIM_SYMMETRIC_PWM:
+        return "warn"
+    return "extended"
+
+
+def _canonical_steer_center(u0, ptype="unknown", updated_at=""):
+    off = int(u0) - NEUTRAL_SERVO_PWM
+    return {
+        "version": 2,
+        "neutral_servo_pwm": int(u0),
+        "offset_pwm": off,
+        "deg": pwm_to_trim_deg(u0),
+        "neutral_servo_pwm_type": ptype,
+        "tier": trim_tier(off),
+        "updated_at": str(updated_at or ""),
+    }
+
+
+def normalize_steer_center(raw):
+    """规范化 steer_trim.json 内容（兼容旧版 {"deg": ...}，拒绝矛盾/越界值）。"""
+    if not isinstance(raw, dict):
+        raise ValueError("配置必须是 JSON 对象")
+
+    ptype_raw = raw.get("neutral_servo_pwm_type")
+    if ptype_raw is None or str(ptype_raw).strip() == "":
+        ptype = "unknown"
+    else:
+        ptype = str(ptype_raw).strip().lower()
+        if ptype not in VALID_PWM_TYPES:
+            raise ValueError("neutral_servo_pwm_type 无效：%s" % ptype_raw)
+
+    lo_pwm = NEUTRAL_SERVO_PWM - TRIM_MAX_PWM
+    hi_pwm = NEUTRAL_SERVO_PWM + TRIM_MAX_PWM
+    has_u0 = raw.get("neutral_servo_pwm") is not None
+    has_off = raw.get("offset_pwm") is not None
+    has_deg = raw.get("deg") is not None
+
+    if has_u0:
+        u0 = _parse_strict_int(raw["neutral_servo_pwm"], "neutral_servo_pwm")
+        if not (lo_pwm <= u0 <= hi_pwm):
+            raise ValueError("neutral_servo_pwm 超出 %d..%d（当前 %d）" % (lo_pwm, hi_pwm, u0))
+        if has_off:
+            off = _parse_strict_int(raw["offset_pwm"], "offset_pwm")
+            if off != u0 - NEUTRAL_SERVO_PWM:
+                raise ValueError("offset_pwm (%d) 与 neutral_servo_pwm (%d) 矛盾" % (off, u0))
+        if has_deg:
+            dval = _parse_strict_float(raw["deg"], "deg")
+            if abs(dval - pwm_to_trim_deg(u0)) > 0.15:
+                raise ValueError("deg (%.3f) 与 neutral_servo_pwm (%d) 矛盾" % (dval, u0))
+    elif has_off:
+        off = _parse_strict_int(raw["offset_pwm"], "offset_pwm")
+        if abs(off) > TRIM_MAX_PWM:
+            raise ValueError("offset_pwm 超出 ±%d（当前 %d）" % (TRIM_MAX_PWM, off))
+        u0 = NEUTRAL_SERVO_PWM + off
+        if has_deg:
+            dval = _parse_strict_float(raw["deg"], "deg")
+            if abs(dval - pwm_to_trim_deg(u0)) > 0.15:
+                raise ValueError("deg (%.3f) 与 offset_pwm (%d) 矛盾" % (dval, off))
+    elif has_deg:
+        dval = _parse_strict_float(raw["deg"], "deg")
+        if abs(dval) > TRIM_MAX_DEG:
+            raise ValueError("deg 超出 ±%g°（当前 %g）" % (TRIM_MAX_DEG, dval))
+        u0 = max(lo_pwm, min(hi_pwm, trim_deg_to_pwm(dval)))
+    else:
+        raise ValueError("缺少 neutral_servo_pwm 或 deg")
+
+    return _canonical_steer_center(u0, ptype=ptype, updated_at=raw.get("updated_at") or "")
+
+
+def parse_steer_center_update(pwm=None, offset_pwm=None, deg=None, pwm_type=None, cur=None):
+    """解析并严格校验单源更新（pwm / offset_pwm / deg 至多传其一）。"""
+    vals = [v for v in (pwm, offset_pwm, deg) if v is not None]
+    if len(vals) > 1:
+        raise ValueError("pwm、offset_pwm、deg 只能传一个，不能同时传多个")
+    if not vals and pwm_type is None:
+        raise ValueError("缺少参数：请传 pwm、offset_pwm、deg 或 pwm_type")
+
+    cur_cfg = None
+    if isinstance(cur, dict):
+        try:
+            cur_cfg = normalize_steer_center(cur)
+        except ValueError:
+            cur_cfg = None
+    if cur_cfg is None:
+        cur_cfg = _canonical_steer_center(NEUTRAL_SERVO_PWM, ptype="unknown")
+
+    ptype = cur_cfg["neutral_servo_pwm_type"]
+    if pwm_type is not None:
+        if isinstance(pwm_type, bool):
+            raise ValueError("neutral_servo_pwm_type 无效")
+        pt = str(pwm_type).strip().lower()
+        if pt not in VALID_PWM_TYPES:
+            raise ValueError("neutral_servo_pwm_type 必须是 integer / double / unknown")
+        ptype = pt
+
+    lo_pwm = NEUTRAL_SERVO_PWM - TRIM_MAX_PWM
+    hi_pwm = NEUTRAL_SERVO_PWM + TRIM_MAX_PWM
+    if pwm is not None:
+        u0 = _parse_strict_int(pwm, "pwm")
+        if not (lo_pwm <= u0 <= hi_pwm):
+            raise ValueError("pwm 超出安全补偿范围 %d..%d（当前 %d）" % (lo_pwm, hi_pwm, u0))
+    elif offset_pwm is not None:
+        off = _parse_strict_int(offset_pwm, "offset_pwm")
+        if abs(off) > TRIM_MAX_PWM:
+            raise ValueError("offset_pwm 超出安全补偿范围 ±%d µs（当前 %d）" % (TRIM_MAX_PWM, off))
+        u0 = NEUTRAL_SERVO_PWM + off
+    elif deg is not None:
+        dval = _parse_strict_float(deg, "deg")
+        if abs(dval) > TRIM_MAX_DEG:
+            raise ValueError("deg 超出安全补偿范围 ±%g°（当前 %g°）" % (TRIM_MAX_DEG, dval))
+        u0 = max(lo_pwm, min(hi_pwm, trim_deg_to_pwm(dval)))
+    else:
+        u0 = cur_cfg["neutral_servo_pwm"]
+
+    return _canonical_steer_center(u0, ptype=ptype, updated_at=cur_cfg.get("updated_at") or "")
+
+
+def load_steer_center(path):
+    """读取 steer_trim.json，返回 (cfg, error)。文件缺失返回默认 1500/0/0.0。"""
+    default = _canonical_steer_center(NEUTRAL_SERVO_PWM, ptype="unknown")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except FileNotFoundError:
+        return default, None
+    except Exception as exc:  # noqa: BLE001
+        return default, "读取失败：%s" % exc
+    try:
+        return normalize_steer_center(raw), None
+    except Exception as exc:  # noqa: BLE001
+        return default, "配置无效：%s" % exc
+
+
+def save_steer_center(path, cfg):
+    """校验并原子写入 steer_trim.json（tmp + os.replace）。"""
+    out = normalize_steer_center(cfg)
+    out["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    d = os.path.dirname(os.path.abspath(path))
+    if d:
+        os.makedirs(d, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(out, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+    os.replace(tmp, path)
+    return out
+
+
+def steering_bounds(trim_deg, left, right, *, abs_min=ANG_MIN, abs_max=ANG_MAX,
+                    rel_max=SERVO_REL_MAX_DEG):
+    """居中双层舵角包络：以 90+trim 为中心展开左右限位，同时受绝对硬件墙 [54,126] 与相对 <=36° 保护。"""
+    lval = max(5.0, min(float(rel_max), finite_float(left, 26.0)))
+    rval = max(5.0, min(float(rel_max), finite_float(right, 26.0)))
+    center = NEUTRAL_ANG + finite_float(trim_deg, 0.0)
+    lo = max(float(abs_min), center - lval)
+    hi = min(float(abs_max), center + rval)
+    if lo > hi:
+        c = max(float(abs_min), min(float(abs_max), center))
+        return c, c
+    return lo, hi
+
+
+def servo_pwm_caps(neutral_pwm, left_max_pwm=SERVO_REL_MAX_PWM,
+                   right_max_pwm=SERVO_REL_MAX_PWM):
+    """围绕 neutral_pwm 的双侧安全 PWM 行程上限 (left_cap, right_cap)，确保绝对 1100..1900 且相对 <=400。"""
+    u0 = finite_float(neutral_pwm, float(NEUTRAL_SERVO_PWM))
+    l_req = max(0.0, finite_float(left_max_pwm, SERVO_REL_MAX_PWM))
+    r_req = max(0.0, finite_float(right_max_pwm, SERVO_REL_MAX_PWM))
+    l_cap = max(0.0, min(l_req, SERVO_REL_MAX_PWM, SERVO_PWM_MAX - u0))
+    r_cap = max(0.0, min(r_req, SERVO_REL_MAX_PWM, u0 - SERVO_PWM_MIN))
+    return l_cap, r_cap

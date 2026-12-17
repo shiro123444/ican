@@ -78,11 +78,7 @@ def need_cfg():
     if DRY:
         return {"host": "10.42.0.241"}
     if not CFG:
-        die("车端未配置：%s\n"
-            "  1) copy car.example.json car.json\n"
-            "  2) 改 plink / pscp 两行（Windows 默认 C:\\Program Files\\PuTTY\\）\n"
-            "  3) python car_doctor.py 自检（双击 car_doctor.cmd 也行）"
-            % (S.CAR_ERR or "car.json 不存在"))
+        die(S.car_hint())
     return CFG
 
 

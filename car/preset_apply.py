@@ -42,11 +42,18 @@ web 端（racecar_web.py）直接 import 本文件调用这些函数，行为与
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
+
+try:
+    import motion_math as MM
+except Exception:  # noqa: BLE001
+    MM = None
 
 try:
     import yaml
@@ -118,6 +125,9 @@ def paths(ws):
         "config": cfg,
         "nav": os.path.join(cfg, "nav_ThetaStar.yaml"),
         "tuning": os.path.join(cfg, "tuning.json"),
+        "trim": os.path.join(ws, "steer_trim.json"),
+        "driver_cpp": os.path.join(
+            ws, "src", "racecar_driver", "src", "racecar_driver_node.cpp"),
         "launch": os.path.join(ws, "src", "racecar", "launch", "Run_car.launch.py"),
         "presets": os.path.join(ws, "presets"),
         "index": os.path.join(ws, "presets", "index.json"),
@@ -479,7 +489,20 @@ def nav_started_at():
 def _launch_reads_tuning(p):
     """是否已接当前版本的补丁（能从 src 找到 tuning.json）。"""
     try:
-        return "# ==== presets:tuning start" in read_text(p["launch"])
+        txt = read_text(p["launch"])
+        return "# ==== presets:tuning start" in txt and (
+            "_driver_params" in txt or "_steering_scale" in txt)
+    except OSError:
+        return None
+
+
+def _launch_reads_trim(p):
+    """是否已接中位补偿注入（steer_trim.json -> _driver_params）。"""
+    try:
+        txt = read_text(p["launch"])
+        return ("# ==== presets:tuning start" in txt
+                and "_trim_candidates" in txt
+                and "_driver_params" in txt)
     except OSError:
         return None
 
@@ -551,6 +574,7 @@ def status(ws=None, include_backups=True):
         "backups": backups,
         "tuning": tuning,
         "launch_reads_tuning": _launch_reads_tuning(p),
+        "launch_reads_trim": _launch_reads_trim(p),
         "limits": {"max_presets": MAX_PRESETS, "max_label": MAX_LABEL,
                    "keep_backups": KEEP_BACKUPS},
     }
@@ -848,17 +872,18 @@ def rollback(ws=None):
 
 
 # ---------------------------------------------------------------------------
-# 一次性：让 Run_car.launch.py 从 tuning.json 读增益
+# 一次性：让 Run_car.launch.py 从 tuning.json 读增益，并从 steer_trim.json 读中位
 # ---------------------------------------------------------------------------
-# install/ 里的 config 是构建时拷贝的快照，tuning.json 是运行时才写进 src 的，
-# 所以只认 share 目录会永远读不到（launch 静默退回 1300）。share 目录优先，
-# 读不到就按启动文件的真实路径找 src/racecar/config/tuning.json。
+# src/config/tuning.json 是实时写入目录，install/share 是构建快照，必须优先读 src，
+# 再回落到 install/share，避免 relay/web 用 280 而驱动还在用旧快照 1300。
 _TUNING_BLOCK = '''    # ==== presets:tuning start（自动生成，改预设请用 preset_apply.py）====
-    # install/share 里的 config 是构建时拷贝，tuning.json 只存在于 src；两处都试。
+    # src/racecar/config/tuning.json 优先（实时写这里），install/share 作回落。
     _tuning_candidates = [
+        os.path.normpath(os.path.join(racecar_dir, "..", "..", "..", "..",
+                                      "src", "racecar", "config", "tuning.json")),
+        os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                                      "..", "config", "tuning.json")),
         os.path.join(racecar_dir, "config", "tuning.json"),
-        os.path.join(os.path.dirname(os.path.realpath(__file__)),
-                     "..", "config", "tuning.json"),
     ]
     _tuning_path = next((_c for _c in _tuning_candidates if os.path.exists(_c)),
                         _tuning_candidates[0])
@@ -869,6 +894,71 @@ _TUNING_BLOCK = '''    # ==== presets:tuning start（自动生成，改预设请
         _steering_scale = 1300.0
         print("[Run_car] ⚠ 读不到 %s（%s），navigation_steering_scale 退回 1300"
               % (_tuning_path, _exc))
+    _driver_params = {"navigation_steering_scale": _steering_scale}
+    _trim_candidates = [
+        os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                                      "..", "..", "..", "steer_trim.json")),
+        os.path.normpath(os.path.join(racecar_dir, "..", "..", "..", "..", "steer_trim.json")),
+    ]
+    _trim_path = next((_c for _c in _trim_candidates if os.path.exists(_c)), None)
+    _neutral_servo_pwm = 1500
+    _neutral_servo_type = "unknown"
+    if _trim_path:
+        try:
+            import math as _math
+            with open(_trim_path, "r", encoding="utf-8") as _sf:
+                _sd = json.load(_sf)
+            if isinstance(_sd, dict):
+                _ru0 = _sd.get("neutral_servo_pwm")
+                if _ru0 is not None and not isinstance(_ru0, bool):
+                    _u0f = float(_ru0)
+                    if _math.isfinite(_u0f):
+                        _neutral_servo_pwm = max(1334, min(1666, int(round(_u0f))))
+                elif _sd.get("deg") is not None and not isinstance(_sd.get("deg"), bool):
+                    _df = float(_sd.get("deg"))
+                    if _math.isfinite(_df) and abs(_df) <= 15.0:
+                        _neutral_servo_pwm = max(1334, min(1666, int(round(1500.0 - _df * 2000.0 / 180.0))))
+                _pt = str(_sd.get("neutral_servo_pwm_type") or "unknown").strip().lower()
+                if _pt in ("integer", "double"):
+                    _neutral_servo_type = _pt
+        except Exception as _exc:
+            print("[Run_car] ⚠ 读不到 %s（%s），neutral_servo_pwm 保持 1500"
+                  % (_trim_path, _exc))
+    if _neutral_servo_pwm != 1500:
+        if _neutral_servo_type == "unknown":
+            import re as _re
+            _cpp_cands = []
+            if _trim_path:
+                _cpp_cands.append(os.path.join(
+                    os.path.dirname(_trim_path), "src", "racecar_driver", "src", "racecar_driver_node.cpp"))
+            _cpp_cands.append(os.path.normpath(os.path.join(
+                os.path.dirname(os.path.realpath(__file__)),
+                "..", "..", "racecar_driver", "src", "racecar_driver_node.cpp")))
+            for _cp in _cpp_cands:
+                if not os.path.exists(_cp):
+                    continue
+                try:
+                    with open(_cp, "r", encoding="utf-8", errors="ignore") as _cf:
+                        _ctxt = _cf.read()
+                    _int_m = (_re.search(r'declare_parameter<\s*(?:int|int64_t|std::int64_t|long(?:\s+long)?)\s*>\(\s*"neutral_servo_pwm"', _ctxt)
+                              or _re.search(r'declare_parameter\(\s*"neutral_servo_pwm"\s*,\s*\d+\s*\)', _ctxt))
+                    _dbl_m = (_re.search(r'declare_parameter<\s*(?:double|float)\s*>\(\s*"neutral_servo_pwm"', _ctxt)
+                              or _re.search(r'declare_parameter\(\s*"neutral_servo_pwm"\s*,\s*\d+\.\d*[fF]?\s*\)', _ctxt))
+                    if _int_m and not _dbl_m:
+                        _neutral_servo_type = "integer"
+                        break
+                    if _dbl_m and not _int_m:
+                        _neutral_servo_type = "double"
+                        break
+                except Exception:
+                    pass
+        if _neutral_servo_type == "integer":
+            _driver_params["neutral_servo_pwm"] = int(_neutral_servo_pwm)
+        elif _neutral_servo_type == "double":
+            _driver_params["neutral_servo_pwm"] = float(_neutral_servo_pwm)
+        else:
+            print("[Run_car] ⚠ neutral_servo_pwm=%d 参数类型未确认（unknown），暂不注入以避免驱动报错；"
+                  "请先运行 python3 ~/racecar/preset_apply.py probe-driver" % _neutral_servo_pwm)
     # ==== presets:tuning end ====
 '''
 
@@ -880,6 +970,109 @@ _TUNING_BLOCK_RE = re.compile(
 _TUNING_BLOCK_LEGACY_RE = re.compile(
     r"^[ \t]*# ---- 驱动增益由 presets 维护.*?^[ \t]*_steering_scale = 1300\.0\n",
     re.S | re.M)
+
+
+def detect_cpp_neutral_type(cpp_path):
+    """只读检查 racecar_driver_node.cpp 中 neutral_servo_pwm 的声明类型。"""
+    if not cpp_path or not os.path.exists(cpp_path):
+        return "unknown"
+    try:
+        txt = read_text(cpp_path)
+    except OSError:
+        return "unknown"
+    int_m = (re.search(r'declare_parameter<\s*(?:int|int64_t|std::int64_t|long(?:\s+long)?)\s*>\(\s*"neutral_servo_pwm"', txt)
+             or re.search(r'declare_parameter\(\s*"neutral_servo_pwm"\s*,\s*\d+\s*\)', txt))
+    dbl_m = (re.search(r'declare_parameter<\s*(?:double|float)\s*>\(\s*"neutral_servo_pwm"', txt)
+             or re.search(r'declare_parameter\(\s*"neutral_servo_pwm"\s*,\s*\d+\.\d*[fF]?\s*\)', txt))
+    if int_m and not dbl_m:
+        return "integer"
+    if dbl_m and not int_m:
+        return "double"
+    return "unknown"
+
+
+def _run_ros2_cmd(args, ws=None, timeout=8.0):
+    env = os.environ.copy()
+    cmd = ["ros2"] + list(args)
+    if shutil.which("ros2") is None and os.path.exists("/opt/ros/humble/setup.bash"):
+        ws_dir = ws or ""
+        setup_ws = ('. "%s/install/setup.bash" 2>/dev/null; ' % ws_dir) if ws_dir else ""
+        joined = " ".join(subprocess.list2cmdline([x]) for x in cmd)
+        cmd = ["bash", "-lc", ". /opt/ros/humble/setup.bash 2>/dev/null; %s%s" % (setup_ws, joined)]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+
+
+def probe_driver_params(ws=None, save=True):
+    """只读探查 /racecar_driver 的 neutral_servo_pwm 类型与实时值。"""
+    p = paths(resolve_workspace(ws))
+    out = {
+        "ok": False,
+        "type": "unknown",
+        "source": "none",
+        "neutral_servo_pwm": None,
+        "navigation_steering_scale": None,
+        "msg": "",
+    }
+    try:
+        r_desc = _run_ros2_cmd(["param", "describe", "/racecar_driver", "neutral_servo_pwm"], p["ws"])
+        if r_desc.returncode == 0 and r_desc.stdout:
+            m = re.search(r"Type:\s*([A-Za-z_]+)", r_desc.stdout)
+            if m:
+                t = m.group(1).strip().lower()
+                if t in ("integer", "int", "int64"):
+                    out["type"] = "integer"
+                    out["source"] = "ros2_describe"
+                elif t in ("double", "float"):
+                    out["type"] = "double"
+                    out["source"] = "ros2_describe"
+        r_get = _run_ros2_cmd(["param", "get", "/racecar_driver", "neutral_servo_pwm"], p["ws"])
+        if r_get.returncode == 0 and r_get.stdout:
+            mi = re.search(r"Integer value is:\s*(-?\d+)", r_get.stdout)
+            md = re.search(r"Double value is:\s*([+-]?\d+(?:\.\d+)?)", r_get.stdout)
+            if mi:
+                out["neutral_servo_pwm"] = int(mi.group(1))
+                if out["type"] == "unknown":
+                    out["type"] = "integer"
+                    out["source"] = "ros2_get"
+            elif md:
+                out["neutral_servo_pwm"] = float(md.group(1))
+                if out["type"] == "unknown":
+                    out["type"] = "double"
+                    out["source"] = "ros2_get"
+        r_sc = _run_ros2_cmd(["param", "get", "/racecar_driver", "navigation_steering_scale"], p["ws"])
+        if r_sc.returncode == 0 and r_sc.stdout:
+            ms = re.search(r"(?:Double|Integer) value is:\s*([+-]?\d+(?:\.\d+)?)", r_sc.stdout)
+            if ms:
+                out["navigation_steering_scale"] = float(ms.group(1))
+    except Exception as exc:  # noqa: BLE001
+        out["msg"] = "ros2 param 查询失败：%s" % exc
+
+    if out["type"] == "unknown":
+        cpp_type = detect_cpp_neutral_type(p["driver_cpp"])
+        if cpp_type != "unknown":
+            out["type"] = cpp_type
+            out["source"] = "driver_cpp"
+
+    if out["type"] in ("integer", "double"):
+        out["ok"] = True
+        out["msg"] = "已确认 neutral_servo_pwm 类型=%s（来源 %s）" % (out["type"], out["source"])
+        if save:
+            if MM is not None:
+                cur, _ = MM.load_steer_center(p["trim"])
+                upd = MM.parse_steer_center_update(pwm_type=out["type"], cur=cur)
+                MM.save_steer_center(p["trim"], upd)
+            else:
+                try:
+                    cur = json.loads(read_text(p["trim"])) if os.path.exists(p["trim"]) else {}
+                except Exception:  # noqa: BLE001
+                    cur = {}
+                if not isinstance(cur, dict):
+                    cur = {}
+                cur["neutral_servo_pwm_type"] = out["type"]
+                write_json_atomic(p["trim"], cur)
+    elif not out["msg"]:
+        out["msg"] = "未能确认驱动 neutral_servo_pwm 参数类型（请先启动底盘再探查）"
+    return out
 
 
 def fix_launch(ws=None, dry=False):
@@ -902,13 +1095,15 @@ def fix_launch(ws=None, dry=False):
     if not m:
         raise PresetError("找不到 return LaunchDescription，没法自动补丁", 500)
     out = out[:m.start()] + _TUNING_BLOCK + out[m.start():]
-    # 驱动节点：有 parameters 就换数字，已经是变量就不动，没有就插一行
-    already = 'parameters=[{"navigation_steering_scale": _steering_scale}]'
+    # 驱动节点：把单/多行 parameters=[{...navigation_steering_scale...}] 或旧变量统一换成 _driver_params
+    already = "parameters=[_driver_params]"
+    param_re = re.compile(
+        r'''parameters=\[\s*\{[^]]*?["']navigation_steering_scale["']\s*:[^]]*?\}\s*\]''',
+        re.S)
     if already in out:
         pass
-    elif re.search(r'''parameters=\[\{["']navigation_steering_scale["']:\s*[\d.]+\}\]''', out):
-        out = re.sub(r'''parameters=\[\{["']navigation_steering_scale["']:\s*[\d.]+\}\]''',
-                     already, out, count=1)
+    elif param_re.search(out):
+        out = param_re.sub(already, out, count=1)
     else:
         anchor = re.search(r'(name="racecar_driver",\s*\n)', out)
         if not anchor:
@@ -917,13 +1112,17 @@ def fix_launch(ws=None, dry=False):
         out = (out[:anchor.end()] +
                indent + already + ",\n" +
                out[anchor.end():])
+    try:
+        compile(out, p["launch"], "exec")
+    except SyntaxError as exc:
+        raise PresetError("补丁后 launch 语法错误：%s" % exc, 500) from exc
     changed = out != src
     if changed and not dry:
         bak = p["launch"] + ".bak_tuning_" + stamp_now()
         shutil.copyfile(p["launch"], bak)
         write_text_atomic(p["launch"], out)
     return {"ok": True, "changed": changed, "dry": bool(dry),
-            "msg": "已改为读取 tuning.json" if changed else "无需修改"}
+            "msg": "已改为读取 tuning.json 与 steer_trim.json" if changed else "无需修改"}
 
 
 # ---------------------------------------------------------------------------
@@ -1020,8 +1219,10 @@ def main(argv=None):
     sub.add_parser("rollback", help="回滚最近一次备份")
     v = sub.add_parser("verify", help="只校验不应用")
     v.add_argument("id", nargs="?")
-    f = sub.add_parser("fix-launch", help="让 Run_car.launch.py 读 tuning.json")
+    f = sub.add_parser("fix-launch", help="让 Run_car.launch.py 读 tuning.json 与 steer_trim.json")
     f.add_argument("--dry", action="store_true")
+    pr = sub.add_parser("probe-driver", help="探查 /racecar_driver 的 neutral_servo_pwm 类型与实时值")
+    pr.add_argument("--no-save", action="store_true", help="只探查，不写回 steer_trim.json")
 
     args = ap.parse_args(argv)
     ws = args.workspace
@@ -1051,6 +1252,8 @@ def main(argv=None):
                 obj = {"ok": True, "items": [verify_preset(p, e) for e in idx["presets"]]}
         elif args.cmd == "fix-launch":
             obj = fix_launch(ws, dry=args.dry)
+        elif args.cmd == "probe-driver":
+            obj = probe_driver_params(ws, save=not args.no_save)
         else:
             ap.print_help()
             return 2

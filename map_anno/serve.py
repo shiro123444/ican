@@ -39,12 +39,16 @@ import subprocess
 import sys
 import threading
 import time
+import webbrowser
 import zlib
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
+if APP_DIR not in sys.path:
+    sys.path.insert(0, APP_DIR)
+import car_ssh  # noqa: E402
 MAPS_DIR = os.path.join(APP_DIR, "maps")
 OUT_DIR = os.path.join(APP_DIR, "out")
 CAR_JSON = os.path.join(APP_DIR, "car.json")
@@ -567,91 +571,37 @@ def clean_unknown(ent, max_size=8):
     return diff
 
 
-# ============================================================ 车端（plink/pscp）
+# ============================================================ 车端（OpenSSH / PuTTY）
 CAR_ERR = ""          # car_cfg() 失败原因，供 car_hint() 用
 
 
 def car_hint():
-    """车端配置不可用时，给出能照着做的三步（网页和命令行共用）。"""
-    return ("车端未配置：%s\n"
-            "  1) copy car.example.json car.json\n"
-            "  2) 改 plink / pscp 两行（Windows 默认 C:\\Program Files\\PuTTY\\）\n"
-            "  3) python car_doctor.py 自检（双击 car_doctor.cmd 也行）"
-            % (CAR_ERR or "car.json 不可用"))
+    """车端配置不可用时，给出对应系统的三步提示（网页和命令行共用）。"""
+    return car_ssh.car_hint(CAR_ERR)
 
 
 def car_cfg():
     global CAR_ERR
-    CAR_ERR = ""
-    if not os.path.isfile(CAR_JSON):
-        CAR_ERR = "map_anno/car.json 不存在"
-        return None
-    try:
-        with open(CAR_JSON, "r", encoding="utf-8") as fh:
-            cfg = json.load(fh)
-    except (OSError, ValueError) as exc:
-        CAR_ERR = "car.json 解析失败：%s" % exc
-        return None
-    if not cfg.get("host"):
-        CAR_ERR = "car.json 里 host 为空"
-        return None
-    if not cfg.get("user"):
-        CAR_ERR = "car.json 里 user 为空"
-        return None
+    cfg, err = car_ssh.load_car_cfg(CAR_JSON)
+    CAR_ERR = err
     return cfg
-
-
-def _run(cmd, timeout=40):
-    try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                           encoding="utf-8", errors="replace")
-        return p.returncode, (p.stdout or "") + (p.stderr or "")
-    except subprocess.TimeoutExpired:
-        return -1, "超时（%ss）" % timeout
-    except OSError as exc:
-        return -2, "启动失败: %s（检查 car.json 里的 plink / pscp 路径）" % exc
 
 
 def car_port(cfg):
     """SSH 端口：car.json 的 port，默认 22（有的网络映射到 2224 之类）。"""
-    try:
-        port = int(cfg.get("port") or 22)
-    except (TypeError, ValueError):
-        port = 22
-    return port if 1 <= port <= 65535 else 22
+    return car_ssh.car_port(cfg)
 
 
 def car_plink(cfg, remote_cmd, timeout=40):
-    key = cfg.get("hostkey", "")
-    target = "%s@%s" % (cfg["user"], cfg["host"])
-    cmd = [cfg.get("plink", "plink"), "-ssh", "-batch", "-P", str(car_port(cfg)),
-           "-pw", cfg.get("password", "")]
-    if key:
-        cmd += ["-hostkey", key]
-    cmd += [target, remote_cmd]
-    return _run(cmd, timeout)
+    return car_ssh.car_exec(cfg, remote_cmd, timeout=timeout)
 
 
 def car_pscp(cfg, local, remote, timeout=120):
-    key = cfg.get("hostkey", "")
-    target = "%s@%s:%s" % (cfg["user"], cfg["host"], remote)
-    cmd = [cfg.get("pscp", "pscp"), "-batch", "-P", str(car_port(cfg)),
-           "-pw", cfg.get("password", "")]
-    if key:
-        cmd += ["-hostkey", key]
-    cmd += [local, target]
-    return _run(cmd, timeout)
+    return car_ssh.car_upload(cfg, local, remote, timeout=timeout)
 
 
 def car_pscp_down(cfg, remote, local, timeout=120):
-    key = cfg.get("hostkey", "")
-    src = "%s@%s:%s" % (cfg["user"], cfg["host"], remote)
-    cmd = [cfg.get("pscp", "pscp"), "-batch", "-P", str(car_port(cfg)),
-           "-pw", cfg.get("password", "")]
-    if key:
-        cmd += ["-hostkey", key]
-    cmd += [src, local]
-    return _run(cmd, timeout)
+    return car_ssh.car_download(cfg, remote, local, timeout=timeout)
 
 
 # ============================================================ HTTP
@@ -1069,16 +1019,22 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8099)
     ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--open", action="store_true", help="启动后自动打开浏览器")
     args = ap.parse_args()
     os.makedirs(MAPS_DIR, exist_ok=True)
     os.makedirs(OUT_DIR, exist_ok=True)
     srv = Server((args.host, args.port), Handler)
+    url = "http://%s:%d/" % ("127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host, args.port)
     print("=" * 56, flush=True)
-    print("  地图标注 / 地图管理   http://%s:%d" % (args.host, args.port), flush=True)
+    print("  地图标注 / 地图管理   %s" % url, flush=True)
     print("  地图目录 %s" % MAPS_DIR, flush=True)
     print("  车端配置 %s" % ("已读 car.json" if car_cfg() else "无 car.json（车端功能会提示未配置）"), flush=True)
     print("  停止服务 Ctrl+C", flush=True)
     print("=" * 56, flush=True)
+    if args.open:
+        has_gui = sys.platform in ("darwin", "win32") or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        if has_gui:
+            threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(url)), daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

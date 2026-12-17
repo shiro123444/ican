@@ -1533,8 +1533,8 @@ $('mapwrap').addEventListener('touchcancel', () => { pinch = null; });
 document.addEventListener('keydown', e => {
   const tag = (e.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
-  if (e.ctrlKey && e.key.toLowerCase() === 'z'){ e.preventDefault(); undo(); return; }
-  if (e.ctrlKey && e.key.toLowerCase() === 's'){ e.preventDefault(); saveAnno().then(() => toast('已保存')); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z'){ e.preventDefault(); undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's'){ e.preventDefault(); saveAnno().then(() => toast('已保存')); return; }
   if (e.key === 'Escape'){ S.sel = null; render(); renderLists(); renderSel(); return; }
   if (e.key === 'Delete' || e.key === 'Backspace'){
     if (S.sel){ e.preventDefault(); delItem(S.sel.key, S.sel.idx); }

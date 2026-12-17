@@ -678,8 +678,9 @@ class BlackBox:
 # ROS 采样节点
 # ---------------------------------------------------------------------------
 class RosSampler:
-    def __init__(self, bridge_topic="/teleop_cmd_vel"):
+    def __init__(self, bridge_topic="/teleop_cmd_vel", workspace="."):
         self.available = False
+        self.workspace = workspace
         self.node = None
         self.last_error = ""
         self._lock = threading.Lock()
@@ -694,6 +695,8 @@ class RosSampler:
         self._amcl = None           # (x, y, yaw, wall_t)
         self._console = {}
         self._console_t = 0.0
+        self._trim = 0.0
+        self._trim_t = 0.0
         self._replay = {}
         self._replay_t = 0.0
         self._loc = {}
@@ -847,6 +850,24 @@ class RosSampler:
         except (OSError, ValueError):
             pass
 
+    def _read_trim(self):
+        now = time.time()
+        if now - self._trim_t < 1.0:
+            return self._trim
+        self._trim_t = now
+        p = os.path.join(self.workspace or ".", "steer_trim.json")
+        if MM is not None:
+            cfg, _ = MM.load_steer_center(p)
+            self._trim = float(cfg["deg"])
+        else:
+            try:
+                with open(p, "r", encoding="utf-8") as fh:
+                    d = json.load(fh)
+                self._trim = _as_float(d.get("deg"), 0.0)
+            except (OSError, ValueError):
+                pass
+        return self._trim
+
     def values(self, data_dir=""):
         self._read_loc()
         now = time.time()
@@ -888,15 +909,27 @@ class RosSampler:
         if tel:
             out.update(tel_lin=tel[0], tel_ang=tel[1], tel_age=now - tel[2])
         # 指令来源
+        if now - console_t < 2.0 and console.get("steer_trim") is not None:
+            trim = _as_float(console.get("steer_trim"), 0.0)
+        else:
+            trim = self._read_trim()
         replay_running = bool(replay.get("running")) and now - replay_t < 2.0
         if (not replay_running and now - console_t < 2.0
                 and bool((console.get("replay") or {}).get("running"))):
             replay = dict(console.get("replay") or {})
             replay_running = True
+        tel_neutral = False
+        if tel:
+            tel_neutral = (
+                abs(tel[0] - 1500.0) <= 1.0
+                and (
+                    abs(tel[1] - (90.0 + trim)) <= 1.0
+                    or (abs(trim) <= 1.0 and abs(tel[1] - 90.0) <= 1.0)
+                )
+            )
         if replay_running:
             out["source"] = "replay"
-        elif tel and now - tel[2] < 0.5 and (
-                abs(tel[0] - 1500.0) > 1.0 or abs(tel[1] - 90.0) > 1.0):
+        elif tel and now - tel[2] < 0.5 and not tel_neutral:
             out["source"] = "teleop"
         elif cmd and now - cmd[2] < 0.5 and (
                 abs(cmd[0]) > 0.01 or abs(cmd[1]) > 0.01):
@@ -1139,7 +1172,7 @@ def main():
         max_total_bytes=int(args.max_total_mb * 1024 * 1024),
         max_files=args.max_files,
         low_disk_bytes=int(args.low_disk_mb * 1024 * 1024))
-    sampler = RosSampler()
+    sampler = RosSampler(workspace=ws)
     if not args.no_ros:
         sampler.start()
     else:

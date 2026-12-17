@@ -22,6 +22,7 @@ import argparse
 import collections
 import json
 import math
+import os
 import time
 
 import rclpy
@@ -34,8 +35,59 @@ from sensor_msgs.msg import Imu, LaserScan
 from std_msgs.msg import String
 import tf2_ros
 
-from ackermann import (Route, follow_step, load_params, load_route_csv,
-                       wrap)
+from ackermann import (Route, asymmetric_steer_limits, clamp, follow_step,
+                       load_params, load_route_csv, wrap)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _read_neutral_pwm(explicit=None):
+    cands = [explicit] if explicit else []
+    cands += [
+        os.path.join(HERE, "steer_trim.json"),
+        os.path.normpath(os.path.join(HERE, "..", "steer_trim.json")),
+        os.path.expanduser("~/racecar/steer_trim.json"),
+    ]
+    for p in cands:
+        if not p or not os.path.isfile(p):
+            continue
+        try:
+            with open(p, "r", encoding="utf-8") as fh:
+                d = json.load(fh)
+            if isinstance(d, dict):
+                if d.get("neutral_servo_pwm") is not None:
+                    u0 = float(d["neutral_servo_pwm"])
+                    if math.isfinite(u0):
+                        return max(1334.0, min(1666.0, u0))
+                if d.get("deg") is not None:
+                    deg = float(d["deg"])
+                    if math.isfinite(deg) and abs(deg) <= 15.0:
+                        return max(1334.0, min(1666.0, float(round(1500.0 - deg * 2000.0 / 180.0))))
+        except Exception:  # noqa: BLE001
+            pass
+    return 1500.0
+
+
+def _read_driver_scale(explicit=None):
+    if explicit is not None and math.isfinite(float(explicit)) and float(explicit) > 0:
+        return float(explicit)
+    cands = [
+        os.path.join(HERE, "src", "racecar", "config", "tuning.json"),
+        os.path.normpath(os.path.join(HERE, "..", "config", "tuning.json")),
+        os.path.expanduser("~/racecar/src/racecar/config/tuning.json"),
+    ]
+    for p in cands:
+        if not p or not os.path.isfile(p):
+            continue
+        try:
+            with open(p, "r", encoding="utf-8") as fh:
+                d = json.load(fh)
+            sc = float(d.get("navigation_steering_scale", 0))
+            if math.isfinite(sc) and sc > 0:
+                return sc
+        except Exception:  # noqa: BLE001
+            pass
+    return 280.0
 
 
 def yaw_of(q):
@@ -59,6 +111,16 @@ class WaypointFollower(Node):
         }
         self.p = load_params(args.params, {k: v for k, v in over.items()
                                            if v is not None})
+        self.neutral_servo_pwm = _read_neutral_pwm(getattr(args, "trim_file", None))
+        self.driver_scale = _read_driver_scale(getattr(args, "driver_scale", None))
+        self.steer_cmd_pos, self.steer_cmd_neg = asymmetric_steer_limits(
+            self.p["steer_cmd_max"],
+            neutral_servo_pwm=self.neutral_servo_pwm,
+            driver_scale=self.driver_scale,
+            steer_sign=self.p.get("steer_sign", 1),
+        )
+        self.p["steer_cmd_max_pos"] = self.steer_cmd_pos
+        self.p["steer_cmd_max_neg"] = self.steer_cmd_neg
         self.total = self.route.total
         self.v_cruise = min(float(self.p["v_cruise"]), float(self.p["v_max"]))
         self.v_max = float(self.p["v_max"])
@@ -182,10 +244,12 @@ class WaypointFollower(Node):
         self.write_status()
         self.get_logger().info(
             "阿克曼循迹启动：%d 点 %.2f m · 巡航 %.2f · 上限 %.2f · "
-            "K %.3f · κmax %.3f (R=%.2f) · 前视 %s · 保护 %.2f m/±%d°%s"
+            "K %.3f · κmax %.3f (R=%.2f) · 舵量限幅 [-%.2f,+%.2f] (u0=%.0f/scale=%.0f) · 前视 %s · 保护 %.2f m/±%d°%s"
             % (self.route.n, self.total, self.v_cruise, self.v_max,
                self.p["curvature_per_cmd"], self.kappa_max,
                1.0 / max(self.kappa_max, 1e-6),
+               self.steer_cmd_neg, self.steer_cmd_pos,
+               self.neutral_servo_pwm, self.driver_scale,
                ("%.2f" % args.look) if args.look else "auto",
                self.guard_dist, args.guard_deg,
                "  [DRY]" if self.dry else ""))
@@ -229,6 +293,12 @@ class WaypointFollower(Node):
                     "msgs": int(self.imu_msgs),
                     "jumps": int(self.imu_jumps),
                     "bias": round(self.gyro_bias, 5)}
+        d["steer_limits"] = {
+            "neutral_servo_pwm": round(self.neutral_servo_pwm, 1),
+            "driver_scale": round(self.driver_scale, 1),
+            "pos_max": round(self.steer_cmd_pos, 3),
+            "neg_max": round(self.steer_cmd_neg, 3),
+        }
         return d
 
     def write_status(self, state=None):
@@ -293,9 +363,9 @@ class WaypointFollower(Node):
             return
         t = Twist()
         t.linear.x = float(v)
-        # 这台车的 angular.z 是归一化转向指令（servo_pwm=1500+z*1300），
-        # 不是 yaw rate；变量名故意叫 steer。
-        t.angular.z = float(steer)
+        # 这台车的 angular.z 是归一化转向指令（servo_pwm=neutral+z*scale），
+        # 不是 yaw rate；变量名故意叫 steer。最后一道非对称机械保护夹紧。
+        t.angular.z = clamp(float(steer), -self.steer_cmd_neg, self.steer_cmd_pos)
         self.pub.publish(t)
 
     def update_speed(self):
@@ -741,6 +811,10 @@ def main():
     ap.add_argument("--max-time", type=float, default=300.0)
     ap.add_argument("--log-csv", default="")
     ap.add_argument("--status-file", default="/tmp/follow_status.json")
+    ap.add_argument("--trim-file", default=None,
+                    help="steer_trim.json 路径（用于计算非对称机械限幅）")
+    ap.add_argument("--driver-scale", type=float, default=None,
+                    help="驱动 navigation_steering_scale（默认读 tuning.json 或 280）")
     ap.add_argument("--dry", action="store_true")
     a, _ = ap.parse_known_args()
 

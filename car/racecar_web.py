@@ -161,12 +161,12 @@ def _steer_limits_file():
 
 
 def load_steer_limits():
-    """启动时读 steer_limits.json；没有文件就保持默认 36/36。"""
+    """启动时读 steer_limits.json；没有文件就保持默认 26/26。"""
     try:
         with open(_steer_limits_file(), "r", encoding="utf-8") as f:
             d = json.load(f)
-        left = max(5.0, min(45.0, float(d.get("left", 26.0))))
-        right = max(5.0, min(45.0, float(d.get("right", 26.0))))
+        left = max(5.0, min(36.0, float(d.get("left", 26.0))))
+        right = max(5.0, min(36.0, float(d.get("right", 26.0))))
     except Exception:  # noqa: BLE001
         return
     with STEER_LIMITS["lock"]:
@@ -183,10 +183,13 @@ def steer_limits():
 
 
 def set_steer_limits(left=None, right=None):
-    """改左 / 右单边上限并落盘。非法值保持原值。"""
+    """改左 / 右单边上限并落盘（相对上限最高 36°）。非法值保持原值。"""
     def pick(v, cur):
         try:
-            return max(5.0, min(45.0, float(v)))
+            fv = float(v)
+            if isinstance(v, bool) or not math.isfinite(fv):
+                return cur
+            return max(5.0, min(36.0, fv))
         except (TypeError, ValueError):
             return cur
 
@@ -207,11 +210,27 @@ def set_steer_limits(left=None, right=None):
     return {**out, "saved": True}
 
 
-def steer_ang_range():
-    """当前允许的舵机绝对角度（已和机械量程 54..126 取交集）。"""
+def steer_ang_range(trim=0.0):
+    """当前允许的舵机绝对角度（以 90+trim 为中心展开，受 54..126 与相对 <=36° 双重保护）。"""
     with STEER_LIMITS["lock"]:
-        lo = max(54.0, 90.0 - STEER_LIMITS["left"])
-        hi = min(126.0, 90.0 + STEER_LIMITS["right"])
+        left = STEER_LIMITS["left"]
+        right = STEER_LIMITS["right"]
+    if MM is not None:
+        return MM.steering_bounds(trim, left, right)
+    try:
+        t = float(trim)
+        if not math.isfinite(t):
+            t = 0.0
+    except (TypeError, ValueError):
+        t = 0.0
+    lval = max(5.0, min(36.0, float(left)))
+    rval = max(5.0, min(36.0, float(right)))
+    center = 90.0 + t
+    lo = max(54.0, center - lval)
+    hi = min(126.0, center + rval)
+    if lo > hi:
+        c = max(54.0, min(126.0, center))
+        return c, c
     return lo, hi
 
 
@@ -667,6 +686,68 @@ def switch_watchdog(interval=1.0):
         time.sleep(interval)
 
 
+# ---- 统一中位补偿（steer_trim.json）：遥控/回放 + 驱动 neutral_servo_pwm 单源真相 ----
+def steer_center_file():
+    return os.path.join(CONFIG.get("workspace", "."), "steer_trim.json")
+
+
+def read_steer_center_from_disk():
+    p = steer_center_file()
+    if MM is not None:
+        return MM.load_steer_center(p)
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        deg = max(-15.0, min(15.0, float(raw.get("deg", 0.0))))
+    except Exception:  # noqa: BLE001
+        deg = 0.0
+    u0 = int(round(1500.0 - deg * 2000.0 / 180.0))
+    return ({
+        "version": 2, "neutral_servo_pwm": u0, "offset_pwm": u0 - 1500,
+        "deg": round((1500 - u0) * 0.09, 3),
+        "neutral_servo_pwm_type": "unknown", "tier": "normal", "updated_at": "",
+    }, None)
+
+
+def steer_center_snapshot(b=None):
+    """返回完整中位补偿与双侧机械包络快照（兼容真实 RosBridge 与测试 FakeBridge）。"""
+    if b is not None and hasattr(b, "steer_center_status"):
+        return b.steer_center_status()
+    cfg, err = read_steer_center_from_disk()
+    if b is not None and hasattr(b, "steer_trim"):
+        try:
+            bt = float(getattr(b, "steer_trim", 0.0))
+            if math.isfinite(bt) and abs(bt - float(cfg["deg"])) > 0.05 and MM is not None:
+                cfg = MM.parse_steer_center_update(
+                    deg=max(-MM.TRIM_MAX_DEG, min(MM.TRIM_MAX_DEG, bt)), cur=cfg)
+        except Exception:  # noqa: BLE001
+            pass
+    u0 = int(cfg["neutral_servo_pwm"])
+    deg = float(cfg["deg"])
+    lo, hi = steer_ang_range(deg)
+    center_ang = 90.0 + deg
+    if MM is not None:
+        l_cap, r_cap = MM.servo_pwm_caps(u0)
+    else:
+        l_cap = max(0.0, min(400.0, 1900.0 - u0))
+        r_cap = max(0.0, min(400.0, u0 - 1100.0))
+    return {
+        **cfg,
+        "error": err,
+        "config_version": 1,
+        "ang_min": round(lo, 2),
+        "ang_max": round(hi, 2),
+        "center_ang": round(center_ang, 2),
+        "effective_left_deg": round(max(0.0, center_ang - lo), 2),
+        "effective_right_deg": round(max(0.0, hi - center_ang), 2),
+        "nav_headroom_left_pwm": round(l_cap, 1),
+        "nav_headroom_right_pwm": round(r_cap, 1),
+        "driver_probe": None,
+        "driver_verified": False,
+        "restart_needed": (u0 != 1500),
+    }
+
+
 # ---- Nav2 单边转向补偿（只作用于 /cmd_vel -> /car_cmd_vel 的 relay） ----
 def nav_comp_file():
     return os.path.join(CONFIG.get("workspace", "."), "nav_steer_comp.json")
@@ -691,6 +772,8 @@ def read_tuning_meta():
 def read_nav_comp():
     """Web / 状态栏用的转向补偿快照。"""
     scale, preset, label = read_tuning_meta()
+    sc = steer_center_snapshot(BRIDGE)
+    neutral_pwm = int(sc["neutral_servo_pwm"])
     out = {
         "available": NSC is not None,
         "error": (NSC_ERROR if NSC is None else None),
@@ -698,27 +781,44 @@ def read_nav_comp():
         "scale": scale,
         "preset": preset,
         "preset_label": label,
+        "neutral_pwm": neutral_pwm,
         "relay_running": proc_running("relay.py"),
         "config": None,
         "effective": None,
+        "double_comp_conflict": False,
     }
     if NSC is None:
         return out
     cfg, err = NSC.load_config(nav_comp_file())
     out["config"] = cfg
     out["error"] = err
+    conflict = (neutral_pwm != 1500 and abs(float(cfg.get("center_offset_pwm", 0.0))) > 1e-6)
+    out["double_comp_conflict"] = conflict
     if scale and scale > 0:
         cfg_on = dict(cfg)
         cfg_on["enabled"] = True   # 预览按“启用后”算，和卡片一致
 
         def pwm(z):
-            return round(1500.0 + NSC.apply(z, scale, cfg_on) * scale, 1)
+            try:
+                val = NSC.apply(z, scale, cfg_on, neutral_pwm=neutral_pwm)
+            except TypeError:
+                val = NSC.apply(z, scale, cfg_on)
+            return round(neutral_pwm + val * scale, 1)
+
+        if MM is not None:
+            l_cap, r_cap = MM.servo_pwm_caps(neutral_pwm, cfg["left_max_pwm"], cfg["right_max_pwm"])
+        else:
+            l_cap = max(0.0, min(cfg["left_max_pwm"], 400.0, 1900.0 - neutral_pwm))
+            r_cap = max(0.0, min(cfg["right_max_pwm"], 400.0, neutral_pwm - 1100.0))
         out["effective"] = {
+            "neutral_pwm": neutral_pwm,
             "z_pos_pwm": pwm(1.0),
             "z_neg_pwm": pwm(-1.0),
-            "left_pwm_max": round(1500.0 + cfg["left_max_pwm"], 1),
-            "right_pwm_min": round(1500.0 - cfg["right_max_pwm"], 1),
-            "note": "按 enabled=true 预览",
+            "left_pwm_max": round(neutral_pwm + l_cap, 1),
+            "right_pwm_min": round(neutral_pwm - r_cap, 1),
+            "left_cap_pwm": round(l_cap, 1),
+            "right_cap_pwm": round(r_cap, 1),
+            "note": "按 enabled=true 预览（已计入中位 %d 与机械硬限）" % neutral_pwm,
         }
     return out
 
@@ -729,13 +829,12 @@ def _wrap180(x):
 
 
 def clamp_teleop(lin, ang):
-    """把遥控原始值夹进底盘/舵机安全范围。
+    """把遥控原始值夹进逻辑输入安全范围（不随 trim 平移，保留 90° 为零转输入语义）。
 
     驱动限幅 [500,2500] 是电调的，不是舵机的；实测舵机机械量程
-    PWM 1089–1911 → 角度 53–127°。所以这里夹到 1330–1680 / 54–126。
-    再叠加「左 / 右舵上限」（默认 36/36，等价于 54..126）。
+    PWM 1089–1911 → 角度 53–127°。这里保持未叠加 trim 的逻辑输入包络。
     """
-    lo, hi = steer_ang_range()
+    lo, hi = steer_ang_range(0.0)
     if MM is not None:
         return MM.clamp_lin_ang(lin, ang, lo, hi)
     try:
@@ -750,8 +849,8 @@ def clamp_teleop(lin, ang):
 
 
 def clamp_publish(lin, ang, trim=0.0):
-    """发布前的最后一道夹紧（trim 和左右上限都要算进去）。"""
-    lo, hi = steer_ang_range()
+    """发布前的最后一道夹紧（以 90+trim 为中心展开左右上限，并守住绝对 54..126）。"""
+    lo, hi = steer_ang_range(trim)
     if MM is not None:
         return MM.clamp_command(lin, ang, trim, lo, hi)
     try:
@@ -1436,9 +1535,18 @@ class RosBridge:
         self.guard_dist = 0.8
         self.guard_angle = 35.0
         self.guard_min_points = 2      # 扇区内至少这么多"近距离回波"才算真障碍（抗单点噪声）
-        # 舵机中位微调（单位：度）：出厂/机械中位未必正，前进跑偏时用它找回来。
-        # 只影响"发出去的舵机角度"，不影响中值判定（所以不会把停车判成运动）。
-        self.steer_trim = self._load_trim()
+        # 舵机中位补偿（单源真相：steer_trim.json，neutral_servo_pwm + trim_deg）。
+        # 只影响"发出去的舵机角度"，不影响逻辑输入中值判定；驱动同步由 fix-launch 注入。
+        self._steer_center_err = None
+        self._steer_center_ver = 1
+        self._steer_saved_at = 0.0
+        self._driver_probe = None
+        self._steer_center = self._load_steer_center()
+        self.steer_trim = float(self._steer_center["deg"])
+        self._preview_until = 0.0
+        self._preview_ang = 90.0
+        self._preview_pwm = 1500
+        self._last_motor_move = 0.0
         # 雷达朝向（0°/90°/180°/270°）：雷达 0° 对应车的哪个方向。
         # 实测发现"前进却按车尾判断"就是雷达装反（0°=车尾）→ 设 180° 即可。
         self.guard_yaw_offset = self._load_yaw()
@@ -1715,6 +1823,7 @@ class RosBridge:
         """手动刹车：立刻给一段反向点动（不管车速门槛）。"""
         now = time.monotonic()
         with self._lock:
+            self._preview_until = 0.0
             self._brake_until = now + (self.brake_sec if sec is None else sec)
             if pwm is not None:
                 self.brake_pwm = max(0.0, min(400.0, float(pwm)))
@@ -1735,6 +1844,7 @@ class RosBridge:
         return {
             "active": bool(self._m_on),
             "trim": self.steer_trim,
+            "steer_center": self.steer_center_status(),
             "imu_yaw": (round(yaw, 2) if yaw is not None else None),
             "imu_age": age,
             "count": len(DRIFT_SAMPLES),
@@ -2000,31 +2110,158 @@ class RosBridge:
         """车体角度 -> 雷达角度（叠加朝向偏移）。"""
         return (float(car_deg) + float(self.guard_yaw_offset)) % 360.0
 
-    # ---- 舵机中位微调（前进跑偏时用来找回直线） ----
+    # ---- 统一舵机中位补偿（steer_trim.json：neutral_servo_pwm 为唯一权威值） ----
     def _trim_file(self):
         return os.path.join(CONFIG.get("workspace", "."), "steer_trim.json")
 
+    def _load_steer_center(self):
+        cfg, err = read_steer_center_from_disk()
+        with self._lock:
+            self._steer_center = dict(cfg)
+            self._steer_center_err = err
+            self.steer_trim = float(cfg["deg"])
+        return cfg
+
     def _load_trim(self):
-        try:
-            with open(self._trim_file(), "r", encoding="utf-8") as f:
-                return max(-15.0, min(15.0, float(json.load(f).get("deg", 0.0))))
-        except Exception:  # noqa: BLE001
-            return 0.0
+        return float(self._load_steer_center()["deg"])
+
+    def steer_center_status(self):
+        with self._lock:
+            cfg = dict(self._steer_center)
+            err = self._steer_center_err
+            ver = int(self._steer_center_ver)
+            saved_at = float(self._steer_saved_at)
+            probe = dict(self._driver_probe) if self._driver_probe else None
+        u0 = int(cfg["neutral_servo_pwm"])
+        deg = float(cfg["deg"])
+        lo, hi = steer_ang_range(deg)
+        center_ang = 90.0 + deg
+        if MM is not None:
+            l_cap, r_cap = MM.servo_pwm_caps(u0)
+        else:
+            l_cap = max(0.0, min(400.0, 1900.0 - u0))
+            r_cap = max(0.0, min(400.0, u0 - 1100.0))
+        restart_needed = False
+        if probe and probe.get("neutral_servo_pwm") is not None:
+            try:
+                restart_needed = int(round(float(probe["neutral_servo_pwm"]))) != u0
+            except (TypeError, ValueError):
+                restart_needed = (u0 != 1500)
+        else:
+            latest_start = 0.0
+            for k in ("car", "nav", "nav_one"):
+                p = PROCESSES.get(k)
+                if p is not None and p.running():
+                    latest_start = max(latest_start, float(getattr(p, "started_at", 0.0) or 0.0))
+            if saved_at > 0 and (latest_start <= 0 or saved_at > latest_start):
+                restart_needed = True
+            elif u0 != 1500 and (proc_running("racecar_driver_node") if self.available else False):
+                restart_needed = True
+        return {
+            **cfg,
+            "error": err,
+            "config_version": ver,
+            "ang_min": round(lo, 2),
+            "ang_max": round(hi, 2),
+            "center_ang": round(center_ang, 2),
+            "effective_left_deg": round(max(0.0, center_ang - lo), 2),
+            "effective_right_deg": round(max(0.0, hi - center_ang), 2),
+            "nav_headroom_left_pwm": round(l_cap, 1),
+            "nav_headroom_right_pwm": round(r_cap, 1),
+            "driver_probe": probe,
+            "driver_verified": bool(probe and probe.get("ok")),
+            "restart_needed": bool(restart_needed),
+        }
+
+    def set_steer_center(self, deg=None, *, pwm=None, offset_pwm=None, pwm_type=None):
+        with self._lock:
+            cur = dict(self._steer_center)
+        if MM is not None:
+            cand = MM.parse_steer_center_update(
+                pwm=pwm, offset_pwm=offset_pwm, deg=deg, pwm_type=pwm_type, cur=cur)
+            saved = MM.save_steer_center(self._trim_file(), cand)
+        else:
+            if deg is None or isinstance(deg, bool):
+                raise ValueError("缺少有效 deg")
+            dval = float(deg)
+            if not math.isfinite(dval) or abs(dval) > 15.0:
+                raise ValueError("deg 超出 ±15°")
+            u0 = max(1334, min(1666, int(round(1500.0 - dval * 2000.0 / 180.0))))
+            saved = {
+                "version": 2, "neutral_servo_pwm": u0, "offset_pwm": u0 - 1500,
+                "deg": round((1500 - u0) * 0.09, 3),
+                "neutral_servo_pwm_type": cur.get("neutral_servo_pwm_type", "unknown"),
+                "tier": "normal", "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            }
+            tmp = self._trim_file() + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(saved, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+            os.replace(tmp, self._trim_file())
+        with self._lock:
+            self._steer_center = dict(saved)
+            self._steer_center_err = None
+            self.steer_trim = float(saved["deg"])
+            self._steer_center_ver += 1
+            self._steer_saved_at = time.time()
+        print(
+            f"[trim] 舵机中位 -> PWM {saved['neutral_servo_pwm']} "
+            f"({saved['offset_pwm']:+d} µs / {saved['deg']:+.2f}°)",
+            flush=True,
+        )
+        return dict(saved)
 
     def set_trim(self, deg):
-        try:
-            deg = max(-15.0, min(15.0, float(deg)))
-        except (TypeError, ValueError):
-            return self.steer_trim
+        return float(self.set_steer_center(deg=deg)["deg"])
+
+    def start_steer_preview(self, pwm, sec=0.8):
+        """安全只打舵不走电机的中位标定预览（不修改持久化配置，不清安全锁）。"""
+        if not self.available:
+            raise RuntimeError("ROS 不可用")
+        if MM is not None:
+            u = MM._parse_strict_int(pwm, "pwm")
+            dur = MM._parse_strict_float(sec, "sec")
+        else:
+            if isinstance(pwm, bool):
+                raise ValueError("pwm 必须是整数")
+            u = int(pwm)
+            dur = float(sec)
+            if not math.isfinite(dur):
+                raise ValueError("sec 无效")
+        if not (1100 <= u <= 1900):
+            raise ValueError("预览 pwm 超出安全范围 1100..1900（当前 %d）" % u)
+        dur = max(0.2, min(2.0, dur))
+        ang = max(54.0, min(126.0, 90.0 + (1500 - u) * 0.09))
+        now = time.monotonic()
         with self._lock:
-            self.steer_trim = deg
-        try:
-            with open(self._trim_file(), "w", encoding="utf-8") as f:
-                json.dump({"deg": deg}, f)
-        except Exception as e:  # noqa: BLE001
-            print(f"[trim] 中位微调保存失败: {e}", flush=True)
-        print(f"[trim] 舵机中位微调 -> {deg:+.1f}°", flush=True)
-        return deg
+            if self.script_mode:
+                raise RuntimeError("正在回放动作，不能预览舵机")
+            if now < self._brake_until:
+                raise RuntimeError("正在主动刹车，请稍后预览")
+            if abs(self._lin - 1500.0) > 1.0:
+                raise RuntimeError("电机未回中，不能预览舵机")
+            if self._last_motor_move > 0.0 and now - self._last_motor_move < 0.5:
+                raise RuntimeError("车辆刚停稳，请等 0.5 s 再预览")
+            self._preview_pwm = u
+            self._preview_ang = ang
+            self._preview_until = now + dur
+        return {"pwm": u, "ang": round(ang, 2), "sec": round(dur, 2)}
+
+    def stop_steer_preview(self):
+        with self._lock:
+            was_active = self._preview_until > time.monotonic()
+            self._preview_until = 0.0
+            trim = self.steer_trim
+        if was_active and self.available and getattr(self, "pub", None) is not None:
+            try:
+                _lin, pub_ang = clamp_publish(1500.0, 90.0, trim)
+                m = self.Twist()
+                m.linear.x = 1500.0
+                m.angular.z = float(pub_ang)
+                self.pub.publish(m)
+            except Exception:  # noqa: BLE001
+                pass
+        return True
 
     # ---- 安装偏置（净距校准）：offsets.json ----
     def _off_file(self):
@@ -2159,6 +2396,15 @@ class RosBridge:
             cmd_lin, cmd_ang = self._lin, self._ang
             lin, ang = self._lin, self._ang
             start = self._move_start
+            if abs(lin - 1500.0) > 1.0 or now < self._brake_until or self.script_mode:
+                self._preview_until = 0.0
+            preview_active = (self._preview_until > 0.0 and now <= self._preview_until
+                              and not self.script_mode)
+            preview_expired = (self._preview_until > 0.0 and now > self._preview_until
+                               and not self.script_mode)
+            if preview_expired:
+                self._preview_until = 0.0
+            preview_ang = self._preview_ang
             # 解锁有效期到点：自动重新上锁并回中（比“一直关着”安全）。
             if (not self.safety and self._safety_until
                     and now >= self._safety_until):
@@ -2358,9 +2604,25 @@ class RosBridge:
                         "brake": now < self._brake_until,
                         "capped": self._capped})
 
+        # 舵机静态中位预览（优先且只在电机=1500、非回放、非刹车时直接发候选角，不叠旧 trim）
+        if (preview_active and not self.script_mode and now >= self._brake_until
+                and abs(lin - 1500.0) <= 1.0):
+            m = self.Twist()
+            m.linear.x = 1500.0
+            m.angular.z = float(max(54.0, min(126.0, preview_ang)))
+            self.pub.publish(m)
+        elif preview_expired and abs(lin - 1500.0) <= 1.0 and now >= self._brake_until:
+            _plin, pang = clamp_publish(1500.0, 90.0, self.steer_trim)
+            m = self.Twist()
+            m.linear.x = 1500.0
+            m.angular.z = float(pang)
+            self.pub.publish(m)
         # 空闲时不要一直发中值去覆盖 /car_cmd_vel（循迹/导航）。
-        if now <= self._pub_until:
+        elif now <= self._pub_until:
             pub_lin, pub_ang = clamp_publish(lin, ang, self.steer_trim)
+            if abs(pub_lin - 1500.0) > 1.0:
+                with self._lock:
+                    self._last_motor_move = now
             m = self.Twist()
             m.linear.x = float(pub_lin)
             m.angular.z = float(pub_ang)
@@ -2388,7 +2650,8 @@ class RosBridge:
         motor_neutral = abs(float(lin) - 1500.0) <= 1.0
         now = time.monotonic()
         with self._lock:
-            # 手动指令 = 人接管：让正在跑的回放 token 立即失效
+            # 手动指令 = 人接管：让正在跑的回放 token 与预览立即失效
+            self._preview_until = 0.0
             self._script_token += 1
             self.script_mode = False
             # 有人操作：从这一刻起持续发；松开后再补 0.35 s 中值，让底盘确实停住。
@@ -2432,6 +2695,7 @@ class RosBridge:
         """
         now = time.monotonic()
         with self._lock:
+            self._preview_until = 0.0
             self._script_token += 1
             self.script_mode = False
             self._lin, self._ang = 1500.0, 90.0
@@ -2452,6 +2716,7 @@ class RosBridge:
         """到期/恢复默认时强制回锁并回中：和 _tick 里的到期处理一致。"""
         now = time.monotonic()
         with self._lock:
+            self._preview_until = 0.0
             self.safety = True
             self._safety_until = 0.0
             self._safety_off_t = 0.0
@@ -2469,6 +2734,7 @@ class RosBridge:
         """回放开始：拿 token，并先给一段中位。"""
         now = time.monotonic()
         with self._lock:
+            self._preview_until = 0.0
             self._script_token += 1
             self.script_mode = True
             self._last_script_cmd = now
@@ -2623,6 +2889,14 @@ class RosBridge:
 
     def subscribers(self):
         try:
+            if hasattr(self.node, "get_subscriptions_info_by_topic"):
+                infos = self.node.get_subscriptions_info_by_topic(self.topic)
+                real = [
+                    i for i in infos
+                    if getattr(i, "node_name", "") not in (
+                        "racecar_replayd", "racecar_blackboxd")
+                ]
+                return len(real)
             return self.node.count_subscribers(self.topic)
         except Exception:  # noqa: BLE001
             return 0
@@ -4371,6 +4645,7 @@ class ReplayProxy:
     def _config_snapshot(self):
         b = self.bridge
         lim = steer_limits()
+        sc = steer_center_snapshot(b)
         return {
             "guard": {
                 "on": bool(getattr(b, "guard", True)),
@@ -4388,9 +4663,10 @@ class ReplayProxy:
                 "min_cmd": float(getattr(b, "brake_min_cmd", 100.0)),
             },
             "steer": {
-                "trim": float(getattr(b, "steer_trim", 0.0)),
-                "left_limit": float(lim.get("left", 26.0)),
-                "right_limit": float(lim.get("right", 26.0)),
+                "trim": float(sc["deg"]),
+                "neutral_servo_pwm": int(sc["neutral_servo_pwm"]),
+                "left_limit": float(min(36.0, lim.get("left", 26.0))),
+                "right_limit": float(min(36.0, lim.get("right", 26.0))),
             },
         }
 
@@ -4409,7 +4685,9 @@ class ReplayProxy:
               name="", forced=False, drop_jitter=True):
         if self.running():
             raise RuntimeError("已经在回放")
-        # 1) 网页先闭嘴：发一次中位，停止网页侧发布
+        # 1) 先同步最新中位与左右上限到 replayd，再让网页侧闭嘴
+        cfg = self._config_snapshot()
+        self.set_config(cfg)
         try:
             self.bridge.quiet()
         except Exception:  # noqa: BLE001
@@ -4427,7 +4705,7 @@ class ReplayProxy:
             "beat_timeout": float(beat_timeout or 0.0),
             "forced": bool(forced),
             "manual_quiet_sec": 0.30,
-            "config": self._config_snapshot(),
+            "config": cfg,
         }
         out = self.daemon.post("/start", payload, timeout=4.0)
         out.pop("ok", None)
@@ -5882,7 +6160,16 @@ def drift_fit():
         base["msg"] = ("微调几乎不影响偏航速率 —— 更像机械问题"
                        "（左右轮不对称/后轴不正），改舵机中位救不回来")
         return base
-    base["suggest"] = round(max(-8.0, min(8.0, -k0 / s)), 2)
+    max_deg = (MM.TRIM_MAX_PWM * 0.09) if MM is not None else 14.94
+    raw_sug = -k0 / s
+    if not math.isfinite(raw_sug):
+        return base
+    sug = round(max(-max_deg, min(max_deg, raw_sug)), 2)
+    sug_pwm = (max(1334, min(1666, MM.trim_deg_to_pwm(sug)))
+               if MM is not None else int(round(1500.0 - sug * 2000.0 / 180.0)))
+    base["suggest"] = sug
+    base["suggest_pwm"] = sug_pwm
+    base["suggest_offset_pwm"] = sug_pwm - 1500
     return base
 
 
@@ -6759,17 +7046,18 @@ def make_handler(camera, bridge):
         def _gate(self, moving, what="动作"):
             """会让车动的指令：来自本机(127.0.0.1 = ssh 进来的助手)且未获授权 → 拒绝。"""
             if not moving:
-                return None
+                return False
             host = self.client_address[0]
             if host not in ("127.0.0.1", "::1"):
-                return None              # 人在浏览器/遥控页上，放行
+                return False              # 人在浏览器/遥控页上，放行
             if remote_allowed():
-                return None
+                return False
             print(f"[remote] 拒绝远程{what}（来自 {host}，未授权）", flush=True)
-            return self._json(
+            self._json(
                 {"ok": False, "remote_blocked": True,
                  "msg": "远程动作未授权：请在「设置 → 安全」打开「允许远程动作」再让我动"
                         "（只有你在浏览器上能开，且会自动失效）"}, 403)
+            return True
 
         def _q(self):
             if "?" not in self.path:
@@ -7061,7 +7349,8 @@ def make_handler(camera, bridge):
                 "lock": (bridge.lock_state() if bridge and bridge.available else None),
                 "steer_limits": steer_limits(),
                 "nav_steer_comp": cached("nav_steer_comp", 1.0, read_nav_comp),
-                "steer_trim": (bridge.steer_trim if bridge and bridge.available else 0.0),
+                "steer_center": steer_center_snapshot(bridge),
+                "steer_trim": (bridge.steer_trim if bridge and bridge.available else steer_center_snapshot(bridge)["deg"]),
                 "guard_yaw": (bridge.guard_yaw_offset if bridge and bridge.available else 0.0),
                 "near": (NEARFIELD.status() if NEARFIELD is not None else None),
                 "guard_recent": [{**g, "age": round(time.time() - g["t"], 1)}
@@ -7366,12 +7655,18 @@ def make_handler(camera, bridge):
                 except Exception as exc:  # noqa: BLE001
                     return self._json({"ok": False, "msg": "读取差异失败：%s" % exc}, 500)
             if path == "/api/trim":
+                sc = steer_center_snapshot(bridge)
                 return self._json({"ok": True,
-                                   "steer_trim": bridge.steer_trim if bridge else 0.0})
+                                   "steer_trim": sc["deg"],
+                                   "steer_center": sc})
             if path == "/api/steer_limits":
-                lo, hi = steer_ang_range()
+                sc = steer_center_snapshot(bridge)
+                lo, hi = steer_ang_range(sc["deg"])
                 return self._json({"ok": True, "limits": steer_limits(),
-                                   "ang_min": lo, "ang_max": hi})
+                                   "ang_min": lo, "ang_max": hi,
+                                   "center_ang": sc["center_ang"],
+                                   "effective_left_deg": sc["effective_left_deg"],
+                                   "effective_right_deg": sc["effective_right_deg"]})
             if path == "/api/nav_steer_comp":
                 return self._json({"ok": True, **read_nav_comp()})
             if path == "/api/offsets":
@@ -8305,6 +8600,22 @@ def make_handler(camera, bridge):
                     return self._json(
                         {"ok": False,
                          "msg": "目标点在地图上不是可通行区域（墙里/未知区）"}, 409)
+                sc = steer_center_snapshot(bridge)
+                probe = sc.get("driver_probe") or {}
+                live_scale = probe.get("navigation_steering_scale")
+                cfg_scale, _p, _l = read_tuning_meta()
+                if live_scale and cfg_scale and cfg_scale > 0:
+                    if abs(float(live_scale) - float(cfg_scale)) / float(cfg_scale) > 0.10:
+                        return self._json(
+                            {"ok": False,
+                             "msg": "驱动实际转向增益与 tuning.json 不一致（%.0f vs %.0f），请先重启底盘/Nav2"
+                                    % (float(live_scale), float(cfg_scale))}, 409)
+                if abs(int(sc.get("offset_pwm") or 0)) > 111 and q.get("confirm_extended") != "1":
+                    return self._json(
+                        {"ok": False, "extended_trim": True,
+                         "msg": "当前中位补偿 %+d µs 已超过 ±111 µs（有效转弯半径缩减），"
+                                "请先完成路线复核或带 confirm_extended=1 确认发车"
+                                % int(sc.get("offset_pwm") or 0)}, 409)
                 ok, msg = bridge.send_nav_goal(x, y, yaw)
                 print("[nav] 网页目标 (%.2f, %.2f, %.0f°): %s"
                       % (x, y, math.degrees(yaw), msg), flush=True)
@@ -8755,29 +9066,120 @@ def make_handler(camera, bridge):
                     return self._json({"ok": True, "guard_yaw": val})
                 return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
             if path == "/api/trim":
-                deg = self._q().get("deg", "0")
-                if bridge and bridge.available:
-                    # 改 trim 会立刻改变正在回放的舵角，算人为干预
-                    if REPLAY is not None:
-                        try:
-                            if REPLAY.running():
-                                REPLAY.abort("改直行微调", takeover=False)
-                        except Exception:  # noqa: BLE001
-                            pass
-                    return self._json({"ok": True, "steer_trim": bridge.set_trim(deg)})
-                return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+                q = self._q()
+                pwm = q.get("pwm") if "pwm" in q else None
+                off_pwm = q.get("offset_pwm") if "offset_pwm" in q else None
+                deg = q.get("deg") if "deg" in q else None
+                ptype = q.get("pwm_type") if "pwm_type" in q else None
+                try:
+                    if bridge and hasattr(bridge, "set_steer_center"):
+                        saved = bridge.set_steer_center(
+                            deg=deg, pwm=pwm, offset_pwm=off_pwm, pwm_type=ptype)
+                    elif MM is not None:
+                        cur, _ = read_steer_center_from_disk()
+                        cand = MM.parse_steer_center_update(
+                            pwm=pwm, offset_pwm=off_pwm, deg=deg, pwm_type=ptype, cur=cur)
+                        saved = MM.save_steer_center(steer_center_file(), cand)
+                        if bridge is not None and hasattr(bridge, "set_trim"):
+                            bridge.set_trim(saved["deg"])
+                    else:
+                        raise ValueError("中位模块不可用")
+                except ValueError as exc:
+                    return self._json({"ok": False, "msg": str(exc)}, 400)
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": "保存失败：%s" % exc}, 500)
+                # 改 trim 会立刻改变正在回放的舵角，算人为干预；同时同步配置给空闲回放服务
+                if REPLAY is not None:
+                    try:
+                        if REPLAY.running():
+                            REPLAY.abort("改直行微调", takeover=False)
+                        if getattr(REPLAY, "is_daemon", False) and REPLAY.online:
+                            REPLAY.set_config()
+                    except Exception:  # noqa: BLE001
+                        pass
+                with _KV_LOCK:
+                    _KV_CACHE.pop("nav_steer_comp", None)
+                sc = steer_center_snapshot(bridge)
+                return self._json({"ok": True, "steer_trim": saved["deg"],
+                                   "steer_center": sc})
+            if path == "/api/trim/probe_driver":
+                if PRESETS is None or not hasattr(PRESETS, "probe_driver_params"):
+                    return self._json({"ok": False, "msg": "preset_apply.py 不可用"}, 503)
+                try:
+                    res = PRESETS.probe_driver_params(CONFIG["workspace"], save=True)
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": "探查驱动失败：%s" % exc}, 500)
+                if bridge is not None and hasattr(bridge, "_driver_probe"):
+                    with bridge._lock:
+                        bridge._driver_probe = dict(res)
+                    if res.get("type") in ("integer", "double"):
+                        bridge._load_steer_center()
+                return self._json({**res, "steer_center": steer_center_snapshot(bridge)})
+            if path == "/api/steer/preview":
+                r = self._gate(True, "舵机中位预览")
+                if r:
+                    return r
+                if RACE.get("mode") or RACE.get("running"):
+                    return self._json({"ok": False, "msg": "比赛流程运行中，禁止预览"}, 409)
+                self._refresh_replay()
+                if REPLAY is not None and REPLAY.running():
+                    return self._json({"ok": False, "msg": "正在回放动作，禁止预览"}, 409)
+                if FOLLOW is not None and FOLLOW.running():
+                    return self._json({"ok": False, "msg": "正在循迹，禁止预览"}, 409)
+                if REC is not None and REC.running:
+                    return self._json({"ok": False, "msg": "正在录制，禁止预览"}, 409)
+                if bridge and hasattr(bridge, "nav_state") and bridge.nav_state().get("active"):
+                    return self._json({"ok": False, "msg": "单点导航执行中，禁止预览"}, 409)
+                if not (bridge and bridge.available):
+                    return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
+                if not hasattr(bridge, "start_steer_preview"):
+                    return self._json({"ok": False, "msg": "预览接口不可用"}, 503)
+                q = self._q()
+                vals = [k for k in ("pwm", "offset_pwm", "deg") if k in q]
+                if len(vals) != 1:
+                    return self._json({"ok": False, "msg": "请传 pwm / offset_pwm / deg 中的一个"}, 400)
+                try:
+                    if "pwm" in q:
+                        pwm_v = (MM._parse_strict_int(q["pwm"], "pwm")
+                                 if MM is not None else int(q["pwm"]))
+                    elif "offset_pwm" in q:
+                        off_v = (MM._parse_strict_int(q["offset_pwm"], "offset_pwm")
+                                 if MM is not None else int(q["offset_pwm"]))
+                        pwm_v = 1500 + off_v
+                    else:
+                        d_v = (MM._parse_strict_float(q["deg"], "deg")
+                               if MM is not None else float(q["deg"]))
+                        if abs(d_v) > 36.0:
+                            raise ValueError("deg 超出 ±36°")
+                        pwm_v = int(round(1500.0 - d_v * 2000.0 / 180.0))
+                    sec_v = (MM._parse_strict_float(q.get("sec", 0.8), "sec")
+                             if MM is not None else float(q.get("sec", 0.8)))
+                    out = bridge.start_steer_preview(pwm_v, sec=sec_v)
+                    return self._json({"ok": True, **out})
+                except ValueError as exc:
+                    return self._json({"ok": False, "msg": str(exc)}, 400)
+                except RuntimeError as exc:
+                    return self._json({"ok": False, "msg": str(exc)}, 409)
+            if path == "/api/steer/preview/stop":
+                if bridge and hasattr(bridge, "stop_steer_preview"):
+                    bridge.stop_steer_preview()
+                return self._json({"ok": True})
             if path == "/api/steer_limits":
                 q = self._q()
                 lim = set_steer_limits(q.get("left"), q.get("right"))
-                lo, hi = steer_ang_range()
+                sc = steer_center_snapshot(bridge)
+                lo, hi = steer_ang_range(sc["deg"])
                 if (REPLAY is not None and getattr(REPLAY, "is_daemon", False)
-                        and REPLAY.running()):
+                        and REPLAY.online):
                     try:
                         REPLAY.set_config()
                     except Exception:  # noqa: BLE001
                         pass
                 return self._json({"ok": True, "limits": lim,
-                                   "ang_min": lo, "ang_max": hi})
+                                   "ang_min": lo, "ang_max": hi,
+                                   "center_ang": sc["center_ang"],
+                                   "effective_left_deg": sc["effective_left_deg"],
+                                   "effective_right_deg": sc["effective_right_deg"]})
             if path == "/api/nav_steer_comp":
                 if NSC is None:
                     return self._json(
@@ -8797,7 +9199,15 @@ def make_handler(camera, bridge):
                     if qk in q:
                         raw[key] = q[qk]
                 try:
-                    cfg = NSC.save_config(nav_comp_file(), raw)
+                    norm = NSC.normalize(raw)
+                    neutral_pwm = int(steer_center_snapshot(bridge)["neutral_servo_pwm"])
+                    if neutral_pwm != 1500 and abs(float(norm.get("center_offset_pwm", 0.0))) > 1e-6:
+                        return self._json(
+                            {"ok": False,
+                             "msg": "已设置统一中位补偿（neutral_servo_pwm=%d），"
+                                    "Nav2 center_offset_pwm 必须为 0，避免双重补偿" % neutral_pwm},
+                            400)
+                    cfg = NSC.save_config(nav_comp_file(), norm)
                 except Exception as exc:  # noqa: BLE001
                     return self._json({"ok": False, "msg": "配置无效：%s" % exc}, 400)
                 with _KV_LOCK:
@@ -9085,6 +9495,8 @@ def make_handler(camera, bridge):
                     ang = float(q.get("ang", 90))
                 except ValueError:
                     return self._json({"ok": False, "msg": "参数错误"}, 400)
+                if not (math.isfinite(lin) and math.isfinite(ang)):
+                    return self._json({"ok": False, "msg": "参数不是有限数字"}, 400)
                 # 中值(停车)永远放行；会让车动的才过闸门
                 moving = not (abs(lin - 1500.0) <= 1.0 and abs(ang - 90.0) <= 1.0)
                 r = self._gate(moving, "遥控")
@@ -9359,12 +9771,17 @@ def console_payload():
     except Exception:  # noqa: BLE001
         nav = {}
     blocked = getattr(b, "_guard", None) if b is not None else None
+    sc = steer_center_snapshot(b)
     return {
         "t": round(time.time(), 2),
         "safety": bool(getattr(b, "safety", False)),
         "latched": bool(lock.get("latched")),
         "capped": bool(lock.get("capped")),
         "script_mode": bool(lock.get("script_mode")),
+        "steer_trim": sc["deg"],
+        "neutral_servo_pwm": sc["neutral_servo_pwm"],
+        "offset_pwm": sc["offset_pwm"],
+        "steer_config_version": sc["config_version"],
         "guard": {
             "on": bool(getattr(b, "guard", False)),
             "dist": getattr(b, "guard_dist", None),

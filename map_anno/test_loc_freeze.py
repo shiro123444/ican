@@ -54,6 +54,9 @@ class _Node:
     def create_publisher(self, *a, **k):
         return types.SimpleNamespace(publish=lambda *x: None)
 
+    def create_service(self, *a, **k):
+        return None
+
     def create_timer(self, *a, **k):
         return None
 
@@ -97,6 +100,8 @@ def _install_stubs():
     mod("rclpy.time", Time=type("Time", (), {"from_msg": staticmethod(lambda m: m)}))
     rclpy.node = node
     mod("tf2_ros", Buffer=_TF, TransformListener=_TF, TransformBroadcaster=_TF)
+    mod("std_srvs")
+    mod("std_srvs.srv", Trigger=object)
     mod("sensor_msgs")
     mod("sensor_msgs.msg", LaserScan=object)
     mod("geometry_msgs")
