@@ -48,5 +48,6 @@ AA | ESC_PWM_L | ESC_PWM_H | STEER_L | STEER_H | CHECKSUM | 55
 | `红绿灯识别调参速查.md` | YOLO 训推、HSV 调参、`/road_perception` 约定 |
 | `资料包内容地图.md` | 厂商资料包里有什么、该看哪个 |
 | `course/README.md` | 厂商课程 docx 抽文（操作教程、实验一~三十五、课程总纲）；目录按原资料包镜像，只抽文字 |
+| `vendor/muse_teacher_menu_v2_1/` | 企业发的 MUSE 五项菜单 v2.1 校准 demo：电调停止位/舵机直行中值校准、倒车遥控修正、安装与回滚脚本；说明见同目录 `MUSE_五项菜单说明.md` |
 | `厂商导航教程-单点导航复现.md` | 出厂 `nav_one + get.py + RViz 点目标` 教程：资料索引、与现状的差异、AMCL 存活门与复现计划 |
 | `厂商导航实验-原文摘录.md` | 实验三十一/三十二/二十七 docx 文字摘录 + `新车必看` 导航段逐字稿 |
