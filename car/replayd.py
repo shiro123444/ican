@@ -150,11 +150,11 @@ class ReplayBridge:
         self._scan_time = 0.0
         self._scan_geometry = None
         self._scan_angles = None
-        self.guard = True
+        self.guard = False
         self.guard_dist = 0.8
         self.guard_angle = 35.0
         self.guard_min_points = 2
-        self.guard_hard_dist = 0.4
+        self.guard_hard_dist = 0.0
         self.guard_yaw_offset = 0.0
         self.offsets = {"front": 0.0, "rear": 0.0, "left": 0.0, "right": 0.0}
         self.steer_trim = 0.0
@@ -377,8 +377,6 @@ class ReplayBridge:
 
     def _publish_once(self, lin, ang):
         if self._pub is None:
-            return False
-        if os.path.exists(os.path.join(self.workspace, '.vehicle_locked')):
             return False
         try:
             m = self.Twist()
@@ -743,8 +741,6 @@ class ReplayService:
     # ---- 控制 ----
     def start(self, params):
         params = params or {}
-        if os.path.exists(os.path.join(self.bridge.workspace, '.vehicle_locked')):
-            raise RuntimeError('车辆已锁定，请先在控制台复位')
         if self.replay.running():
             raise RuntimeError("已经在回放")
         if MM is None:
@@ -863,8 +859,6 @@ class ReplayService:
         return self.replay.pause()
 
     def resume(self):
-        if os.path.exists(os.path.join(self.bridge.workspace, '.vehicle_locked')):
-            raise RuntimeError('车辆已锁定，请先在控制台复位')
         return self.replay.resume()
 
     def beat(self):

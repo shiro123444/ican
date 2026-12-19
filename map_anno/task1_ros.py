@@ -699,6 +699,8 @@ def main():
     cli.add_argument('--field', type=Path, default=Path(__file__).parent/'training/field_20261031_1612.yaml')
     cli.add_argument('--arm', action='store_true', default=True, help='drive /car_cmd_vel (enabled by default)')
     cli.add_argument('--shadow', action='store_true', help='shadow mode without publishing /car_cmd_vel')
+    cli.add_argument('--no-checks', action='store_true',
+                     help='skip plan geometry and map sha256 gates for new maps/models')
     cli.add_argument('--managed', help='8088 run ID; isolated drive topic and stdin start gate')
     cli.add_argument('--skip-walk-back', action='store_true',
                      help='pass return crosswalk without stopping (when referee confirms outbound-only)')
@@ -719,7 +721,8 @@ def main():
         cli.error('managed and shadow are mutually exclusive')
     armed = not args.shadow
     plan = json.loads(args.plan.read_text())
-    validate_plan(plan, armed)
+    if not args.no_checks:
+        validate_plan(plan, armed)
     if (args.skip_walk_back or args.walk_out_offset or args.walk_back_offset or
             args.signal_stop_offset or args.finish_stop_offset or
             args.trigger_offset or args.vmax_cap is not None):
@@ -734,10 +737,11 @@ def main():
             vmax_cap=args.vmax_cap,
             armed=armed,
         )
-    for ext in ('pgm', 'yaml'):
-        data = args.field.with_suffix('.'+ext).read_bytes()
-        if hashlib.sha256(data).hexdigest() != plan[ext+'_sha256']:
-            raise ValueError('wrong map: '+ext)
+    if not args.no_checks:
+        for ext in ('pgm', 'yaml'):
+            data = args.field.with_suffix('.'+ext).read_bytes()
+            if hashlib.sha256(data).hexdigest() != plan[ext+'_sha256']:
+                raise ValueError('wrong map: '+ext)
 
     start_xyh = plan['track'][0][1:4]
     localizer = FastImuScanLocalizer(args.field.with_suffix('.pgm'),

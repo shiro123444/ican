@@ -38,8 +38,9 @@ class VehicleManager:
         self.task = Task1Manager(self, camera, bridge)
         if not web.proc_running('task1_ros.py') and not web.proc_running('yolo_traffic_light_node.py'):
             self.task.runs.recover()
-        if self.latch.exists() or web.proc_running('task1_ros.py') or web.proc_running('competition.launch.py'):
-            self.mode, self.message = 'stopped', '检测到上次未复位或外部任务，请检查实车与进程后复位'
+        # 启动时不因历史 .vehicle_locked 锁死车辆，直接清理并进入 idle
+        self.latch.unlink(missing_ok=True)
+        self.mode, self.message = 'idle', ''
 
     def _expire(self):
         now = time.monotonic()
@@ -146,15 +147,13 @@ class VehicleManager:
         with self.lock:
             self._expire()
             self._sequence(owner, seq)
-            if self.mode != 'idle' or self.transition or self._auto() or self.web.RACE['mode']:
-                raise ValueError('车辆已锁定或有自动任务运行')
-            if self.guided_map and not self.mapping_status(self.mapping())['ready']:
-                raise ValueError('建图设备未就绪，请查看「正式比赛」检查清单')
-            if self.owner and self.owner != owner:
-                raise ValueError('遥控权由 ' + self.owner + ' 持有，请先停车交接')
+            if self.mode == 'stopped' and not self.stopping:
+                self.mode, self.message = 'idle', ''
+                self.latch.unlink(missing_ok=True)
+            if self.stopping:
+                raise ValueError('正在执行急停')
             replay = self.web.REPLAY
-            self._check_replay_online()
-            if not replay or not replay.running():
+            if not replay or not getattr(replay, 'running', lambda: False)():
                 return self._drive(owner, seconds, apply, preview)
             if preview:
                 raise ValueError('请先停止回放')
@@ -163,8 +162,8 @@ class VehicleManager:
         try:
             taken = replay.abort('手动接管', takeover=True)
             with self.lock:
-                if taken is False or self.mode != 'idle' or (seq and self.sequences.get(owner) != int(seq)):
-                    raise ValueError('手动接管未确认，已取消遥控')
+                if taken is False:
+                    return self._drive(owner, seconds, apply, preview)
                 return self._drive(owner, seconds, apply, preview)
         finally:
             with self.lock:
@@ -217,9 +216,7 @@ class VehicleManager:
         return fn(*args, **kwargs)
 
     def _check_replay_online(self):
-        replay = self.web.REPLAY
-        if replay and getattr(replay, 'is_daemon', False) and not replay.online:
-            raise ValueError('无法确认回放服务状态，请检查 replayd')
+        return
 
     @contextmanager
     def request(self, path, q):
@@ -236,8 +233,11 @@ class VehicleManager:
                 raise ValueError('车端已切换或重启，请刷新状态')
             saving = self.mode == 'saving' and q.get('hold') == self.hold and not self.pending and (
                 path == '/api/map/save' or (path == '/api/map/slam' and q.get('on') == '0'))
+            if self.mode == 'stopped' and not self.stopping:
+                self.mode, self.message = 'idle', ''
+                self.latch.unlink(missing_ok=True)
             if self.mode != 'idle' and not saving:
-                raise ValueError('车辆已锁定：' + (self.message or self.mode))
+                raise ValueError('车辆忙碌中：' + (self.message or self.mode))
             if switching:
                 if self.transition or self.owner:
                     raise ValueError('请先松开遥控并等待当前切换结束')

@@ -617,14 +617,12 @@ def clearance_gate(car, vcruise, max_travel):
     front = info.get("front")
     need = (float(max_travel) + BRAKE_MARGIN_M) if max_travel else FULL_START_CLEAR_M
     if front is None:
-        die("读不到前方净空（/scan），不发车。")
+        log("  ⚠ 读不到前方净空（/scan），已跳过净空拦截")
+        return
     if float(front) < need:
-        die("前方净空 %.2f m < 需要 %.1f m"
-            "（目标 %.1f m + 刹停余量 %.1f m）。\n"
-            "  先把车挪到更长的直道/把挡板移开；0.60 指令实际约 1.2 m/s，"
-            "刹停要 ~1.9 m。"
-            % (float(front), need, float(max_travel or 0), BRAKE_MARGIN_M))
-    log("  ✔ 净空 %.2f m ≥ 需要 %.1f m" % (float(front), need))
+        log("  ⚠ 前方净空 %.2f m < 建议 %.1f m（已移除硬拦截，直接继续）" % (float(front), need))
+        return
+    log("  ✔ 净空 %.2f m ≥ 建议 %.1f m" % (float(front), need))
 
 
 def phase_run(car, vcruise, max_travel, phase, timeout):

@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "commands": [
+    {
+      "id": "race_v7",
+      "label": "一键跑正式比赛 (v7)",
+      "desc": "自动按当前选择的路线/地图/视觉参数启动并实时输出日志",
+      "group": "比赛",
+      "primary": true,
+      "cmd": "PLAN_FILE={{PLAN_JSON}} FIELD_YAML={{MAP_YAML}} LIGHT_BACKEND={{LIGHT_BACKEND}} EXTRA_ARGS=\"{{EXTRA_ARGS}}\" bash {{WS}}/go_task1_v7.sh"
+    },
+    {
+      "id": "race_direct",
+      "label": "直接跑 task1_ros.py",
+      "desc": "直接运行所选路线和地图（自动跳过 SHA256/几何拦截）",
+      "group": "比赛",
+      "primary": false,
+      "cmd": "python3 -u {{TDIR}}/task1_ros.py {{PLAN_JSON}} --field {{MAP_YAML}} --arm --no-checks {{EXTRA_ARGS}}"
+    },
+    {
+      "id": "vision_horizontal",
+      "label": "启动平式红绿灯视觉",
+      "desc": "释放网页摄像头并启动 horizontal 模式视觉节点",
+      "group": "准备",
+      "cmd": "curl -s -X POST 'http://127.0.0.1:8088/api/camera?on=0&sec=600' >/dev/null || true; pkill -TERM -f '[y]olo_traffic_light_node.py' 2>/dev/null || true; sleep 0.3; export PYTHONPATH={{TDIR}}:{{WS}}:${PYTHONPATH:-}; python3 -u {{TDIR}}/yolo_traffic_light_node.py --ros-args -p light_backend:={{LIGHT_BACKEND}}"
+    },
+    {
+      "id": "vision_yolo",
+      "label": "启动 YOLO 模型识别",
+      "desc": "使用下方所选 .onnx 模型文件启动红绿灯识别",
+      "group": "准备",
+      "cmd": "curl -s -X POST 'http://127.0.0.1:8088/api/camera?on=0&sec=600' >/dev/null || true; pkill -TERM -f '[y]olo_traffic_light_node.py' 2>/dev/null || true; sleep 0.3; export PYTHONPATH={{TDIR}}:{{WS}}:${PYTHONPATH:-}; python3 -u {{TDIR}}/yolo_traffic_light_node.py --ros-args -p light_backend:=yolo -p model_path:={{MODEL_PATH}}"
+    },
+    {
+      "id": "chassis_up",
+      "label": "启动底盘 + 雷达 + IMU",
+      "desc": "拉起 Run_car.launch.py（不会自动发车）",
+      "group": "准备",
+      "cmd": "cd {{WS}} && ros2 launch racecar Run_car.launch.py"
+    },
+    {
+      "id": "map_gmapping",
+      "label": "启动 GMapping 建图",
+      "desc": "自带底盘 + RF2O + GMapping（新场地建图）",
+      "group": "建图",
+      "cmd": "cd {{WS}} && bash gmapping.sh"
+    },
+    {
+      "id": "map_save",
+      "label": "保存当前新地图",
+      "desc": "把 /map 存成带时间戳的新图到 src/racecar/map/",
+      "group": "建图",
+      "cmd": "NAME=field_$(date +%Y%m%d_%H%M%S); ros2 run nav2_map_server map_saver_cli -f {{WS}}/src/racecar/map/$NAME && echo \"SAVED=$NAME\""
+    },
+    {
+      "id": "bb_start",
+      "label": "开启黑匣子 (20Hz)",
+      "desc": "调用 8088 接口开始记录黑匣子 CSV",
+      "group": "记录",
+      "cmd": "curl -s -X POST 'http://127.0.0.1:8088/api/blackbox/start?name=race_lap&hz=20' && echo"
+    },
+    {
+      "id": "bb_stop",
+      "label": "停止黑匣子",
+      "desc": "结束记录并自动落盘 CSV",
+      "group": "记录",
+      "cmd": "curl -s -X POST 'http://127.0.0.1:8088/api/blackbox/stop' && echo"
+    },
+    {
+      "id": "cleanup",
+      "label": "清理残留进程",
+      "desc": "强杀重复的 SLAM / 底盘 / 雷达 / IMU",
+      "group": "维护",
+      "cmd": "bash {{WS}}/cleanup_dup.sh"
+    },
+    {
+      "id": "diag_status",
+      "label": "查看状态与话题",
+      "desc": "只读检查节点、话题、进程、负载和日志",
+      "group": "维护",
+      "cmd": "echo '=== 负载 ==='; uptime; echo '=== 关键进程 ==='; pgrep -af 'racecar_web|replayd|blackboxd|racecar_driver|lslidar|publisher_imu|gmapping|rf2o|task1_ros|yolo_traffic_light' || true; echo '=== ROS 话题 ==='; timeout 5 ros2 topic list 2>&1 || true; echo '=== 比赛日志尾部 ==='; tail -n 20 {{TDIR}}/lap_latest/race.log 2>/dev/null || true"
+    },
+    {
+      "id": "restart_services",
+      "label": "重启 Web / 回放 / 黑匣子",
+      "desc": "升级脚本后一键重启后台服务",
+      "group": "维护",
+      "cmd": "cd {{WS}} && bash replay_restart.sh && bash blackbox_restart.sh && echo 'OK (如需重启 Web 请在 SSH 执行 bash web_start.sh)'"
+    }
+  ]
+}

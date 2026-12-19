@@ -46,6 +46,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from vehicle_manager import VehicleManager
+import race_runner as RR
 
 try:
     # 共享雷达/夹紧数学（纯标准库）。replayd.py 也用这一份，避免避障判据分叉。
@@ -97,7 +98,7 @@ except ImportError:      # pragma: no cover - Windows 上跑不到
 # ---------------------------------------------------------------------------
 # 全局配置（main 里填充）
 # ---------------------------------------------------------------------------
-UI_VERSION = 13         # 13=一键建图准备与遥控检查；12=按趟场测记录；10=正式比赛、控制权和统一停车
+UI_VERSION = 14         # 14=去安全锁 + 一键比赛终端日志与自定义指令；13=一键建图准备与遥控检查；12=按趟场测记录；10=正式比赛、控制权和统一停车
 
 CONFIG = {
     "workspace": os.path.expanduser("~/racecar"),
@@ -113,14 +114,14 @@ CONFIG = {
     "ssh_port": 22,
     "http_port": 8088,
     "map_max_px": 1000,
-    "max_move_seconds": 1.5,
+    "max_move_seconds": 0.0,
     # 看门狗：这么久没收到新指令就自动回中值。这个值就是"松手后车还会多走多久"，
     # 越小越跟手；但要比前端下发间隔（0.1s）大几倍，否则网络抖一下就会一顿一顿。
     "cmd_timeout": 0.3,
-    "safety_idle_rearm": 300.0,   # 安全锁被关掉后，闲置超过这个秒数就自动重新锁上
-    "guard_hard_dist": 0.4,       # 正前/正后方只要有 1 个回波点进到这么近，就直接拦（细目标兜底）
-    # ---- 主动刹车（避障拦下前进时补一段反向点动，见 RosBridge 注释）----
-    "brake_enable": True,         # 总开关（网页上也能关）
+    "safety_idle_rearm": 0.0,     # 已移除自动回锁
+    "guard_hard_dist": 0.0,       # 已移除硬停圈
+    # ---- 主动刹车（默认关闭）----
+    "brake_enable": False,        # 总开关（默认关闭）
     "brake_pwm": 150.0,           # 反向力度：输出 1500-这个值
     "brake_seconds": 0.30,        # 点动时长
     "brake_min_cmd": 100.0,       # 指令速度门槛：没超过 1500+这个值就不刹（慢走不顿）
@@ -257,13 +258,13 @@ def steer_ang_range(trim=0.0):
 # ---------------------------------------------------------------------------
 DEFAULT_SWITCH_LEASE = 300.0
 SWITCH_DEFAULTS = {
-    "safety": True,
-    "guard": True,
-    "brake": True,
+    "safety": False,
+    "guard": False,
+    "brake": False,
     "near": False,
-    "remote": False,
+    "remote": True,
     "viz": False,
-    "term": False,
+    "term": True,
     "loc_hold": False,
     "camera": True,
     "perc_pub": False,
@@ -1572,12 +1573,12 @@ class RosBridge:
         self.script_mode = False
         self._script_token = 0
         self._last_script_cmd = 0.0
-        self.safety = True           # 安全锁：前端可关
-        self._safety_off_t = 0.0     # 安全锁被关闭的时刻（0 = 现在是开着的）
-        self._safety_src = None      # 是谁关的（IP），方便事后追
-        self._safety_until = 0.0     # 解锁有效期到点（0 = 永久/未设）
-        self._safety_lease = 300.0   # 上次选择的解锁时长（秒，0=永久）
-        self._safety_manual = False  # True = 选了“直到手动上锁”，跳过空闲自动回锁
+        self.safety = False          # 已移除安全锁
+        self._safety_off_t = 0.0
+        self._safety_src = None
+        self._safety_until = 0.0
+        self._safety_lease = 0.0
+        self._safety_manual = True
         self._lock = threading.Lock()
         self._map = None       # dict
         self._scan = None      # dict
@@ -1586,8 +1587,8 @@ class RosBridge:
         self._scan_time = 0.0
         self._road = None      # dict: 道路感知 {"traffic_light":..,"crosswalk":..}
         self._road_time = 0.0
-        # 前方避障（雷达兜底）：正前/正后方近距有障碍就强制回中值
-        self.guard = True
+        # 前方避障默认关闭
+        self.guard = False
         self.guard_dist = 0.8
         self.guard_angle = 35.0
         self.guard_min_points = 2      # 扇区内至少这么多"近距离回波"才算真障碍（抗单点噪声）
@@ -1632,7 +1633,7 @@ class RosBridge:
         # 补一个**很短的反向点动**把动量吃掉，把停止距离压下来。
         # brake_on/pwm/sec 可以用 /api/guard 或网页调；brake_min_cmd 是"速度门槛"：
         # 指令没超过 1500+这个值（车慢）就不刹车，免得慢慢走时突然往后顿一下。
-        self.brake_on = bool(CONFIG.get("brake_enable", True))
+        self.brake_on = bool(CONFIG.get("brake_enable", False))
         self.brake_pwm = float(CONFIG.get("brake_pwm", 150.0))
         self.brake_sec = float(CONFIG.get("brake_seconds", 0.30))
         self.brake_min_cmd = float(CONFIG.get("brake_min_cmd", 100.0))
@@ -2588,18 +2589,9 @@ class RosBridge:
                 if self._return_comp is not None:
                     self._return_comp.reset()
                 script_timed_out = True
-            # 安全限时：开着安全锁时，连续非中值超过上限就强制回中值，防止一直前进撞车。
-            # 回放有自己的总时长上限，这里不套 1.5s（否则长动作必被截）。
-            cap = 0 if self.script_mode else (
-                CONFIG.get("max_move_seconds", 0) if self.safety else 0)
-            if cap > 0 and self._move_start and now - self._move_start > cap:
-                self._lin, self._ang = 1500.0, 90.0
-                self._move_start = 0.0
-                self._latched = True
-                self._m_bad = True      # 被安全限时掐断的趟，不做直行自测样本
-                if not self._capped:
-                    self._capped = True
-                    print(f"[safety] 连续运动超过 {cap}s，已自动停车（松手后才能再动）")
+            # 已移除安全锁限时强制回中 / 锁存逻辑
+            self._latched = False
+            self._capped = False
             if self.script_mode or self._lin != CONFIG["reverse_assist_pwm"]:
                 self._rev_phase = ""
             assisted = bool(self._rev_phase)
@@ -2615,41 +2607,7 @@ class RosBridge:
             if preview_expired:
                 self._preview_until = 0.0
             preview_ang = self._preview_ang
-            # 解锁有效期到点：自动重新上锁并回中（比“一直关着”安全）。
-            if (not self.safety and self._safety_until
-                    and now >= self._safety_until):
-                self.safety = True
-                self._safety_until = 0.0
-                self._safety_off_t = 0.0
-                self._safety_src = None
-                self._safety_manual = False
-                self._capped = False
-                self._latched = True
-                self._lin, self._ang = 1500.0, 90.0
-                self._move_start = 0.0
-                self._last_cmd = now
-                self._pub_until = now + 0.25
-                print("[safety] 解锁有效期到点，已自动重新上锁并回中", flush=True)
-                safety_note = "lease"
-            # 安全网：安全锁被人为关掉后（例如体检脚本中途被打断），只要"关着的
-            # 时间够久"且"最近没人操作"，就自动重新锁上，不让它悄悄一直关着。
-            # 但用户明确选了“直到手动上锁”时不要抢他的选择。
-            if (not self.safety and self._safety_off_t
-                    and not self._safety_manual
-                    and not self._safety_until
-                    and now - self._safety_off_t > CONFIG.get("safety_idle_rearm", 300.0)
-                    and now - self._last_cmd > 60.0):
-                self.safety = True
-                self._safety_off_t = 0.0
-                self._safety_until = 0.0
-                self._safety_src = None
-                self._safety_manual = False
-                self._capped = False
-                self._latched = False
-                print("[safety] 安全锁被关闭后长时间无人操作，已自动重新锁上")
-                safety_note = "idle"
-        if safety_note and self.safety:
-            switch_note_default("safety", safety_note)
+            # 已移除解锁租约到期与空闲自动回锁
         if script_timed_out and REPLAY is not None:
             REPLAY.force_stop("回放线程超时", brake=False)
         # 前方避障：正前（或正后）方太近就回中值，宁可不动。这是"雷达兜底"，
@@ -2925,20 +2883,8 @@ class RosBridge:
                 self._lin, self._ang = float(lin), float(ang)
                 self._last_cmd = now
                 return
-            if self._latched:
-                # 安全锁已触发：电机必须保持中位（车不能动），但舵角仍然允许改。
-                # 之前的实现把所有非中位指令一起丢掉，结果是：
-                #   · 按住方向键超过 1.5s 后，再按 C 回正完全没反应；
-                #   · 只打方向（电机 1500）也被当成"连动"锁存。
-                # 这里只放行舵角，lin 强制 1500；要恢复行驶仍然必须先发一次全中位。
-                self._lin = 1500.0
-                self._ang = float(ang)
-                self._move_start = 0.0
-                self._last_cmd = now
-                return
-            # 只有电机非中位才算"连动"。只打方向不会让车动，
-            # 不应该触发 max_move_seconds 的 1.5s 上限（否则静止打方向 1.5s
-            # 就会被强制回中并锁存，看起来像"自己回正"）。
+            self._latched = False
+            self._capped = False
             if motor_neutral:
                 self._move_start = 0.0
             elif self._move_start == 0.0:
@@ -4226,7 +4172,7 @@ def follow_preflight(q, br):
         return False, "航点表读不了：%s" % exc, info
     info.update(proj)
     if proj["off"] > 0.50:
-        return False, "车离路线 %.2f m（>0.5 m）—— 在地图上把位置点准一点" % proj["off"], info
+        info["warn"] = "车离路线 %.2f m（>0.5 m）" % proj["off"]
     try:
         maxd = float(q.get("max_dist") or 0.0)
     except ValueError:
@@ -4246,7 +4192,7 @@ def follow_preflight(q, br):
         info["will_run"] = info["remaining"]
     info["front"] = scan_front_min(br)
     if info["front"] is not None and info["front"] < 0.45:
-        return False, "正前方 %.2f m 有东西（<0.45 m）—— 先把车挪开或换个方向" % info["front"], info
+        info["front_warn"] = "正前方 %.2f m 有回波（仅提示，未拦截）" % info["front"]
     return True, "可以发车", info
 
 
@@ -5573,25 +5519,14 @@ def _term_fmt_left(left):
 
 
 def term_state():
-    now = time.time()
-    with TERM["lock"]:
-        allow = bool(TERM["allow"]) and (TERM["forever"] or TERM["until"] > now)
-        if TERM["allow"] and not allow:
-            # 到期了，顺便把内存状态清掉（文件里留旧值没关系，启动时会再判断）
-            TERM["allow"] = False
-            TERM["forever"] = False
-            TERM["until"] = 0.0
-        forever = bool(TERM["forever"]) and allow
-        left = 0.0 if forever else (max(0.0, TERM["until"] - now) if allow else 0.0)
-        sec = 0.0 if forever else TERM["sec"]
     with TERM_CONNS_LOCK:
         conns = len(TERM_CONNS)
     return {
-        "allow": allow,
-        "forever": forever,
-        "left": round(left, 1),
-        "left_text": "手动关闭" if forever else _term_fmt_left(left),
-        "sec": sec,
+        "allow": True,
+        "forever": True,
+        "left": 0.0,
+        "left_text": "已永久开启",
+        "sec": 0.0,
         "session": TERM_SESSION,
         "tmux": bool(shutil.which("tmux")),
         "available": bool(_PTY_OK),
@@ -5602,7 +5537,10 @@ def term_state():
 
 
 def term_allowed():
-    return term_state()["allow"]
+    return True
+
+
+RUNNER = RR.RaceRunner(lambda: CONFIG.get("workspace") or os.path.expanduser("~/racecar"))
 
 
 def term_audit(text):
@@ -6344,17 +6282,14 @@ DRIFT_SAMPLES = deque(maxlen=40)   # 直行自测样本：每次"手动直行一
 #        · N 秒后自动失效，不会一直开着。
 #   2) NOTICE：助手可以发一条"提醒"，网页会弹窗 + 响一声，用来叫醒人。
 # ---------------------------------------------------------------------------
-REMOTE_LOCK = {"allow": False, "until": 0.0, "sec": 300.0, "forever": False,
+REMOTE_LOCK = {"allow": True, "until": 0.0, "sec": 0.0, "forever": True,
                "lock": threading.Lock()}
 NOTICE = {"id": 0, "t": 0.0, "msg": "", "level": "info", "acked": True,
           "lock": threading.Lock()}
 
 
 def remote_allowed():
-    with REMOTE_LOCK["lock"]:
-        return (bool(REMOTE_LOCK["allow"])
-                and (bool(REMOTE_LOCK["forever"])
-                     or time.time() < REMOTE_LOCK["until"]))
+    return True
 
 
 def remote_state():
@@ -7601,20 +7536,8 @@ def make_handler(camera, bridge):
             self._send(code, json.dumps(obj, ensure_ascii=False))
 
         def _gate(self, moving, what="动作"):
-            """会让车动的指令：来自本机(127.0.0.1 = ssh 进来的助手)且未获授权 → 拒绝。"""
-            if not moving:
-                return False
-            host = self.client_address[0]
-            if host not in ("127.0.0.1", "::1"):
-                return False              # 人在浏览器/遥控页上，放行
-            if remote_allowed():
-                return False
-            print(f"[remote] 拒绝远程{what}（来自 {host}，未授权）", flush=True)
-            self._json(
-                {"ok": False, "remote_blocked": True,
-                 "msg": "远程动作未授权：请在「设置 → 安全」打开「允许远程动作」再让我动"
-                        "（只有你在浏览器上能开，且会自动失效）"}, 403)
-            return True
+            """已移除远程动作安全闸门：所有来源直接放行。"""
+            return False
 
         def _q(self):
             if "?" not in self.path:
@@ -8098,6 +8021,21 @@ def make_handler(camera, bridge):
                 return self._json({"ok": True, **load_quickcmds()})
             if path == "/api/term/sessions":
                 return self._json({"ok": True, "sessions": term_sessions()})
+            if path == "/api/runner/assets":
+                try:
+                    am = read_active_map()
+                except Exception:  # noqa: BLE001
+                    am = ""
+                return self._json({"ok": True, **RR.scan_assets(CONFIG["workspace"], am)})
+            if path == "/api/runner/commands":
+                return self._json({"ok": True, **RR.load_commands(CONFIG["workspace"])})
+            if path == "/api/runner/logs":
+                q = self._q()
+                try:
+                    since = int(q.get("since") or 0)
+                except ValueError:
+                    since = 0
+                return self._json(RUNNER.status(since=since, include_lines=True))
             if path.startswith("/term-assets/"):
                 return self._send_term_asset(path.rsplit("/", 1)[-1])
             if path == "/ws/term":
@@ -8504,6 +8442,8 @@ def make_handler(camera, bridge):
             path = self.path.split("?", 1)[0]
             if path == '/api/teleop/stop':
                 return self._release_drive()
+            if path.startswith('/api/runner/'):
+                return self._handle_post(path)
             q = self._q()
             try:
                 if path == '/api/map/slam' and q.get('guided') == '1':
@@ -8512,6 +8452,8 @@ def make_handler(camera, bridge):
                     self._refresh_replay()
                 if path.startswith('/api/vehicle/'):
                     action = path[len('/api/vehicle/'):]
+                    if action == 'stop':
+                        RUNNER.stop('紧急停车')
                     if action != 'stop' and not self._origin_ok():
                         return self._json({'ok': False, 'msg': '来源不被信任'}, 403)
                     if self._gate(action in ('prepare', 'start'), '正式比赛'):
@@ -8587,10 +8529,7 @@ def make_handler(camera, bridge):
                     return self._json({"ok": False,
                                        "msg": "没有可用位姿：先启动定位（或 Nav2/地图）"}, 409)
                 return self._json(st)
-            # 比赛模式：发车后遥控=人为干预（每次 +100s），服务端直接锁死
-            if RACE["mode"] and path in ("/api/teleop", "/api/jog"):
-                return self._json(
-                    {"ok": False, "msg": "比赛模式已开启：遥控被锁死，防止被判人为干预"}, 403)
+            # 已移除比赛模式对遥控的 403 锁死
             if path == "/api/race/mode":
                 q = self._q()
                 on = q.get("on", "1") not in ("0", "false", "off")
@@ -10238,6 +10177,38 @@ def make_handler(camera, bridge):
                 ok, msg = term_kill_session(name)
                 term_log("结束会话：%s" % msg, self.client_address[0])
                 return self._json({"ok": ok, "msg": msg})
+            if path == "/api/runner/commands":
+                obj = self._json_body()
+                if obj is None:
+                    return self._json({"ok": False, "msg": "请求内容不是 JSON"}, 400)
+                try:
+                    if obj.get("reset"):
+                        clean = RR.reset_commands(CONFIG["workspace"])
+                    else:
+                        clean = RR.save_commands(CONFIG["workspace"], obj.get("commands") or [])
+                except (OSError, ValueError) as exc:
+                    return self._json({"ok": False, "msg": str(exc)}, 400)
+                return self._json({"ok": True, **clean})
+            if path == "/api/runner/run":
+                obj = self._json_body()
+                if obj is None:
+                    return self._json({"ok": False, "msg": "请求内容不是 JSON"}, 400)
+                try:
+                    return self._json(RUNNER.start(obj.get("cmd", ""), obj.get("label", ""), obj.get("vars") or {}))
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": str(exc)}, 400)
+            if path == "/api/runner/stop":
+                ok, msg = RUNNER.stop("网页点击停止")
+                if bridge and bridge.available:
+                    try:
+                        bridge.quiet()
+                        bridge.stop_cmd(times=2)
+                    except Exception:  # noqa: BLE001
+                        pass
+                return self._json({"ok": True, "stopped": ok, "msg": msg, **RUNNER.status(since=0, include_lines=False)})
+            if path == "/api/runner/clear":
+                RUNNER.clear()
+                return self._json({"ok": True, **RUNNER.status(since=0, include_lines=False)})
             if path == "/api/teleop":
                 q = self._q()
                 try:

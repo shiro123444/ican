@@ -1079,6 +1079,23 @@ html[data-theme="dark"]{
 #taskPlanner{border:0;width:100%;height:max(560px,calc(100dvh - 230px));border-radius:var(--r-md)}
 @media(max-width:950px){.taskGrid{grid-template-columns:1fr}.taskMap{min-height:180px}.taskMap>*{max-height:38vh}#taskPlanner{height:80dvh}#taskOwner{max-width:48%}}
 @media(max-width:540px){#taskTabs button{min-width:0;padding:0 2px;font-size:13px}#taskDock .btn{padding:0 10px}#taskOwner{order:2;max-width:100%}#taskOwner:empty{display:none}#taskName{font-size:16px}}
+#runnerCard{margin-bottom:16px;display:flex;flex-direction:column;gap:12px}
+#runnerCard .runnerVars{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px}
+#runnerCard .runnerVars label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--ink-2)}
+#runnerCard .runnerVars select,#runnerCard .runnerVars input{width:100%;padding:8px 10px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--bg);color:var(--ink);font-size:13px}
+#runnerBtns{display:flex;flex-wrap:wrap;gap:8px}
+#runnerBtns .rbtn{min-height:40px;padding:0 14px;border-radius:var(--r-sm);border:1px solid var(--line-2);background:var(--bg-card-2);color:var(--ink);font-size:13.5px;font-weight:500;cursor:pointer}
+#runnerBtns .rbtn:hover{border-color:var(--business)}
+#runnerBtns .rbtn.primary{background:var(--business-ink);color:var(--bg);border-color:var(--business-ink);font-weight:600}
+#runnerCmdRow{display:flex;gap:8px;align-items:center}
+#runnerCmdInput{flex:1;min-width:0;padding:10px 12px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:#0f1419;color:#e6edf3;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13.5px}
+#runnerLog{background:#0b0f14;color:#d6e2ee;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;line-height:1.5;padding:12px;border-radius:var(--r-sm);height:280px;overflow:auto;white-space:pre-wrap;word-break:break-word;margin:0;border:1px solid #222b36}
+#runnerStatus{font-size:13px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+#runnerStatus.run{color:var(--ok-ink);font-weight:600}
+#runnerEditor{border:1px solid var(--line-2);border-radius:var(--r-sm);padding:10px;display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+#runnerEditor .reRow{display:grid;grid-template-columns:120px 80px 1fr auto;gap:6px;align-items:center}
+#runnerEditor input{padding:6px 8px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--bg-card-2);color:var(--ink);font-size:12.5px}
+@media(max-width:720px){#runnerEditor .reRow{grid-template-columns:1fr 1fr}#runnerCmdRow{flex-wrap:wrap}}
 </style>
 </head>
 <body>
@@ -1669,6 +1686,33 @@ html[data-theme="dark"]{
           <button class="btn danger" onclick="vehicleStop()">紧急停车</button>
         </div>
         <div id="taskInfo"></div>
+        <div class="card" id="runnerCard">
+          <div class="row wrap" style="gap:8px">
+            <h3 style="margin:0">一键比赛 · 终端指令台</h3>
+            <span id="runnerStatus">空闲</span>
+            <div class="sp"></div>
+            <button class="btn ghost sm" onclick="runnerLoadAssets(true)">刷新地图/模型</button>
+            <button class="btn ghost sm" onclick="runnerToggleEditor()">编辑按钮</button>
+            <button class="btn ghost sm" onclick="go('term')">完整终端</button>
+            <button class="btn danger sm" onclick="runnerStop()">停止当前指令</button>
+          </div>
+          <div class="runnerVars">
+            <label>地图 (.yaml)<select id="runnerMap"></select></label>
+            <label>路线 (plan*.json)<select id="runnerPlan"></select></label>
+            <label>模型 (.onnx)<select id="runnerModel"></select></label>
+            <label>识灯模式<select id="runnerBackend"><option value="horizontal">horizontal (平式灯)</option><option value="yolo">yolo (ONNX模型)</option></select></label>
+            <label>附加参数 (EXTRA_ARGS)<input id="runnerExtra" type="text" placeholder="如 --no-checks --vmax-cap 0.85"></label>
+          </div>
+          <div id="runnerBtns"></div>
+          <div id="runnerEditor" hidden></div>
+          <form id="runnerCmdRow" onsubmit="runnerRunInput();return false;">
+            <input id="runnerCmdInput" type="text" placeholder="直接输入任意终端命令回车执行（支持 {{MAP_YAML}} {{PLAN_JSON}} {{MODEL_PATH}} {{WS}} {{TDIR}}），↑/↓ 翻历史">
+            <button class="btn" type="submit">执行</button>
+            <button class="btn ghost" type="button" onclick="runnerClearLog()">清屏</button>
+            <button class="btn ghost" type="button" onclick="runnerCopyLog()">复制日志</button>
+          </form>
+          <pre id="runnerLog">等待指令…</pre>
+        </div>
         <nav id="taskTabs" aria-label="任务一操作步骤">
           <button class="btn ghost" data-stage="1">1 建图</button>
           <button class="btn ghost" data-stage="2">2 标注</button>
@@ -5316,8 +5360,10 @@ function taskStep(n){
 }
 function taskPage(on){
   clearInterval(TASK.timer); TASK.timer=null;
+  clearInterval(RUNNER_UI.timer); RUNNER_UI.timer=null;
   if(!on){if(TASK.state)renderVehicle(TASK.state);return;}
   taskStep(taskLocked()?5:TASK.stage); pollVehicle(); TASK.timer=setInterval(pollVehicle,1000);
+  runnerInit(); RUNNER_UI.timer=setInterval(runnerPoll,500);
 }
 function plannerContext(){return {instance:TASK.state?.instance||'',stage:TASK.stage,theme:document.documentElement.dataset.theme};}
 function taskDeployed(version){TASK.preparedVersion=version;taskMessage('已部署 '+version+'，请核对车辆和版本。');pollVehicle();taskStep(5);}
@@ -5411,13 +5457,202 @@ function renderVehicle(v){
     $('#taskVersion').textContent+='。与本页部署版本不同，请刷新页面核对，或重新部署。';
     $('#taskPrepare').disabled=true;
   }
-  $('#taskConfirmed').disabled=v.mode!=='ready'||v.run_id!==TASK.mine||!fresh||!Number.isFinite(v.status_age)||v.status_age>.5;
-  if(v.mode==='ready'&&v.run_id!==TASK.mine&&fresh)$('#taskInfo').textContent='请在发起准备的页面确认发车。原页面已关闭时，请取消准备并复位。';
-  if($('#taskConfirmed').disabled)$('#taskConfirmed').checked=false;
-  $('#taskLaunch').disabled=!$('#taskConfirmed').checked||TASK.busy||!fresh;
+  $('#taskConfirmed').disabled=false;
+  $('#taskLaunch').disabled=TASK.busy||!fresh;
   $('#taskCancel').hidden=!['ready','preparing'].includes(v.mode);
   if(TASK.stage===5){drawTaskCourse(v);refreshRuns(v,fresh);}
 }
+
+/* ---- 一键比赛 · 动态指令按钮 + 实时终端日志 ---- */
+const RUNNER_UI={seq:0,timer:null,polling:false,loaded:false,commands:[],assets:null,hist:[],histIdx:-1,lines:[]};
+function runnerVars(){
+  return {
+    MAP_YAML:$('#runnerMap')?.value||'',
+    PLAN_JSON:$('#runnerPlan')?.value||'',
+    MODEL_PATH:$('#runnerModel')?.value||'',
+    LIGHT_BACKEND:$('#runnerBackend')?.value||'horizontal',
+    EXTRA_ARGS:$('#runnerExtra')?.value||'',
+  };
+}
+function runnerFillSelect(id,items,preferred,emptyText){
+  const el=$(id); if(!el)return;
+  const cur=el.value||preferred||'';
+  el.innerHTML='';
+  if(!items||!items.length){
+    const o=document.createElement('option');o.value='';o.textContent=emptyText;el.append(o);return;
+  }
+  for(const it of items){
+    const o=document.createElement('option');o.value=it.path;o.textContent=it.name;
+    if(it.path===cur)o.selected=true;
+    el.append(o);
+  }
+  if(!el.value && items.length) el.value=items[0].path;
+}
+async function runnerLoadAssets(notify=false){
+  if(!CONN.started)return;
+  try{
+    const r=await api('/api/runner/assets',{signal:AbortSignal.timeout(4000)});
+    if(!r.ok)throw Error(r.msg||'读取失败');
+    RUNNER_UI.assets=r;
+    runnerFillSelect('#runnerMap',r.maps,r.active_map,'(无地图 .yaml)');
+    runnerFillSelect('#runnerPlan',r.plans,r.default_plan,'(无路线 plan*.json)');
+    runnerFillSelect('#runnerModel',r.models,r.default_model,'(无模型 .onnx)');
+    if(notify)toast(`已扫描：${(r.maps||[]).length} 张图 · ${(r.plans||[]).length} 条路线 · ${(r.models||[]).length} 个模型`);
+  }catch(e){ if(notify)toast('刷新资源失败：'+e.message,true); }
+}
+function runnerRenderButtons(){
+  const box=$('#runnerBtns'); if(!box)return;
+  box.innerHTML='';
+  for(const c of RUNNER_UI.commands){
+    const b=document.createElement('button');
+    b.type='button';
+    b.className='rbtn'+(c.primary?' primary':'');
+    b.textContent=c.label;
+    b.title=(c.desc?c.desc+'\n':'')+c.cmd;
+    b.onclick=()=>runnerExec(c.cmd,c.label);
+    box.append(b);
+  }
+}
+async function runnerLoadCommands(){
+  if(!CONN.started)return;
+  try{
+    const r=await api('/api/runner/commands',{signal:AbortSignal.timeout(4000)});
+    if(r.ok && Array.isArray(r.commands)){
+      RUNNER_UI.commands=r.commands;
+      runnerRenderButtons();
+    }
+  }catch(e){}
+}
+async function runnerInit(){
+  if(!RUNNER_UI.loaded){
+    RUNNER_UI.loaded=true;
+    await Promise.all([runnerLoadAssets(false),runnerLoadCommands()]);
+  }
+  runnerPoll();
+}
+async function runnerExec(cmd,label='终端指令'){
+  cmd=String(cmd||'').trim();
+  if(!cmd)return;
+  try{
+    const r=await api('/api/runner/run',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({cmd,label,vars:runnerVars()}),
+      signal:AbortSignal.timeout(5000),
+    });
+    if(!r.ok)throw Error(r.msg||'启动失败');
+    runnerPoll();
+  }catch(e){
+    toast('指令启动失败：'+e.message,true);
+  }
+}
+function runnerRunInput(){
+  const inp=$('#runnerCmdInput'); if(!inp)return;
+  const cmd=inp.value.trim(); if(!cmd)return;
+  if(RUNNER_UI.hist[RUNNER_UI.hist.length-1]!==cmd)RUNNER_UI.hist.push(cmd);
+  if(RUNNER_UI.hist.length>50)RUNNER_UI.hist.shift();
+  RUNNER_UI.histIdx=RUNNER_UI.hist.length;
+  inp.value='';
+  runnerExec(cmd,'手动指令');
+}
+async function runnerStop(){
+  try{
+    const r=await api('/api/runner/stop',{method:'POST',signal:AbortSignal.timeout(5000)});
+    toast(r.msg||'已发送停止信号');
+    runnerPoll();
+  }catch(e){ toast('停止失败：'+e.message,true); }
+}
+async function runnerClearLog(){
+  RUNNER_UI.lines=[];
+  const el=$('#runnerLog'); if(el)el.textContent='';
+  try{ await api('/api/runner/clear',{method:'POST'}); }catch(e){}
+}
+function runnerCopyLog(){
+  const el=$('#runnerLog'); if(!el)return;
+  navigator.clipboard?.writeText(el.textContent||'').then(()=>toast('已复制日志'),()=>toast('复制失败',true));
+}
+async function runnerPoll(){
+  if(!CONN.started||RUNNER_UI.polling||CUR_PAGE!=='task1'||document.hidden)return;
+  RUNNER_UI.polling=true;
+  try{
+    const r=await fetch(u('/api/runner/logs?since='+RUNNER_UI.seq),{cache:'no-store',signal:AbortSignal.timeout(3500)});
+    if(!r.ok)return;
+    const d=await r.json();
+    const st=$('#runnerStatus');
+    if(st){
+      st.className=d.running?'run':'';
+      st.textContent=d.running?`运行中 · ${d.label} (pid=${d.pid}, ${d.elapsed}s)`:(d.rc!==null&&d.rc!==undefined?`已结束 · rc=${d.rc} (${d.elapsed}s)`:'空闲');
+    }
+    if(Array.isArray(d.lines)&&d.lines.length){
+      const el=$('#runnerLog');
+      const stick=!el||(el.scrollHeight-el.scrollTop-el.clientHeight<60);
+      for(const ln of d.lines){
+        RUNNER_UI.seq=Math.max(RUNNER_UI.seq,ln.seq||0);
+        RUNNER_UI.lines.push(`[${ln.t}] ${ln.text}`);
+      }
+      if(RUNNER_UI.lines.length>1500)RUNNER_UI.lines.splice(0,RUNNER_UI.lines.length-1500);
+      if(el){
+        el.textContent=RUNNER_UI.lines.join('\n');
+        if(stick)el.scrollTop=el.scrollHeight;
+      }
+    }
+  }catch(e){}finally{RUNNER_UI.polling=false;}
+}
+function runnerToggleEditor(){
+  const box=$('#runnerEditor'); if(!box)return;
+  box.hidden=!box.hidden;
+  if(!box.hidden)runnerRenderEditor();
+}
+function runnerRenderEditor(){
+  const box=$('#runnerEditor'); if(!box)return;
+  box.innerHTML='';
+  const hint=document.createElement('div');
+  hint.className='mut';
+  hint.style.fontSize='12px';
+  hint.textContent='可用占位符：{{MAP_YAML}} {{PLAN_JSON}} {{MODEL_PATH}} {{LIGHT_BACKEND}} {{EXTRA_ARGS}} {{WS}} {{TDIR}}';
+  box.append(hint);
+  RUNNER_UI.commands.forEach((c,idx)=>{
+    const row=document.createElement('div');row.className='reRow';
+    const il=document.createElement('input');il.value=c.label;il.placeholder='按钮名称';
+    const ig=document.createElement('input');ig.value=c.group||'';ig.placeholder='分组';
+    const ic=document.createElement('input');ic.value=c.cmd;ic.placeholder='Shell 指令';
+    const del=document.createElement('button');del.type='button';del.className='btn ghost sm';del.textContent='删除';
+    il.oninput=()=>c.label=il.value;
+    ig.oninput=()=>c.group=ig.value;
+    ic.oninput=()=>c.cmd=ic.value;
+    del.onclick=()=>{RUNNER_UI.commands.splice(idx,1);runnerRenderEditor();};
+    row.append(il,ig,ic,del);box.append(row);
+  });
+  const bar=document.createElement('div');bar.className='row wrap';bar.style.gap='8px';
+  const add=document.createElement('button');add.type='button';add.className='btn ghost sm';add.textContent='+ 新增按钮';
+  add.onclick=()=>{RUNNER_UI.commands.push({id:'custom_'+Date.now(),label:'新指令',group:'自定义',cmd:'echo hello'});runnerRenderEditor();};
+  const save=document.createElement('button');save.type='button';save.className='btn sm';save.textContent='保存到车端';
+  save.onclick=async()=>{
+    try{
+      const r=await api('/api/runner/commands',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({commands:RUNNER_UI.commands})});
+      if(!r.ok)throw Error(r.msg||'保存失败');
+      RUNNER_UI.commands=r.commands;runnerRenderButtons();box.hidden=true;toast('已保存比赛指令按钮');
+    }catch(e){toast('保存失败：'+e.message,true);}
+  };
+  const rst=document.createElement('button');rst.type='button';rst.className='btn ghost sm';rst.textContent='恢复默认';
+  rst.onclick=async()=>{
+    if(!confirm('恢复默认比赛指令按钮？'))return;
+    const r=await api('/api/runner/commands',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reset:true})});
+    if(r.ok){RUNNER_UI.commands=r.commands;runnerRenderButtons();runnerRenderEditor();toast('已恢复默认按钮');}
+  };
+  bar.append(add,save,rst);box.append(bar);
+}
+$('#runnerCmdInput')?.addEventListener('keydown',e=>{
+  if(e.key==='ArrowUp'&&RUNNER_UI.hist.length){
+    e.preventDefault();
+    RUNNER_UI.histIdx=Math.max(0,RUNNER_UI.histIdx-1);
+    e.target.value=RUNNER_UI.hist[RUNNER_UI.histIdx]||'';
+  }else if(e.key==='ArrowDown'&&RUNNER_UI.hist.length){
+    e.preventDefault();
+    RUNNER_UI.histIdx=Math.min(RUNNER_UI.hist.length,RUNNER_UI.histIdx+1);
+    e.target.value=RUNNER_UI.hist[RUNNER_UI.histIdx]||'';
+  }
+});
 const runLabels={finished:'完赛',stopped:'停车',cancelled:'取消准备',failed:'失败',interrupted:'中断',recording:'记录中'};
 let runKey='',runNext=0,runLoading=false,runRendered='';
 function refreshRuns(v,fresh){
@@ -5555,8 +5790,7 @@ async function taskAction(action){
     for(const input of $$('[data-record]'))q['record_'+input.dataset.record]=input.checked?1:0;
     if(!confirm(`准备方案 ${q.version}（${q.speed==='fast'?'冲刺':'稳妥'}）？请确认已摆回起点。将锁定遥控并切换底盘、摄像头。`))return;
   }else if(action==='start'){
-    if(!$('#taskConfirmed').checked||v.run_id!==TASK.mine||v.mode!=='ready')return;
-    q.run_id=v.run_id;q.confirm=1;$('#taskConfirmed').checked=false;
+    q.run_id=v.run_id;q.confirm=1;
   }
   const epoch=++TASK.epoch;TASK.busy=true;renderVehicle(v);taskMessage('车端处理中…');
   try{
