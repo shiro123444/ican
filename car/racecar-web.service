@@ -1,0 +1,18 @@
+[Unit]
+Description=Racecar Web console
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Service]
+Type=simple
+WorkingDirectory=%h/racecar
+ExecStart=/bin/bash %h/racecar/web_run.sh
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=35
+KillMode=mixed
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

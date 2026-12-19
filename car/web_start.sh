@@ -1,22 +1,22 @@
 #!/bin/bash
 # 启动车端 Web 控制台（后台常驻）
 cd "$(dirname "$0")" || exit 1
-source /opt/ros/humble/setup.bash 2>/dev/null
-source install/setup.bash 2>/dev/null
-
-# 常驻服务：只 ensure，不 restart。
-# 网页重启不能打断正在跑的回放 / 正在写的黑匣子。
-bash replay_start.sh >/dev/null 2>&1 || true
-bash blackbox_start.sh >/dev/null 2>&1 || true
-
-# 先停掉旧实例（rclpy 会拦截 SIGTERM，所以补一刀 -9）
-pkill -f "racecar_web[.]py" 2>/dev/null
-sleep 1
-pkill -9 -f "racecar_web[.]py" 2>/dev/null
-sleep 1
-
-setsid nohup python3 -u racecar_web.py --workspace "$(pwd)" "$@" > web.log 2>&1 &
+# Full-mode startup ensures replayd and blackboxd after the lightweight gate.
+# 已安装用户服务时只走 systemd；不要同时启用旧 cron。
+if systemctl --user is-enabled --quiet racecar-web.service 2>/dev/null; then
+  if (( $# )); then
+    echo '服务模式下请在 systemd 单元中设置启动参数' >&2
+    exit 1
+  fi
+  exec systemctl --user restart racecar-web.service
+fi
+bash web_stop.sh || exit 1
+setsid nohup bash web_run.sh "$@" >> web.log 2>&1 < /dev/null &
 sleep 3
+if ! pgrep -u "$(id -u)" -f '(^|/)python3(\.[0-9]+)? .*racecar_web[.]py( |$)' >/dev/null; then
+  echo 'Web 启动未确认，请检查 web.log' >&2
+  exit 1
+fi
 IP=$(hostname -I | awk '{print $1}')
 echo "======================================"
 echo "  Web 控制台:  http://$IP:8088"
