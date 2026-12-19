@@ -19,7 +19,8 @@ yolo_traffic_light_node.py —— YOLOv5 ONNX 红绿灯识别 → ROS 2 发布�
         RED   -> 拦截 /cmd_vel，向 /car_cmd_vel 持续发 0 速度（停车）
         GREEN -> 恢复正常转发（**只有 GREEN 能解除红灯停车**）
         其它  -> 忽略
-    说明：本节点只做红绿灯，人行道恒为 False（YOLO 模型只有 red/green 两类）。
+    旧话题的人行道恒为 False，避免 go.py 按远处白条立即刹车。
+    比赛程序从 /task1/light_frame 读取同一原始帧的灯色和白条观测。
 
 类名顺序（重要）
     本车模型实测为 索引 0 = 'green'，索引 1 = 'red'（训练 dataset.yaml / 标注文件 /
@@ -30,7 +31,7 @@ yolo_traffic_light_node.py —— YOLOv5 ONNX 红绿灯识别 → ROS 2 发布�
 
 用法
     # 拷到车上
-    scp yolo_traffic_light_node.py bianbu@<车IP>:~/racecar/src/racecar/scripts/
+    scp yolo_traffic_light_node.py task1_crosswalk.py task1_signal.py bianbu@<车IP>:~/racecar/src/racecar/scripts/
     ssh bianbu@<车IP>
     cd ~/racecar
     source /opt/ros/humble/setup.bash && source install/setup.bash
@@ -41,6 +42,9 @@ yolo_traffic_light_node.py —— YOLOv5 ONNX 红绿灯识别 → ROS 2 发布�
     # 或装进工作空间后用 ros2 run
     colcon build --packages-select racecar --symlink-install   # 若已把脚本加进 CMakeLists
     ros2 run racecar yolo_traffic_light_node.py
+
+    # 任务一的平式灯和人行道，同一原始帧，只有 /task1/light_frame
+    python3 yolo_traffic_light_node.py --ros-args -p light_backend:=horizontal
 
     # 调参示例
     ros2 run racecar yolo_traffic_light_node.py --ros-args \
@@ -58,6 +62,7 @@ yolo_traffic_light_node.py —— YOLOv5 ONNX 红绿灯识别 → ROS 2 发布�
 import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
 
@@ -67,14 +72,23 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import String
 
-# SpaceMIT NPU 执行提供者；没装则退化为 CPU
-try:
-    import spacemit_ort  # noqa: F401
-    _HAS_SPACEMIT = True
-except Exception:  # pragma: no cover
-    _HAS_SPACEMIT = False
+def _runtime():
+    # Bianbu ships different libonnxruntime.so.1 builds in /usr/lib and
+    # the Python wheel. Load the wheel first so the EP shares its logger.
+    import onnxruntime as ort
+    try:
+        import spacemit_ort  # noqa: F401
+    except ImportError:
+        pass
+    return ort
 
-import onnxruntime as ort
+
+try:
+    import task1_crosswalk
+except ModuleNotFoundError as exc:
+    if exc.name != 'task1_crosswalk':
+        raise
+    task1_crosswalk = None  # Existing standalone light-only installation.
 
 
 # --------------------------------------------------------------------------- #
@@ -170,8 +184,47 @@ def class_aware_nms(boxes, scores, class_ids, conf_thres, iou_thres):
 
 
 # --------------------------------------------------------------------------- #
-# 取帧线程：只保留最新一帧（低延迟）
+# 设置 TASK1_VISION_DIAG_DIR 后，仅在灯前异步保存最多 8 张图
 # --------------------------------------------------------------------------- #
+class SignalDiagnostics:
+    """Optional, bounded snapshots of the approach and wait, even on UNKNOWN."""
+    def __init__(self, directory, logger):
+        self.directory = directory
+        self.logger = logger
+        self.worker = ThreadPoolExecutor(max_workers=1)
+        self.pending = self.state = None
+        self.last = -float("inf")
+        self.active = False
+        self.index = 0
+
+    def status(self, msg):
+        try:
+            item = json.loads(msg.data)
+            self.active = item['next_event'] == 'signal' and float(item['x']) >= 11.4
+        except (KeyError, TypeError, ValueError):
+            self.active = False
+
+    def offer(self, frame, sequence, captured, state):
+        if not self.active or self.index >= 8 or (self.pending and not self.pending.done()):
+            return
+        if captured-self.last < (2. if state == self.state else .35):
+            return
+        # The reader replaces arrays, never mutates a published frame.
+        self.last, self.state = captured, state
+        self.pending = self.worker.submit(self.save, frame, sequence, captured, state, self.index)
+        self.index += 1
+
+    def save(self, frame, sequence, captured, state, index):
+        try:
+            os.makedirs(self.directory, exist_ok=True)
+            small = cv2.resize(frame, (384, 288), interpolation=cv2.INTER_AREA)
+            name = f"signal-{index}-{sequence}-{captured:.3f}-{state}.jpg"
+            if not cv2.imwrite(os.path.join(self.directory, name), small):
+                raise OSError("imwrite returned false")
+        except (OSError, cv2.error) as exc:
+            self.logger.warn(f"识灯诊断图保存失败 {exc}")
+
+
 class LatestFrameReader:
     def __init__(self, cap):
         self.cap = cap
@@ -217,12 +270,18 @@ class YOLOv5Detector:
         self.conf_thres = conf
         self.iou_thres = iou
 
+        ort = _runtime()
         available = ort.get_available_providers()
         if "SpaceMITExecutionProvider" in available:
             providers = ["SpaceMITExecutionProvider", "CPUExecutionProvider"]
         else:
             providers = ["CPUExecutionProvider"]
-        self.session = ort.InferenceSession(model_path, providers=providers)
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        options.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(model_path, sess_options=options, providers=providers)
+        if providers[0] not in self.session.get_providers():
+            raise RuntimeError(f"{providers[0]} initialization failed; refusing silent fallback")
         self.input_name = self.session.get_inputs()[0].name
         self.input_shape = self.session.get_inputs()[0].shape
         self.output_shape = self.session.get_outputs()[0].shape
@@ -348,10 +407,13 @@ class YoloTrafficLightNode(Node):
         self.declare_parameter("conf", 0.40)
         self.declare_parameter("iou", 0.45)
         self.declare_parameter("infer_fps", 15.0)
+        self.declare_parameter("walk_calibration", "")
+        self.declare_parameter("light_backend", "yolo")
 
         # 状态去抖：连续 N 帧一致才切换
         self.declare_parameter("red_confirm_frames", 2)
-        self.declare_parameter("green_confirm_frames", 3)
+        horizontal = self.get_parameter("light_backend").value == "horizontal"
+        self.declare_parameter("green_confirm_frames", 2 if horizontal else 3)
         self.declare_parameter("unknown_confirm_frames", 5)
         # 心跳：即使状态没变也周期性重发（秒，<=0 关闭）
         self.declare_parameter("heartbeat_period", 1.0)
@@ -378,59 +440,40 @@ class YoloTrafficLightNode(Node):
         self.perception_topic = gp("perception_topic").value
         self.publish_image = bool(gp("publish_image").value)
         self.image_topic = gp("image_topic").value
-
-        if not os.path.isfile(self.model_path):
-            raise FileNotFoundError(f"YOLO model not found: {self.model_path}")
-
-        # ---- 类名：auto 时从 ONNX 元数据读取 ----
-        names_param = str(gp("names").value).strip()
-        if names_param.lower() == "auto":
-            names = read_names_from_onnx(self.model_path)
-            if names:
-                self.get_logger().info(f"names: 从 ONNX 元数据读取 -> {names}")
-            else:
-                names = ["green", "red"]
-                self.get_logger().warn(
-                    "names: 无法从 ONNX 读元数据，回退为 ['green','red']（本车模型实测顺序）"
-                )
+        walk_path = gp("walk_calibration").value
+        self.walk_calibration = None
+        if task1_crosswalk is None:
+            if walk_path:
+                raise RuntimeError('walk_calibration requires task1_crosswalk.py')
+            self.get_logger().warn('task1_crosswalk.py absent; lights only')
+        elif walk_path:
+            self.walk_calibration = task1_crosswalk.load_calibration(walk_path)
         else:
-            names = [n.strip() for n in names_param.split(",") if n.strip()]
+            self.get_logger().info('斑马线仅做图像确认，未加载地面测距标定')
 
-        if not names:
-            raise ValueError("names 不能为空")
-        for bad in names:
-            if "_light" in bad.lower() or bad.lower() not in ("red", "green"):
-                self.get_logger().warn(
-                    f"names 里出现 '{bad}'：颜色/状态判断只认精确的 'red' / 'green'。"
-                    "若来自 scripts/dataset/dataset.yaml 的 ['red_light','green_light']，"
-                    "那是错误的，会导致红绿颠倒或状态失效。"
-                )
-        self.names = names
-
-        # ---- 模型 ----
-        self.detector = YOLOv5Detector(
-            self.model_path, self.names,
-            img_size=self.img_size, conf=self.conf, iou=self.iou,
-        )
-        out_shape = self.detector.output_shape
-        self.get_logger().info(
-            f"YOLO input={self.detector.input_name} {self.detector.input_shape} "
-            f"output={out_shape} providers={self.detector.session.get_providers()}"
-        )
-        if (
-            isinstance(out_shape, (list, tuple))
-            and len(out_shape) == 3
-            and isinstance(out_shape[-1], int)
-        ):
-            expected = 5 + len(self.names)
-            if out_shape[-1] != expected:
-                raise ValueError(
-                    f"模型输出最后一维是 {out_shape[-1]}，但 5 + 类别数 = {expected}。"
-                    "请检查 names 是否与模型匹配。"
-                )
+        backend = gp("light_backend").value
+        self.horizontal = None
+        if backend == "horizontal":
+            from task1_signal import signal
+            if task1_crosswalk is None:
+                raise RuntimeError("horizontal mode requires task1_crosswalk.py")
+            self.horizontal = signal
+        elif backend == "yolo":
+            self._load_yolo()
+        else:
+            raise ValueError("light_backend must be yolo or horizontal")
 
         # ---- 发布 ----
-        self.publisher = self.create_publisher(String, self.perception_topic, 10)
+        # The race-specific detector must never release go.py's legacy stop.
+        self.publisher = (None if self.horizontal else
+                          self.create_publisher(String, self.perception_topic, 10))
+        # Task 1 needs frame evidence: legacy heartbeats are not detections.
+        self.frame_pub = self.create_publisher(String, '/task1/light_frame', 1)
+        self.diag = None
+        directory = os.environ.get("TASK1_VISION_DIAG_DIR")
+        if directory and self.horizontal:
+            self.diag = SignalDiagnostics(directory, self.get_logger())
+            self.create_subscription(String, '/task1/status', self.diag.status, 1)
         self.image_publisher = None
         if self.publish_image:
             try:
@@ -477,13 +520,66 @@ class YoloTrafficLightNode(Node):
 
         self.timer = self.create_timer(1.0 / 30.0, self.on_timer)
         self.get_logger().info(
-            f"发布 {self.perception_topic}；去抖 RED={self.confirm_frames['RED']} "
+            f"发布 /task1/light_frame ({backend})，去抖 RED={self.confirm_frames['RED']} "
             f"GREEN={self.confirm_frames['GREEN']} UNKNOWN={self.confirm_frames['UNKNOWN']} "
             f"帧；推理上限 {1.0/self.infer_interval:.1f} Hz"
         )
 
     # ------------------------------------------------------------------ #
+    def _load_yolo(self):
+        if not os.path.isfile(self.model_path):
+            raise FileNotFoundError(f"YOLO model not found: {self.model_path}")
+
+        # ---- 类名：auto 时从 ONNX 元数据读取 ----
+        names_param = str(self.get_parameter("names").value).strip()
+        if names_param.lower() == "auto":
+            names = read_names_from_onnx(self.model_path)
+            if names:
+                self.get_logger().info(f"names: 从 ONNX 元数据读取 -> {names}")
+            else:
+                names = ["green", "red"]
+                self.get_logger().warn(
+                    "names: 无法从 ONNX 读元数据，回退为 ['green','red']（本车模型实测顺序）"
+                )
+        else:
+            names = [n.strip() for n in names_param.split(",") if n.strip()]
+
+        if not names:
+            raise ValueError("names 不能为空")
+        for bad in names:
+            if "_light" in bad.lower() or bad.lower() not in ("red", "green"):
+                self.get_logger().warn(
+                    f"names 里出现 '{bad}'：颜色/状态判断只认精确的 'red' / 'green'。"
+                    "若来自 scripts/dataset/dataset.yaml 的 ['red_light','green_light']，"
+                    "那是错误的，会导致红绿颠倒或状态失效。"
+                )
+        self.names = names
+
+        # ---- 模型 ----
+        self.detector = YOLOv5Detector(
+            self.model_path, self.names,
+            img_size=self.img_size, conf=self.conf, iou=self.iou,
+        )
+        out_shape = self.detector.output_shape
+        self.get_logger().info(
+            f"YOLO input={self.detector.input_name} {self.detector.input_shape} "
+            f"output={out_shape} providers={self.detector.session.get_providers()}"
+        )
+        if (
+            isinstance(out_shape, (list, tuple))
+            and len(out_shape) == 3
+            and isinstance(out_shape[-1], int)
+        ):
+            expected = 5 + len(self.names)
+            if out_shape[-1] != expected:
+                raise ValueError(
+                    f"模型输出最后一维是 {out_shape[-1]}，但 5 + 类别数 = {expected}。"
+                    "请检查 names 是否与模型匹配。"
+                )
+
     def _publish(self, state):
+        if self.publisher is None:
+            return
         msg = String()
         msg.data = json.dumps(
             {"traffic_light": state, "crosswalk": False}, separators=(",", ":")
@@ -539,10 +635,31 @@ class YoloTrafficLightNode(Node):
         self.last_sequence = sequence
         self.next_infer_time = now + self.infer_interval
 
-        annotated, raw_state, boxes, scores, class_ids, inference_ms = \
-            self.detector.detect(frame)
+        if self.horizontal:
+            started = time.perf_counter()
+            raw_state = self.horizontal(frame)
+            annotated, boxes = frame, []
+            inference_ms = (time.perf_counter()-started)*1000.
+        else:
+            annotated, raw_state, boxes, _, _, inference_ms = self.detector.detect(frame)
 
+        walk = None
+        if task1_crosswalk is not None:
+            try:
+                walk = task1_crosswalk.detect(frame, self.walk_calibration)
+            except (ValueError, cv2.error) as exc:
+                self.get_logger().warn(f'斑马线观测无效: {exc}', throttle_duration_sec=2.)
         self._debounce(raw_state)
+        # Use the camera read time on this host, not the end of inference. A
+        # conflicting/unknown raw frame must never extend a previous green.
+        self.frame_pub.publish(String(data=json.dumps({
+            'sequence': sequence, 'captured': last_frame_time,
+            'raw_light': raw_state, 'light': raw_state if raw_state == self.current_state else 'UNKNOWN',
+            'walk': walk,
+        })))
+
+        if getattr(self, 'diag', None):
+            self.diag.offer(frame, sequence, last_frame_time, raw_state)
 
         # 状态变化立即发布
         if self.current_state != self.last_published:
@@ -563,7 +680,7 @@ class YoloTrafficLightNode(Node):
 
         self.get_logger().debug(
             f"raw={raw_state} stable={self.current_state} "
-            f"objects={len(boxes)} yolo={inference_ms:.1f}ms"
+            f"objects={len(boxes)} light={inference_ms:.1f}ms"
         )
 
     def destroy_node(self):
@@ -572,6 +689,8 @@ class YoloTrafficLightNode(Node):
             self.reader.stop()
         except Exception:
             pass
+        if self.diag:
+            self.diag.worker.shutdown(wait=False)
         super().destroy_node()
 
 
@@ -584,7 +703,9 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     except Exception as exc:
-        print(f"[yolo_traffic_light_node] 启动失败: {exc}")
+        if not rclpy.ok():
+            return 0
+        print(f"[yolo_traffic_light_node] 运行失败 {exc!r}")
         return 1
     finally:
         if node is not None:

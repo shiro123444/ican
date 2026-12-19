@@ -477,3 +477,194 @@ def servo_pwm_caps(neutral_pwm, left_max_pwm=SERVO_REL_MAX_PWM,
     l_cap = max(0.0, min(l_req, SERVO_REL_MAX_PWM, SERVO_PWM_MAX - u0))
     r_cap = max(0.0, min(r_req, SERVO_REL_MAX_PWM, u0 - SERVO_PWM_MIN))
     return l_cap, r_cap
+
+
+# ---------------------------------------------------------------------------
+# 转向回正消回差补偿（steer_return.json：一次性反向短脉冲，解决转弯后斜着走）
+# ---------------------------------------------------------------------------
+RETURN_KICK_MAX_PWM = 35
+DEFAULT_STEER_RETURN = {
+    "version": 1,
+    "reverse_servo_pwm": NEUTRAL_SERVO_PWM,  # 每台车单独标定。缺省不改变倒车转向
+    "enabled": True,
+    "kick_pwm": 11,         # 实测 11 µs (≈0.99°) 把 ±30/±44 回中残差从 ~3.5° 压到 <0.3°
+    "move_sec": 0.35,       # 行驶中反向脉冲时长（实测 0.14~0.32s 已到位，短脉冲防行驶过拐）
+    "stop_sec": 0.45,       # 静止回正反向脉冲时长
+    "min_turn_deg": 2.0,    # 至少打舵 >=2.0° (≈22 µs) 才触发回正补偿，微调不误触发
+    "updated_at": "",
+}
+
+
+def _parse_bool_flag(val, default=True):
+    if val is None:
+        return bool(default)
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        if not math.isfinite(float(val)):
+            raise ValueError("enabled 不是有效布尔值")
+        return bool(val)
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if s in ("1", "true", "on", "yes", "y"):
+            return True
+        if s in ("0", "false", "off", "no", "n"):
+            return False
+    raise ValueError("enabled 无效：%r" % (val,))
+
+
+def normalize_steer_return(raw):
+    """校验并规范化 steer_return.json 配置。"""
+    if not isinstance(raw, dict):
+        raise ValueError("回正补偿配置必须是 JSON 对象")
+    enabled = _parse_bool_flag(raw.get("enabled"), DEFAULT_STEER_RETURN["enabled"])
+    kick_raw = raw.get("kick_pwm", DEFAULT_STEER_RETURN["kick_pwm"])
+    kick_pwm = _parse_strict_int(kick_raw, "kick_pwm")
+    if not (0 <= kick_pwm <= RETURN_KICK_MAX_PWM):
+        raise ValueError("kick_pwm 超出安全范围 0..%d（当前 %d）"
+                         % (RETURN_KICK_MAX_PWM, kick_pwm))
+    reverse_pwm = _parse_strict_int(raw.get("reverse_servo_pwm", NEUTRAL_SERVO_PWM),
+                                   "reverse_servo_pwm")
+    if abs(reverse_pwm - NEUTRAL_SERVO_PWM) > 35:
+        raise ValueError("倒车舵机 PWM 必须在 1465..1535 以内")
+    move_sec = _parse_strict_float(
+        raw.get("move_sec", DEFAULT_STEER_RETURN["move_sec"]), "move_sec")
+    if not (0.05 <= move_sec <= 1.20):
+        raise ValueError("move_sec 超出 0.05..1.20 秒（当前 %g）" % move_sec)
+    stop_sec = _parse_strict_float(
+        raw.get("stop_sec", DEFAULT_STEER_RETURN["stop_sec"]), "stop_sec")
+    if not (0.05 <= stop_sec <= 1.20):
+        raise ValueError("stop_sec 超出 0.05..1.20 秒（当前 %g）" % stop_sec)
+    min_turn_deg = _parse_strict_float(
+        raw.get("min_turn_deg", DEFAULT_STEER_RETURN["min_turn_deg"]), "min_turn_deg")
+    if not (0.5 <= min_turn_deg <= 20.0):
+        raise ValueError("min_turn_deg 超出 0.5..20°（当前 %g）" % min_turn_deg)
+    return {
+        "version": 1,
+        "enabled": bool(enabled),
+        "kick_pwm": int(kick_pwm),
+        "reverse_servo_pwm": reverse_pwm,
+        "move_sec": round(float(move_sec), 3),
+        "stop_sec": round(float(stop_sec), 3),
+        "min_turn_deg": round(float(min_turn_deg), 2),
+        "updated_at": str(raw.get("updated_at") or ""),
+    }
+
+
+def load_steer_return(path):
+    """读取 steer_return.json，返回 (cfg, err)；缺失或损坏时回退安全默认值。"""
+    default = dict(DEFAULT_STEER_RETURN)
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except FileNotFoundError:
+        return default, None
+    except Exception as exc:  # noqa: BLE001
+        return default, "读取失败：%s" % exc
+    try:
+        return normalize_steer_return(raw), None
+    except Exception as exc:  # noqa: BLE001
+        return default, "配置无效：%s" % exc
+
+
+def save_steer_return(path, cfg):
+    """校验并原子写入 steer_return.json。"""
+    out = normalize_steer_return(cfg)
+    out["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    d = os.path.dirname(os.path.abspath(path))
+    if d:
+        os.makedirs(d, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(out, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+    os.replace(tmp, path)
+    return out
+
+
+class ReturnCompensator:
+    """转向回中一次性反向短脉冲状态机（输入未叠 trim 的遥控角 90=中位）。
+
+    方向约定（与实车 teleopCallback `2500 - ang*2000/180` 一致）：
+      * 左转：`ang < 90`（舵机 PWM > 中位），记 `side = -1`；
+        回中时输出 `90 + kick_deg`（短暂往右拉回 `kick_pwm` µs），到期归 `90`。
+      * 右转：`ang > 90`（舵机 PWM < 中位），记 `side = +1`；
+        回中时输出 `90 - kick_deg`（短暂往左拉回 `kick_pwm` µs），到期归 `90`。
+      * 任何新转向、主动取消或断流（>0.75s）立即抢占并清零，绝不滞留旧脉冲。
+    """
+
+    CENTER_EPS_DEG = 0.5
+    STALE_GAP_SEC = 0.75
+
+    def __init__(self, cfg=None):
+        self.enabled = True
+        self.kick_pwm = 11
+        self.move_sec = 0.35
+        self.stop_sec = 0.45
+        self.min_turn_deg = 2.0
+        self.side = 0
+        self.until = 0.0
+        self.last_tick = None
+        if cfg is not None:
+            self.update_config(cfg)
+
+    def update_config(self, cfg):
+        norm = normalize_steer_return(cfg if isinstance(cfg, dict) else {})
+        self.enabled = bool(norm["enabled"])
+        self.kick_pwm = int(norm["kick_pwm"])
+        self.move_sec = float(norm["move_sec"])
+        self.stop_sec = float(norm["stop_sec"])
+        self.min_turn_deg = float(norm["min_turn_deg"])
+        if not self.enabled or self.kick_pwm <= 0:
+            self.reset()
+        return norm
+
+    def config_dict(self):
+        return {
+            "enabled": bool(self.enabled),
+            "kick_pwm": int(self.kick_pwm),
+            "kick_deg": round(self.kick_pwm * 0.09, 3),
+            "move_sec": round(self.move_sec, 3),
+            "stop_sec": round(self.stop_sec, 3),
+            "min_turn_deg": round(self.min_turn_deg, 2),
+        }
+
+    def reset(self):
+        self.side = 0
+        self.until = 0.0
+        self.last_tick = None
+
+    def is_active(self, now):
+        return self.until > 0.0 and float(now) < self.until
+
+    def step(self, ang, now, *, moving=False, cancel=False):
+        ang_f = finite_float(ang, NEUTRAL_ANG)
+        now_f = float(now)
+        if cancel or not self.enabled or self.kick_pwm <= 0:
+            self.reset()
+            return ang_f
+        if self.last_tick is not None and (now_f - self.last_tick) > self.STALE_GAP_SEC:
+            self.reset()
+        self.last_tick = now_f
+
+        delta = ang_f - NEUTRAL_ANG
+        if abs(delta) >= self.min_turn_deg:
+            self.side = 1 if delta > 0.0 else -1
+            self.until = 0.0
+            return ang_f
+        if abs(delta) > self.CENTER_EPS_DEG:
+            # 用户给了小角度微打舵：不发反向脉冲抢方向，同时清掉旧武装
+            self.side = 0
+            self.until = 0.0
+            return ang_f
+        if self.side == 0:
+            return ang_f
+        if self.until <= 0.0:
+            dur = self.move_sec if moving else self.stop_sec
+            self.until = now_f + dur
+        if now_f >= self.until:
+            self.side = 0
+            self.until = 0.0
+            return ang_f
+        offset_deg = round(self.kick_pwm * 0.09, 4)
+        return round(NEUTRAL_ANG - self.side * offset_deg, 4)

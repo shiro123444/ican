@@ -8,8 +8,10 @@ Windows 上 RosBridge 初始化会因为没有 rclpy 提前返回，但字段都
 
 import os
 import sys
+import tempfile
 import time
 import types
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "car"))
@@ -196,6 +198,200 @@ def test_recorder_ignores_script():
         W.REC = old
 
 
+def test_return_kick_and_preemption():
+    b = make_bridge()
+    b.safety = False
+    b.steer_trim = -1.0  # 校准后中位 89.0° (PWM ~1511)
+    if b._return_comp is not None:
+        b._return_comp.update_config({
+            "enabled": True, "kick_pwm": 11,
+            "move_sec": 0.20, "stop_sec": 0.25, "min_turn_deg": 2.0,
+        })
+    # 1) 左转 (ang=64 < 90) -> 松方向继续前进 (ang=90) -> 应发一次 +0.99° 反向脉冲再归中
+    b.set_command(1550, 64)
+    ok(tick(b) == (1550.0, 63.0), "左转叠 trim=-1° 应为 63°")
+    b.set_command(1550, 90)
+    lin1, ang1 = tick(b)
+    ok(lin1 == 1550.0 and abs(ang1 - 89.99) < 1e-3,
+       f"左转回中应发 89.0+0.99=89.99°，实际 {(lin1, ang1)}")
+    time.sleep(0.22)
+    b._last_cmd = time.monotonic()
+    lin2, ang2 = tick(b)
+    ok(lin2 == 1550.0 and abs(ang2 - 89.0) < 1e-3,
+       f"脉冲到期后应回到 89.0° 且不重触发，实际 {(lin2, ang2)}")
+
+    # 2) 右转 (ang=116 > 90) -> 回正后立刻又打左转 -> 必须立即抢占不滞留
+    b.set_command(1550, 116)
+    ok(tick(b) == (1550.0, 115.0), "右转叠 trim=-1° 应为 115°")
+    b.set_command(1550, 90)
+    _, ang_r = tick(b)
+    ok(abs(ang_r - 88.01) < 1e-3, f"右转回中应发 89.0-0.99=88.01°，实际 {ang_r}")
+    b.set_command(1550, 70)
+    ok(tick(b) == (1550.0, 69.0), "新转向指令必须立即抢占反向脉冲")
+
+
+def test_forward_to_reverse_neutral_dwell_and_jog():
+    b = make_bridge()
+    b.safety = False
+    old_dwell = W.CONFIG.get("reverse_neutral_dwell", 0.32)
+    old_rb = W.CONFIG.get("reverse_boost", 80.0)
+    old_to = W.CONFIG.get("cmd_timeout", 0.3)
+    W.CONFIG["reverse_neutral_dwell"] = 0.15
+    W.CONFIG["reverse_boost"] = 80.0
+    W.CONFIG["cmd_timeout"] = 0.12
+    try:
+        # 刚前进 -> 立刻切后退：先发 1500 中位过渡，随后自动触发倒车起步与持续后退
+        b.set_command(1555, 90)
+        ok(tick(b)[0] == 1555.0, "前进输出 1555")
+        b.set_command(1405, 90)
+        ok(tick(b)[0] == 1500.0, "前进刚切倒车应先自动发 1500 中位防电调锁刹车")
+        time.sleep(0.17)
+        b._last_cmd = time.monotonic()
+        rev_out = tick(b)[0]
+        ok(rev_out <= 1405.0 and rev_out < 1499.0,
+           f"中立过渡结束后应自动进入倒车（含起步补偿），实际 {rev_out}")
+
+        # 静止已满中立时长 -> 直接倒车无额外等待，且 jog 租约不被短 cmd_timeout 提前掐断
+        b.stop_command()
+        tick(b)
+        time.sleep(0.17)
+        b.jog_command(1405, 90, 0.25)
+        ok(tick(b)[0] <= 1405.0, "静止点动后退应立即输出倒车 PWM")
+        time.sleep(0.16)  # 已超过 cmd_timeout=0.12s，但仍在 jog 0.25s 租约内
+        ok(tick(b)[0] <= 1405.0, "jog 租约期内不应被 cmd_timeout 提前掐回 1500")
+    finally:
+        W.CONFIG["reverse_neutral_dwell"] = old_dwell
+        W.CONFIG["reverse_boost"] = old_rb
+        W.CONFIG["cmd_timeout"] = old_to
+
+
+def reverse_bridge():
+    b = make_bridge()
+    b._steer_return_cfg = dict(W.MM.DEFAULT_STEER_RETURN)
+    b._return_comp.update_config(b._steer_return_cfg)
+    b.guard = True
+    b._scan_time = time.time()
+    b._sector_net = lambda *args: (0, 2.0)
+    return b
+
+
+def test_ground_reverse_sequence():
+    with patch.object(time, "monotonic", return_value=70.0) as now:
+        b = reverse_bridge()
+        b.jog_command(1395, 90, 1.0)
+        for t, expected in ((0, 1395), (.15, 1500), (.34, 1500),
+                            (.41, 1395), (1.36, 1395), (1.41, 1500)):
+            now.return_value = 70.0 + t
+            ok(tick(b) == (expected, 90), f"倒车点动 {t}s 应输出 {expected}")
+        b.jog_command(1395, 90, 1.0)
+        now.return_value += .25
+        ok(tick(b)[0] == 1395, "连续倒车无需再次换向")
+        b.stop_command()
+        tick(b)
+        b.set_command(1553, 90)
+        ok(tick(b)[0] == 1553, "前进测试档")
+        b.stop_command()
+        tick(b)
+        now.return_value += 8
+        b.jog_command(1395, 90, 1.0)
+        ok(tick(b)[0] == 1395, "前进后即使停了很久仍需换向")
+        now.return_value += .16
+        ok(tick(b)[0] == 1500, "松油门")
+        b.stop_command()
+        now.return_value += .28
+        ok(tick(b)[0] == 1500 and not b._jog_until, "停车必须撤销待执行的倒车")
+
+
+def test_ground_reverse_fails_closed():
+    for cause in ("obstacle", "stale", "empty", "brake_off_guard", "cap", "lost", "takeover"):
+        with patch.object(time, "monotonic", return_value=80.0) as now:
+            b = reverse_bridge()
+            if cause == "lost":
+                b._client_remote_mesh = True
+                b.set_command(1395, 90)
+            else:
+                b.jog_command(1395, 90, 1.0)
+            ok(tick(b)[0] == 1395, cause)
+            now.return_value += .16
+            ok(tick(b)[0] == 1500, cause)
+            if cause == "obstacle":
+                b._sector_net = lambda *args: (5, .3)
+            elif cause == "stale":
+                b._scan_time -= 1
+            elif cause == "empty":
+                b._sector_net = lambda *args: (0, None)
+            elif cause == "brake_off_guard":
+                b.guard = False
+            elif cause == "cap":
+                b._move_start -= 1.5
+            elif cause == "takeover":
+                b.set_command(1500, 80)
+            now.return_value += .28
+            ok(tick(b)[0] == 1500, f"{cause} 应取消倒车")
+            b._sector_net = lambda *args: (0, 2.0)
+            b.guard = True
+            b._scan_time = time.time()
+            now.return_value += .2
+            ok(tick(b)[0] == 1500, f"{cause} 消失后不能自行恢复")
+
+
+def test_reverse_steering_calibration():
+    with tempfile.TemporaryDirectory() as ws, patch.dict(W.CONFIG, workspace=ws), \
+            patch.object(time, "monotonic", return_value=120.0) as now:
+        b = reverse_bridge()
+        ok(b.steer_return_status()["reverse_servo_pwm"] == 1500, "未标定车辆默认直行")
+        for pwm in (1464, 1536, 1523.5, True, "bad"):
+            try:
+                b.set_steer_return(reverse_servo_pwm=pwm)
+            except ValueError:
+                continue
+            raise AssertionError(f"意外接受非法 PWM {pwm}")
+        b.set_steer_return(reverse_servo_pwm="1524")
+        b.set_steer_return(kick_pwm=11)
+        ok(W.read_steer_return_from_disk()[0]["reverse_servo_pwm"] == 1524, "保存回正不能覆盖倒车标定")
+        ok(not b.pub.msgs, "保存配置不得发运动命令")
+        b.jog_command(1395, 90, 1.0)
+        for t, motor, servo in ((0, 1395, 1524), (.16, 1500, 1524),
+                                (.43, 1395, 1524), (.96, 1395, 1524),
+                                (1.41, 1500, 1489), (1.91, 1500, 1500)):
+            now.return_value = 120.0 + t
+            lin, ang = tick(b)
+            ok((lin, W.MM.trim_deg_to_pwm(ang - 90)) == (motor, servo), f"换向输出错误 {t}s")
+        b.set_command(1553, 90)
+        ok(tick(b) == (1553, 90), "倒车校准不应改变前进中位")
+        try:
+            b.set_steer_return(reverse_servo_pwm=1500)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("行驶中不能修改倒车舵角")
+
+
+def test_reverse_steering_scope():
+    for mode, expected in (("hold", 87.84), ("right", 94), ("left", 86),
+                           ("trim", 91), ("script", 90), ("short", 90),
+                           ("other_speed", 90), ("off", 90), ("blocked", 90)):
+        b = reverse_bridge()
+        b._steer_return_cfg["reverse_servo_pwm"] = 1524
+        b._steer_return_cfg["enabled"] = mode != "off"
+        b._return_comp.update_config(b._steer_return_cfg)
+        if mode == "trim":
+            b.steer_trim = 1
+        if mode == "blocked":
+            b._sector_net = lambda *args: (4, .31)
+        if mode == "script":
+            b.script_command(b.begin_script(), 1395, 90)
+        elif mode == "short":
+            b.jog_command(1395, 90, .15)
+        else:
+            b.set_command(1400 if mode == "other_speed" else 1395,
+                          {"left": 86, "right": 94}.get(mode, 90))
+        lin, ang = tick(b)
+        ok(abs(ang - expected) < .001, f"{mode} 意外改变舵角 {ang}")
+        if mode == "blocked":
+            ok(lin == 1500 and not b._rev_phase, "遇障取消倒车")
+
+
 def main():
     tests = [
         test_script_publish_and_clamp,
@@ -206,6 +402,12 @@ def main():
         test_trim_clamp,
         test_recorder_hook,
         test_recorder_ignores_script,
+        test_return_kick_and_preemption,
+        test_forward_to_reverse_neutral_dwell_and_jog,
+        test_ground_reverse_sequence,
+        test_ground_reverse_fails_closed,
+        test_reverse_steering_calibration,
+        test_reverse_steering_scope,
     ]
     for t in tests:
         t()

@@ -160,6 +160,9 @@ class ReplayBridge:
         self.steer_trim = 0.0
         self.steer_left = 26.0
         self.steer_right = 26.0
+        self._return_comp = (MM.ReturnCompensator()
+                             if (MM is not None and hasattr(MM, "ReturnCompensator"))
+                             else None)
         self._load_steer_files()
         self._blocked = {"front": None, "rear": None}
 
@@ -210,6 +213,9 @@ class ReplayBridge:
                 self.steer_right = max(5.0, min(36.0, rv))
         except Exception:  # noqa: BLE001
             pass
+        if self._return_comp is not None and MM is not None and hasattr(MM, "load_steer_return"):
+            rcfg, _ = MM.load_steer_return(os.path.join(ws, "steer_return.json"))
+            self._return_comp.update_config(rcfg)
 
     # ------------------------------------------------------------------
     # ROS
@@ -388,10 +394,20 @@ class ReplayBridge:
         now = time.monotonic()
         with self._lock:
             lin, ang = self._lin, self._ang
-            pub = now <= self._pub_until
+            rc = self._return_comp
+            pub = (now <= self._pub_until) or bool(rc is not None and rc.is_active(now))
             brake = now < self._brake_until
             bpwm = self.brake_pwm
             trim = self.steer_trim
+            comp_ang = ang
+            if pub and not brake and rc is not None:
+                was_active = rc.is_active(now)
+                comp_ang = rc.step(ang, now, moving=(abs(lin - 1500.0) > 1.0))
+                if rc.is_active(now):
+                    self._pub_until = max(self._pub_until, rc.until + 0.25)
+                elif was_active:
+                    self._pub_until = max(self._pub_until, now + 0.25)
+                pub = now <= self._pub_until
         lo, hi = self._steer_range()
         if brake:
             # 反向点动优先；不改变上层的目标值
@@ -402,15 +418,17 @@ class ReplayBridge:
             self._publish_once(plin, pang)
         elif pub:
             if MM is not None:
-                plin, pang = MM.clamp_command(lin, ang, trim, lo, hi)
+                plin, pang = MM.clamp_command(lin, comp_ang, trim, lo, hi)
             else:
-                plin, pang = lin, max(lo, min(hi, ang + trim))
+                plin, pang = lin, max(lo, min(hi, comp_ang + trim))
             self._publish_once(plin, pang)
 
     # ---- 给 ReplayPlayer 的接口 ----
     def begin_script(self):
         now = time.monotonic()
         with self._lock:
+            if self._return_comp is not None:
+                self._return_comp.reset()
             self._script_token += 1
             self.script_mode = True
             self._last_script_cmd = now
@@ -445,6 +463,8 @@ class ReplayBridge:
 
     def invalidate_script(self):
         with self._lock:
+            if self._return_comp is not None:
+                self._return_comp.reset()
             self._script_token += 1
             self.script_mode = False
             self._pub_until = 0.0
@@ -452,6 +472,8 @@ class ReplayBridge:
     def stop_command(self):
         now = time.monotonic()
         with self._lock:
+            if self._return_comp is not None:
+                self._return_comp.reset()
             self._script_token += 1
             self.script_mode = False
             self._lin, self._ang = 1500.0, 90.0
@@ -596,6 +618,11 @@ class ReplayBridge:
                 self.steer_left = max(5.0, min(36.0, _as_float(steer.get("left_limit"), 26.0)))
             if "right_limit" in steer:
                 self.steer_right = max(5.0, min(36.0, _as_float(steer.get("right_limit"), 26.0)))
+            if "return_comp" in steer and self._return_comp is not None and isinstance(steer["return_comp"], dict):
+                try:
+                    self._return_comp.update_config(steer["return_comp"])
+                except ValueError:
+                    pass
             self._recompute_blocked_locked()
         return self.config_snapshot()
 
@@ -618,6 +645,8 @@ class ReplayBridge:
                     "trim": self.steer_trim,
                     "left_limit": self.steer_left,
                     "right_limit": self.steer_right,
+                    "return_comp": (self._return_comp.config_dict()
+                                    if self._return_comp is not None else None),
                 },
             }
 

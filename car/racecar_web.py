@@ -125,6 +125,12 @@ CONFIG = {
     "brake_cooldown": 0.8,        # 两次刹车之间的最小间隔
     "reverse_boost": 80.0,
     "reverse_boost_seconds": 0.3,
+    "reverse_neutral_dwell": 0.32,  # 前进刚切倒车时自动补一小段 1500 中位，防电调把首次倒车当刹车锁死
+    # 本车落地实测的倒车档。只给手动遥控的这一档做换向，其他速度和回放沿用原逻辑。
+    "reverse_assist_pwm": 1395,
+    "reverse_request_sec": 0.14,
+    "reverse_release_sec": 0.24,
+    "remote_cmd_timeout": 0.85,     # EasyTier (10.126.126.*) 高延迟链路自适应看门狗（显式松手 /stop 仍立即停）
     "ui_file": "",
     # ---- 录制 / 回放 ----
     "recordings_dir": "",          # 空 = <workspace>/recordings
@@ -745,6 +751,34 @@ def steer_center_snapshot(b=None):
         "driver_probe": None,
         "driver_verified": False,
         "restart_needed": (u0 != 1500),
+    }
+
+
+# ---- 转向回正消回差补偿（steer_return.json：解决转弯回正滞环导致斜着走） ----
+def steer_return_file():
+    return os.path.join(CONFIG.get("workspace", "."), "steer_return.json")
+
+
+def read_steer_return_from_disk():
+    p = steer_return_file()
+    if MM is not None and hasattr(MM, "load_steer_return"):
+        return MM.load_steer_return(p)
+    return ({
+        "version": 1, "enabled": True, "kick_pwm": 11,
+        "move_sec": 0.35, "stop_sec": 0.45, "min_turn_deg": 2.0, "updated_at": "",
+    }, None)
+
+
+def steer_return_snapshot(b=None):
+    if b is not None and hasattr(b, "steer_return_status"):
+        return b.steer_return_status()
+    cfg, err = read_steer_return_from_disk()
+    kp = int(cfg.get("kick_pwm", 11))
+    return {
+        **cfg,
+        "kick_deg": round(kp * 0.09, 3),
+        "active": False,
+        "error": err,
     }
 
 
@@ -1543,10 +1577,22 @@ class RosBridge:
         self._driver_probe = None
         self._steer_center = self._load_steer_center()
         self.steer_trim = float(self._steer_center["deg"])
+        self._steer_return_cfg, self._steer_return_err = read_steer_return_from_disk()
+        self._return_comp = (MM.ReturnCompensator(self._steer_return_cfg)
+                             if (MM is not None and hasattr(MM, "ReturnCompensator"))
+                             else None)
         self._preview_until = 0.0
         self._preview_ang = 90.0
         self._preview_pwm = 1500
         self._last_motor_move = 0.0
+        self._last_fwd_out_t = 0.0
+        self._rev_dwell_until = 0.0
+        self._rev_boost_start = 0.0
+        self._rev_need_release = True  # Web 重启时不知道电调最后行驶的方向
+        self._rev_phase = ""
+        self._rev_phase_t = 0.0
+        self._jog_until = 0.0
+        self._client_remote_mesh = False
         # 雷达朝向（0°/90°/180°/270°）：雷达 0° 对应车的哪个方向。
         # 实测发现"前进却按车尾判断"就是雷达装反（0°=车尾）→ 设 180° 即可。
         self.guard_yaw_offset = self._load_yaw()
@@ -2214,6 +2260,98 @@ class RosBridge:
     def set_trim(self, deg):
         return float(self.set_steer_center(deg=deg)["deg"])
 
+    def steer_return_status(self):
+        now = time.monotonic()
+        with self._lock:
+            cfg = dict(self._steer_return_cfg)
+            err = self._steer_return_err
+            rc = self._return_comp
+            active = bool(rc is not None and rc.is_active(now))
+        kp = int(cfg.get("kick_pwm", 11))
+        return {
+            **cfg,
+            "kick_deg": round(kp * 0.09, 3),
+            "active": active,
+            "error": err,
+        }
+
+    def set_steer_return(self, *, enabled=None, kick_pwm=None, move_sec=None,
+                         stop_sec=None, min_turn_deg=None, reverse_servo_pwm=None):
+        with self._lock:
+            cur = dict(self._steer_return_cfg)
+            if reverse_servo_pwm is not None and (
+                    self.script_mode or self._lin != 1500.0 or self._ang != 90.0
+                    or time.monotonic() < self._brake_until):
+                raise ValueError("请先停车回正，再保存倒车舵机值")
+        cand = dict(cur)
+        if reverse_servo_pwm is not None:
+            cand["reverse_servo_pwm"] = reverse_servo_pwm
+        if enabled is not None:
+            cand["enabled"] = enabled
+        if kick_pwm is not None:
+            cand["kick_pwm"] = kick_pwm
+        if move_sec is not None:
+            cand["move_sec"] = move_sec
+        if stop_sec is not None:
+            cand["stop_sec"] = stop_sec
+        if min_turn_deg is not None:
+            cand["min_turn_deg"] = min_turn_deg
+        if MM is not None and hasattr(MM, "save_steer_return"):
+            saved = MM.save_steer_return(steer_return_file(), cand)
+        else:
+            raise ValueError("回正补偿模块不可用")
+        with self._lock:
+            self._steer_return_cfg = dict(saved)
+            self._steer_return_err = None
+            if self._return_comp is not None:
+                self._return_comp.update_config(saved)
+        print(
+            f"[return_comp] 回正补偿 -> {'开' if saved['enabled'] else '关'} · "
+            f"{saved['kick_pwm']} µs ({saved['kick_pwm']*0.09:.2f}°) · "
+            f"行驶 {saved['move_sec']:.2f}s / 静止 {saved['stop_sec']:.2f}s",
+            flush=True,
+        )
+        return dict(saved)
+
+    def note_client_ip(self, ip):
+        with self._lock:
+            self._client_remote_mesh = str(ip or "").startswith("10.126.126.")
+
+    def jog_command(self, lin, ang, dur_sec):
+        """设置指令和点动截止时间共用一把锁，停止/接管后没有延时回调重新给油。"""
+        dur = max(0.10, min(2.0, float(dur_sec)))
+        self.set_command(lin, ang, jog_sec=dur)
+
+    def _reverse_output(self, now, lin, near):
+        """每拍只处理仍有效的同一条倒车指令。换向中途松手、失联或遇障不能自动续跑。"""
+        with self._lock:
+            phase = self._rev_phase
+            if not phase or self.script_mode or self._lin != CONFIG["reverse_assist_pwm"]:
+                return 1500.0
+            if (self._guard or not self.guard or not self.safety or now < self._brake_until
+                    or near is None or near < self.guard_dist
+                    or not 0 <= time.time() - self._scan_time <= 0.35):
+                self._rev_phase = ""
+                self._jog_until = self._move_start = 0.0
+                self._lin, self._ang = 1500.0, 90.0
+                self._latched = True
+                return 1500.0
+            if lin >= 1499:  # 前进后原有的中立等待还未结束
+                return 1500.0
+            if phase == "wait":
+                self._rev_phase, self._rev_phase_t = "request", now
+            elif phase == "request" and now - self._rev_phase_t >= CONFIG["reverse_request_sec"]:
+                self._rev_phase, self._rev_phase_t = "release", now
+                return 1500.0
+            elif phase == "release":
+                # 按住方向键时必须收到松油门阶段之后的续按，不能凭旧心跳恢复。
+                if (now - self._rev_phase_t < CONFIG["reverse_release_sec"]
+                        or self._last_cmd <= self._rev_phase_t):
+                    return 1500.0
+                self._rev_phase = "drive"
+                self._rev_need_release = False
+            return lin
+
     def start_steer_preview(self, pwm, sec=0.8):
         """安全只打舵不走电机的中位标定预览（不修改持久化配置，不清安全锁）。"""
         if not self.available:
@@ -2245,6 +2383,8 @@ class RosBridge:
             self._preview_pwm = u
             self._preview_ang = ang
             self._preview_until = now + dur
+            if self._return_comp is not None:
+                self._return_comp.reset()
         return {"pwm": u, "ang": round(ang, 2), "sec": round(dur, 2)}
 
     def stop_steer_preview(self):
@@ -2366,8 +2506,20 @@ class RosBridge:
         script_timed_out = False
         safety_note = None
         with self._lock:
+            if self._jog_until > 0.0:
+                if now < self._jog_until:
+                    self._last_cmd = now
+                else:
+                    self._jog_until = 0.0
+                    self._lin, self._ang = 1500.0, 90.0
+                    self._move_start = 0.0
+                    self._last_cmd = now
+                    self._pub_until = max(self._pub_until, now + 0.30)
             # 回放线程每 50ms 喂一次；0.30s 是 6 倍余量，板子负载高时不至于误杀。
-            timeout = 0.30 if self.script_mode else CONFIG.get("cmd_timeout", 0.6)
+            base_to = float(CONFIG.get("cmd_timeout", 0.6))
+            if self._client_remote_mesh:
+                base_to = max(base_to, float(CONFIG.get("remote_cmd_timeout", 0.85)))
+            timeout = 0.30 if self.script_mode else base_to
             if now - self._last_cmd > timeout:
                 self._lin, self._ang = 1500.0, 90.0
                 self._move_start = 0.0
@@ -2380,6 +2532,8 @@ class RosBridge:
                 self._move_start = 0.0
                 self._last_cmd = now
                 self._pub_until = now + 0.20
+                if self._return_comp is not None:
+                    self._return_comp.reset()
                 script_timed_out = True
             # 安全限时：开着安全锁时，连续非中值超过上限就强制回中值，防止一直前进撞车。
             # 回放有自己的总时长上限，这里不套 1.5s（否则长动作必被截）。
@@ -2393,6 +2547,9 @@ class RosBridge:
                 if not self._capped:
                     self._capped = True
                     print(f"[safety] 连续运动超过 {cap}s，已自动停车（松手后才能再动）")
+            if self.script_mode or self._lin != CONFIG["reverse_assist_pwm"]:
+                self._rev_phase = ""
+            assisted = bool(self._rev_phase)
             cmd_lin, cmd_ang = self._lin, self._ang
             lin, ang = self._lin, self._ang
             start = self._move_start
@@ -2445,6 +2602,7 @@ class RosBridge:
         # 前方避障：正前（或正后）方太近就回中值，宁可不动。这是"雷达兜底"，
         # 不管是谁在下发速度（网页遥控 / 键盘 / 点动），都从这里过一道。
         self._guard = None
+        near = None
         if self.guard and abs(lin - 1500.0) > 1.0 and now >= self._brake_until:
             fwd = lin > 1500.0
             # 前进看"车头"、后退看"车尾"（车体坐标，内部按 guard_yaw_offset 换算到雷达角度）
@@ -2513,21 +2671,68 @@ class RosBridge:
             elif self._guard_state == "blocked":
                 self._guard_state = "clear"
                 GUARD_EVENTS.append({"t": time.time(), "ev": "clear", "cmd": self._lin})
-        # 倒车起步补偿：原厂驱动写着「当前不对倒车进行起步补偿」，倒车容易卡在
-        # 静摩擦上起不来；这里在倒车刚起步的 0.3 秒内给一个更低的 PWM 帮它起步。
+        # 前进 -> 倒车电调中立保护 + 倒车起步补偿：
+        #   1) 许多电调从前进(>1500)直接切 <1500 会把第一次反向当刹车锁死而不后退；
+        #      这里若距最近一次前进输出不足 reverse_neutral_dwell (0.32s)，先自动发 1500 中位过渡，随后平滑进倒车。
+        #   2) 倒车起步用独立的 _rev_boost_start 计时（防止前进阶段已占满 _move_start 导致切倒车时丢失起步推力）。
         rb = CONFIG.get("reverse_boost", 0.0) or 0.0
-        if rb > 0 and lin < 1499.0 and start and \
-                (now - start) < CONFIG.get("reverse_boost_seconds", 0.3):
-            lin = min(lin, 1500.0 - rb)
+        if lin < 1499.0 and now >= self._brake_until:
+            dwell = 0.0 if self.script_mode else float(CONFIG.get("reverse_neutral_dwell", 0.32) or 0.0)
+            if dwell > 0.0 and self._last_fwd_out_t > 0.0 and (now - self._last_fwd_out_t) < dwell:
+                self._rev_dwell_until = max(self._rev_dwell_until, self._last_fwd_out_t + dwell)
+            if not self.script_mode and now < self._rev_dwell_until:
+                lin = 1500.0
+                self._rev_boost_start = 0.0
+                with self._lock:
+                    self._pub_until = max(self._pub_until, self._rev_dwell_until + 0.35)
+            else:
+                if self._rev_boost_start == 0.0:
+                    self._rev_boost_start = now
+                if rb > 0 and (now - self._rev_boost_start) < CONFIG.get("reverse_boost_seconds", 0.3):
+                    lin = min(lin, 1500.0 - rb)
+        else:
+            self._rev_boost_start = 0.0
+            if lin > 1501.0:
+                self._rev_dwell_until = 0.0
+        if assisted:
+            lin = self._reverse_output(now, lin, near)
         # 刹车脉冲：覆盖成反向（放最后，避免被倒车起步补偿削掉力度）
         if now < self._brake_until:
             lin = 1500.0 - self.brake_pwm
+
+        # 转向回正消回差脉冲：先计算本拍补偿舵角，并确保脉冲结束后至少再发 0.25s 纯中位帧
+        kick_active = False
+        should_pub = False
+        with self._lock:
+            rc = self._return_comp
+            # 仅对实测档的直线倒车使用单车标定。换向松油门期间保持同一舵角，
+            # 真正停车交由回正逻辑处理。手动转弯、其他中位、脚本和刹车不叠加。
+            if (assisted and self._rev_phase in ("request", "release", "drive")
+                    and not self.script_mode and self.guard and self.safety
+                    and ang == self._ang == 90.0 and self.steer_trim == 0.0
+                    and now >= self._brake_until and rc is not None and rc.enabled):
+                pwm = self._steer_return_cfg.get("reverse_servo_pwm", 1500)
+                ang = 90.0 + MM.pwm_to_trim_deg(pwm)
+                cmd_ang = ang  # 录下实际请求，回放不再额外补一次
+            comp_ang = ang
+            if preview_active and rc is not None:
+                rc.reset()
+            should_pub = (now <= self._pub_until) or bool(rc is not None and rc.is_active(now))
+            if should_pub and rc is not None and not preview_active and not preview_expired:
+                was_active = rc.is_active(now)
+                comp_ang = rc.step(ang, now, moving=(abs(lin - 1500.0) > 1.0))
+                kick_active = rc.is_active(now)
+                if kick_active:
+                    self._pub_until = max(self._pub_until, rc.until + 0.25)
+                elif was_active:
+                    self._pub_until = max(self._pub_until, now + 0.25)
+                should_pub = (now <= self._pub_until)
 
         # ---- 直行自测：指令是"前进 + 方向正"时，量这趟的航向变化 ----
         # 不靠人眼看前轮、也不靠自动驾驶：用户照常手动直行，这里用 IMU 量
         # "这趟直行航向变了多少、用了多久"= 偏航速率(°/s)。同一速度下可横向比较，
         # 样本攒够就线性拟合出"°/s=0"的微调值。
-        want = (cmd_lin - 1500.0) >= 60.0 and abs(cmd_ang - 90.0) <= 4.0
+        want = (cmd_lin - 1500.0) >= 53.0 and abs(cmd_ang - 90.0) < 1.0 and not kick_active
         if want and not self._m_on:
             self._m_on = True
             self._m_t0 = now
@@ -2594,7 +2799,7 @@ class RosBridge:
         # cmd_lin/cmd_ang 是取得锁时的用户命令；安全限时和看门狗回中已经
         # 反映在里面。回放时这些安全层会重新生效。
         if REC is not None and REC.running and not self.script_mode:
-            rec_speed = cmd_lin - 1500.0
+            rec_speed = (lin if assisted else cmd_lin) - 1500.0
             if now < self._brake_until:
                 # 主动刹车/避障点刹期间，车实际是被反向点动的；
                 # 不把这段录成「继续前进」，而是记成停顿（event 仍保留）。
@@ -2618,11 +2823,14 @@ class RosBridge:
             m.angular.z = float(pang)
             self.pub.publish(m)
         # 空闲时不要一直发中值去覆盖 /car_cmd_vel（循迹/导航）。
-        elif now <= self._pub_until:
-            pub_lin, pub_ang = clamp_publish(lin, ang, self.steer_trim)
+        elif should_pub:
+            pub_lin, pub_ang = clamp_publish(lin, comp_ang, self.steer_trim)
             if abs(pub_lin - 1500.0) > 1.0:
                 with self._lock:
                     self._last_motor_move = now
+                    if pub_lin > 1501.0 and now >= self._brake_until:
+                        self._last_fwd_out_t = now
+                        self._rev_need_release = True
             m = self.Twist()
             m.linear.x = float(pub_lin)
             m.angular.z = float(pub_ang)
@@ -2636,7 +2844,7 @@ class RosBridge:
         return abs(lin - 1500.0) <= 1.0 and abs(ang - 90.0) <= 1.0
 
     # ---- 外部接口 ----
-    def set_command(self, lin, ang):
+    def set_command(self, lin, ang, *, jog_sec=None):
         # 常驻回放中收到手动指令：先让 replayd 让出 /teleop_cmd_vel。
         # 正常情况下 HTTP 层已经调过 /takeover；这里是兜底（缓存慢一拍也不会两路抢）。
         if (REPLAY is not None and getattr(REPLAY, "is_daemon", False)
@@ -2650,12 +2858,18 @@ class RosBridge:
         motor_neutral = abs(float(lin) - 1500.0) <= 1.0
         now = time.monotonic()
         with self._lock:
-            # 手动指令 = 人接管：让正在跑的回放 token 与预览立即失效
+            # 手动指令 = 人接管：让正在跑的回放 token、点动租约与预览立即失效
+            self._jog_until = 0.0
+            if lin != CONFIG["reverse_assist_pwm"] or self.script_mode:
+                self._rev_phase = ""
             self._preview_until = 0.0
             self._script_token += 1
             self.script_mode = False
             # 有人操作：从这一刻起持续发；松开后再补 0.35 s 中值，让底盘确实停住。
-            self._pub_until = now + CONFIG.get("cmd_timeout", 0.6) + 0.35
+            to = float(CONFIG.get("cmd_timeout", 0.6))
+            if self._client_remote_mesh:
+                to = max(to, float(CONFIG.get("remote_cmd_timeout", 0.85)))
+            self._pub_until = max(self._pub_until, now + to + 0.35)
             if neutral:
                 self._latched = False
                 self._move_start = 0.0
@@ -2681,6 +2895,19 @@ class RosBridge:
                 self._move_start = 0.0
             elif self._move_start == 0.0:
                 self._move_start = now
+            if (lin == CONFIG["reverse_assist_pwm"] and self.guard and self.safety
+                    and not self._rev_phase and (jog_sec is None or jog_sec >= 1.0)):
+                self._rev_phase = "wait" if self._rev_need_release else "drive"
+            if jog_sec is not None:
+                extra = 0.0
+                if lin < 1499.0 and self._last_fwd_out_t:
+                    extra = max(0.0, self._last_fwd_out_t + CONFIG["reverse_neutral_dwell"] - now)
+                if self._rev_phase == "wait":
+                    extra += CONFIG["reverse_request_sec"] + CONFIG["reverse_release_sec"]
+                self._jog_until = now + jog_sec + extra
+                if self._rev_phase and CONFIG["max_move_seconds"] > 0:
+                    self._jog_until = min(self._jog_until, self._move_start + CONFIG["max_move_seconds"] - 0.03)
+                self._pub_until = max(self._pub_until, self._jog_until + 0.35)
             self._lin, self._ang = float(lin), float(ang)
             self._last_cmd = now
 
@@ -2695,7 +2922,10 @@ class RosBridge:
         """
         now = time.monotonic()
         with self._lock:
+            self._jog_until = 0.0
             self._preview_until = 0.0
+            if self._return_comp is not None:
+                self._return_comp.reset()
             self._script_token += 1
             self.script_mode = False
             self._lin, self._ang = 1500.0, 90.0
@@ -2716,6 +2946,7 @@ class RosBridge:
         """到期/恢复默认时强制回锁并回中：和 _tick 里的到期处理一致。"""
         now = time.monotonic()
         with self._lock:
+            self._jog_until = 0.0
             self._preview_until = 0.0
             self.safety = True
             self._safety_until = 0.0
@@ -2734,7 +2965,10 @@ class RosBridge:
         """回放开始：拿 token，并先给一段中位。"""
         now = time.monotonic()
         with self._lock:
+            self._jog_until = 0.0
             self._preview_until = 0.0
+            if self._return_comp is not None:
+                self._return_comp.reset()
             self._script_token += 1
             self.script_mode = True
             self._last_script_cmd = now
@@ -4667,6 +4901,7 @@ class ReplayProxy:
                 "neutral_servo_pwm": int(sc["neutral_servo_pwm"]),
                 "left_limit": float(min(36.0, lim.get("left", 26.0))),
                 "right_limit": float(min(36.0, lim.get("right", 26.0))),
+                "return_comp": steer_return_snapshot(b),
             },
         }
 
@@ -7315,55 +7550,18 @@ def make_handler(camera, bridge):
                 return probe()
             return cached("sensors", 1.5, probe)
 
-        def _status_obj(self):
-            sens = self._sensors()
-            running_keys = [p.key for p in PROCESSES.values() if p.running()]
-            snap = proc_snapshot()
+        def _training_state(self):
+            # One read per snapshot. Gather live lock, scan and IMU data last, after
+            # process discovery and any calls to the recording/replay services.
             return {
-                "hostname": socket.gethostname(),
-                "version": UI_VERSION,
-                "ip": local_ip(),
-                "web_port": CONFIG["http_port"],
-                "ssh_port": CONFIG["ssh_port"],
-                "workspace": CONFIG["workspace"],
-                "uptime": time.time() - CONFIG["started_at"],
-                "started_at": CONFIG.get("started_at", 0),
-                "camera": bool(camera and camera.available),
-                "teleop": bool(bridge and bridge.available),
+                "boot_id": _boot_id(),
                 "driver_ready": bool(bridge and bridge.available and bridge.subscribers() > 0),
-                "map_ready": bool(bridge and bridge.has_map()),
-                "gui": cached("gui", 3.0, gui_state),
-                "follow": read_follow_status(),
-                "loc": read_loc_status(),
-                "presets": cached("presets", 2.0, read_preset_status),
-                "sensors": sens,
-                "problems": duplicate_report(sens, running_keys, snap),
-                "external": external_components(snap),
                 "safety": bool(bridge and getattr(bridge, "safety", False)),
                 "max_move_seconds": CONFIG.get("max_move_seconds", 0),
                 "reverse_boost": CONFIG.get("reverse_boost", 0),
-                "guard": (bridge.guard_status() if bridge and bridge.available else None),
-        "drift": (bridge.drift_status() if bridge and bridge.available else None),
-        "remote": remote_state(),
-        "notice": notice_state(),
-                "lock": (bridge.lock_state() if bridge and bridge.available else None),
-                "steer_limits": steer_limits(),
-                "nav_steer_comp": cached("nav_steer_comp", 1.0, read_nav_comp),
-                "steer_center": steer_center_snapshot(bridge),
-                "steer_trim": (bridge.steer_trim if bridge and bridge.available else steer_center_snapshot(bridge)["deg"]),
-                "guard_yaw": (bridge.guard_yaw_offset if bridge and bridge.available else 0.0),
-                "near": (NEARFIELD.status() if NEARFIELD is not None else None),
-                "guard_recent": [{**g, "age": round(time.time() - g["t"], 1)}
-                                 for g in list(GUARD_LOG)[-120:]],
-                "guard_events": [{**e, "age": round(time.time() - e["t"], 1)}
-                                 for e in list(GUARD_EVENTS)[-30:]],
-                "teleop_last": ({**LAST_TELEOP,
-                                 "age": round(time.time() - LAST_TELEOP["t"], 1)}
-                                if LAST_TELEOP["t"] else None),
-                "teleop_recent": [{**r, "age": round(time.time() - r["t"], 1)}
-                                  for r in list(TELEOP_LOG)[-12:]],
-                "teleop_topic": CONFIG["teleop_topic"],
-                # ---- 录制 / 回放 ----
+                "follow": read_follow_status(),
+                "loc": read_loc_status(),
+                "actions": [p.status() for p in PROCESSES.values()],
                 "rec": (dict(REC.status(), available=True,
                              dir=recordings_dir())
                         if REC is not None else
@@ -7374,6 +7572,54 @@ def make_handler(camera, bridge):
                            if REPLAY is not None else
                            {"available": False, "running": False, "state": "idle",
                             "error": TR_ERROR or "回放模块未初始化"}),
+                "remote": remote_state(),
+                "steer_limits": steer_limits(),
+                "steer_center": steer_center_snapshot(bridge),
+                "steer_return": steer_return_snapshot(bridge),
+                "steer_trim": (bridge.steer_trim if bridge and bridge.available else steer_center_snapshot(bridge)["deg"]),
+                "near": (NEARFIELD.status() if NEARFIELD is not None else None),
+                "lock": (bridge.lock_state() if bridge and bridge.available else None),
+                "guard": (bridge.guard_status() if bridge and bridge.available else None),
+                "drift": (bridge.drift_status() if bridge and bridge.available else None),
+                "race": {"mode": bool(RACE["mode"]), "running": bool(RACE["running"])},
+            }
+
+        def _status_obj(self):
+            sens = self._sensors()
+            running_keys = [p.key for p in PROCESSES.values() if p.running()]
+            snap = proc_snapshot()
+            training = self._training_state()
+            return {
+                **training,
+                "hostname": socket.gethostname(),
+                "version": UI_VERSION,
+                "ip": local_ip(),
+                "web_port": CONFIG["http_port"],
+                "ssh_port": CONFIG["ssh_port"],
+                "workspace": CONFIG["workspace"],
+                "uptime": time.time() - CONFIG["started_at"],
+                "started_at": CONFIG.get("started_at", 0),
+                "camera": bool(camera and camera.available),
+                "teleop": bool(bridge and bridge.available),
+                "map_ready": bool(bridge and bridge.has_map()),
+                "gui": cached("gui", 3.0, gui_state),
+                "presets": cached("presets", 2.0, read_preset_status),
+                "sensors": sens,
+                "problems": duplicate_report(sens, running_keys, snap),
+                "external": external_components(snap),
+                "notice": notice_state(),
+                "nav_steer_comp": cached("nav_steer_comp", 1.0, read_nav_comp),
+                "guard_yaw": (bridge.guard_yaw_offset if bridge and bridge.available else 0.0),
+                "guard_recent": [{**g, "age": round(time.time() - g["t"], 1)}
+                                 for g in list(GUARD_LOG)[-120:]],
+                "guard_events": [{**e, "age": round(time.time() - e["t"], 1)}
+                                 for e in list(GUARD_EVENTS)[-30:]],
+                "teleop_last": ({**LAST_TELEOP,
+                                 "age": round(time.time() - LAST_TELEOP["t"], 1)}
+                                if LAST_TELEOP["t"] else None),
+                "teleop_recent": [{**r, "age": round(time.time() - r["t"], 1)}
+                                  for r in list(TELEOP_LOG)[-12:]],
+                "teleop_topic": CONFIG["teleop_topic"],
                 "blackbox": ({**BLACKBOX.status(),
                               "prefs": load_blackbox_prefs()}
                              if BLACKBOX is not None else
@@ -7382,8 +7628,7 @@ def make_handler(camera, bridge):
                               "prefs": load_blackbox_prefs()}),
                 "camera_paused": bool(camera and getattr(camera, "paused", False)),
                 "race": {
-                    "mode": bool(RACE["mode"]),
-                    "running": bool(RACE["running"]),
+                    **training["race"],
                     "task": RACE["task"],
                     "step": RACE["step"],
                     "total": len(RACE_SEQS.get(RACE["task"] or "", {}).get("steps", []) or []),
@@ -7393,12 +7638,10 @@ def make_handler(camera, bridge):
                     "tasks": {k: {"label": v["label"], "note": v["note"]}
                               for k, v in RACE_SEQS.items()},
                 },
-                "actions": [p.status() for p in PROCESSES.values()],
                 "viz": viz_state(),
                 "term": term_state(),
                 "switches": switch_snapshot(),
                 "switches_startup": list(SWITCHES_STARTUP_RESTORED),
-                "boot_id": _boot_id(),
             }
 
         def _nav_state_obj(self):
@@ -7459,6 +7702,8 @@ def make_handler(camera, bridge):
                 # 这样车端页面启动时不会先吃一个 404。
                 return self._json({"ok": True, "mode": "car", "version": UI_VERSION})
             if path == "/api/status":
+                if self._q().get("scope") == "training":
+                    return self._json(self._training_state())
                 return self._json(self._status_obj())
             if path == "/api/nav/state":
                 return self._json(self._nav_state_obj())
@@ -7659,6 +7904,9 @@ def make_handler(camera, bridge):
                 return self._json({"ok": True,
                                    "steer_trim": sc["deg"],
                                    "steer_center": sc})
+            if path == "/api/return_comp":
+                return self._json({"ok": True,
+                                   "steer_return": steer_return_snapshot(bridge)})
             if path == "/api/steer_limits":
                 sc = steer_center_snapshot(bridge)
                 lo, hi = steer_ang_range(sc["deg"])
@@ -9102,6 +9350,42 @@ def make_handler(camera, bridge):
                 sc = steer_center_snapshot(bridge)
                 return self._json({"ok": True, "steer_trim": saved["deg"],
                                    "steer_center": sc})
+            if path == "/api/return_comp":
+                q = self._q()
+                kw = {}
+                if "on" in q or "enabled" in q:
+                    kw["enabled"] = q.get("on") if "on" in q else q.get("enabled")
+                if "pwm" in q or "kick_pwm" in q:
+                    kw["kick_pwm"] = q.get("pwm") if "pwm" in q else q.get("kick_pwm")
+                if "move_sec" in q:
+                    kw["move_sec"] = q.get("move_sec")
+                if "stop_sec" in q:
+                    kw["stop_sec"] = q.get("stop_sec")
+                if "min_turn_deg" in q:
+                    kw["min_turn_deg"] = q.get("min_turn_deg")
+                if "reverse_servo_pwm" in q:
+                    kw["reverse_servo_pwm"] = q.get("reverse_servo_pwm")
+                try:
+                    if bridge and hasattr(bridge, "set_steer_return"):
+                        bridge.set_steer_return(**kw)
+                    elif MM is not None and hasattr(MM, "save_steer_return"):
+                        cur, _ = read_steer_return_from_disk()
+                        cur.update({k: v for k, v in kw.items() if v is not None})
+                        MM.save_steer_return(steer_return_file(), cur)
+                    else:
+                        raise ValueError("回正补偿模块不可用")
+                except ValueError as exc:
+                    return self._json({"ok": False, "msg": str(exc)}, 400)
+                except Exception as exc:  # noqa: BLE001
+                    return self._json({"ok": False, "msg": "保存失败：%s" % exc}, 500)
+                if (REPLAY is not None and getattr(REPLAY, "is_daemon", False)
+                        and REPLAY.online):
+                    try:
+                        REPLAY.set_config()
+                    except Exception:  # noqa: BLE001
+                        pass
+                return self._json({"ok": True,
+                                   "steer_return": steer_return_snapshot(bridge)})
             if path == "/api/trim/probe_driver":
                 if PRESETS is None or not hasattr(PRESETS, "probe_driver_params"):
                     return self._json({"ok": False, "msg": "preset_apply.py 不可用"}, 503)
@@ -9265,8 +9549,13 @@ def make_handler(camera, bridge):
                             REPLAY.abort("手动接管", takeover=True)
                     except Exception:  # noqa: BLE001
                         pass
-                bridge.set_command(lin, 90.0)
-                threading.Timer(ms / 1000.0, bridge.stop_command).start()
+                if hasattr(bridge, "note_client_ip"):
+                    bridge.note_client_ip(self.client_address[0])
+                if hasattr(bridge, "jog_command"):
+                    bridge.jog_command(lin, 90.0, ms / 1000.0)
+                else:
+                    bridge.set_command(lin, 90.0)
+                    threading.Timer(ms / 1000.0, bridge.stop_command).start()
                 return self._json({"ok": True, "ms": ms, "lin": lin})
             if path == "/api/offsets":
                 q = self._q()
@@ -9511,6 +9800,8 @@ def make_handler(camera, bridge):
                                 REPLAY.abort("手动接管", takeover=True)
                         except Exception:  # noqa: BLE001
                             pass
+                    if hasattr(bridge, "note_client_ip"):
+                        bridge.note_client_ip(self.client_address[0])
                     bridge.set_command(lin, ang)
                     return self._json({"ok": True,
                                        "lock": bridge.lock_state()})

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>任务一 · 实测雷达与全程模拟</title>
+<style>
+:root{color-scheme:light dark;--paper:#fff;--ink:#191919;--sub:#585858;--rule:#dadde2;--p:#257de0;--q:#f47230;--wall:#818792;--soft:#f5f6f8}
+@media(prefers-color-scheme:dark){:root{--paper:#191919;--ink:#efefef;--sub:#b6b6b6;--rule:#41444a;--p:#338ced;--q:#e76624;--wall:#979ca5;--soft:#24262a}}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);font:14px/1.55 var(--font-sans,system-ui);font-variant-numeric:tabular-nums}main{max-width:1040px;margin:auto}section{border-radius:var(--radius,12px);background:var(--paper);padding:16px;margin-bottom:10px}h2{font-size:16px;line-height:1.4;margin:0;font-weight:650}p{margin:.45em 0;color:var(--sub);font-size:12px}.row{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap}.between{justify-content:space-between}label,summary,button,select{cursor:pointer;font:inherit}label,button,select{font-size:13px}button,select{color:inherit;border:1px solid var(--rule);background:var(--soft);padding:5px 9px;border-radius:7px}input{accent-color:var(--p);vertical-align:middle}input[type=range]{flex:1;min-width:70px}button[aria-pressed=true]{outline:2px solid var(--p);outline-offset:-1px}canvas{width:100%;display:block;touch-action:pan-y}#map{height:232px}#zoom{height:145px;background:var(--soft);border-radius:8px}#overview{position:relative}.detail{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;align-items:center;margin:14px 0 8px}#info{font-size:13px}strong{font-weight:650}.dot,.line,.block{display:inline-block;vertical-align:middle;margin-right:6px}.dot{width:9px;height:9px;background:var(--q);border-radius:50%}.line{width:19px;border-top:3px solid var(--p)}.block{width:9px;height:9px;background:var(--wall)}#tip{position:absolute;pointer-events:none;white-space:pre-line;max-width:185px;background:var(--paper);border:1px solid var(--rule);border-radius:6px;padding:5px 9px;font-size:12px;box-shadow:0 3px 8px #0002}.guide{display:flex;flex-wrap:wrap;gap:5px 16px;font-size:12px;margin-top:9px}.panel{display:grid;grid-template-columns:76px minmax(110px,1fr) 66px;gap:6px;align-items:center;position:relative;margin:11px 0}.rail{height:10px;position:relative;border-radius:0 4px 4px 0;background:var(--soft)}.fill{background:var(--p);height:10px;border-radius:0 4px 4px 0}.rail:after{content:'';position:absolute;top:-4px;height:18px;border-left:1px dashed var(--ink);left:var(--target)}.number{text-align:right}.axis{font-size:11px;color:var(--sub)}details{margin-top:10px}summary{font-size:13px}.scroll{overflow:auto;max-height:290px}table{width:100%;font-size:12px;white-space:nowrap;text-align:right;border-collapse:collapse}th,td{padding:5px 7px;border-bottom:1px solid var(--rule)}th{position:sticky;top:0;background:var(--paper)}td:first-child,th:first-child{text-align:left}#key{font-size:13px}#help{min-height:1.5em}#clock{min-width:62px;text-align:right;font-size:12px}.thin{border-top:1px solid var(--rule);padding-top:12px}button:disabled{cursor:default;opacity:.55}
+@media(max-width:520px){.detail{grid-template-columns:1fr;gap:6px}#map{height:154px}section{padding:12px}.panel{font-size:12px;grid-template-columns:66px minmax(75px,1fr) 53px}.guide{gap:3px 11px}.row{gap:6px 8px}#zoom{height:132px}}
+@media print{.fill{background:repeating-linear-gradient(45deg,#444 0 1px,transparent 1px 4px);border:1px solid}}
+</style>
+<main><section>
+<div class="row between"><h2>实测点云与规划路线</h2><span id="key"></span></div>
+<div class="guide"><span><i class="line"></i>规划线 · 全程前进</span><span><i class="dot"></i>实测停车点</span><span><i class="block"></i>旧图围挡</span></div>
+<div id="overview"><canvas id="map" aria-label="等比例赛道，点选橙色停车点查看扫描，蓝色为规划路线"></canvas><div id="tip" hidden></div></div>
+<div class="row"><button id="observed" aria-pressed="true">实测回看</button><button id="model" aria-pressed="false">整圈仿真</button><label><input type="checkbox" id="sites" checked>多站回波</label><label><input type="checkbox" id="raw">首帧原始点</label></div>
+<div class="detail"><canvas id="zoom" aria-label="等比例局部放大：车身矩形与前进方向"></canvas><div id="info" aria-live="polite"></div></div>
+<div class="row"><button id="play">播放</button><input type="range" id="scrub" aria-label="选择实测停车点或仿真时刻" min="0" step="1"><output id="clock"></output></div>
+<p id="help"></p><details><summary>逐站数据与匹配质量</summary><div class="scroll"><table><thead><tr><th>停车点</th><th>x / m</th><th>y / m</th><th>航向 °</th><th>匹配率</th><th>有效束</th><th>结束原因</th></tr></thead><tbody id="rows"></tbody></table></div></details>
+</section>
+<section><div class="row between"><h2>不同直道限速下的整圈用时</h2><label>红灯周期 <select id="red" aria-label="红灯周期（秒）"></select></label></div>
+<p>发车至停稳确认，含两次斑马线停车与等灯。虚线为 60 秒目标。</p><div id="bars"></div><div class="panel axis"><span>上限</span><div class="row between"><span>0 秒</span><span id="max"></span></div><span class="number">用时</span></div>
+<p class="thin">超过 0.55 m/s 的档位仅用于仿真。地面线位与停车框来自旧图估计；图中定位和几何余量不能替代实车验收。</p></section></main>
+<script type="application/json" id="payload">__DATA__</script>
+<script>
+const $=id=>document.getElementById(id),D=JSON.parse($('payload').textContent),fmt=(x,n=2)=>Number(x).toFixed(n);
+const colors=()=>Object.fromEntries(['p','q','sub','ink','paper','rule','wall'].map(k=>[k,getComputedStyle(document.documentElement).getPropertyValue('--'+k).trim()]));
+function unpack(s){const b=atob(s),v=new DataView(Uint8Array.from(b,c=>c.charCodeAt(0)).buffer),a=[];for(let i=0;i<b.length;i+=4)a.push([v.getInt16(i,true)/1000,v.getInt16(i+2,true)/1000]);return a}
+const wall=unpack(D.map),sites=unpack(D.sites),stops=D.rows.map(r=>[+r.x,+r.y]);let model=false,idx=Math.min(28,stops.length-1),timer=0,projection;
+const reasons={'timer':'按时结束','clearance':'间距保护','no ack':'无回读','yaw/imu':'航向限制','web neutral':'回中','stripe coast':'斑马线滑行'};
+const state=()=>model?D.trace[idx]:[idx,...stops[idx],Number(D.rows[idx].yaw_deg)*Math.PI/180];
+function plot(el,detail){const C=colors(),w=el.clientWidth,h=el.clientHeight,px=Math.max(1,window.devicePixelRatio||1),[t,x,y,a]=state();el.width=w*px;el.height=h*px;const g=el.getContext('2d');g.scale(px,px);const k=detail?Math.min(w/3.25,h/1.65):Math.min((w-12)/16.5,(h-42)/4.15),cx=detail?x:7.55,cy=detail?y:.61;const X=u=>w/2+(u-cx)*k,Y=v=>h/2-(v-cy)*k;
+if(!detail)projection=(x,y)=>[X(x),Y(y)];
+function cloud(pts,size,c){g.fillStyle=c;for(const [u,v] of pts){if(X(u)<0||X(u)>w||Y(v)<0||Y(v)>h)continue;g.fillRect(X(u)-size/2,Y(v)-size/2,size,size)}}
+function dot(u,v,rad,fill,edge=C.paper){g.beginPath();g.arc(X(u),Y(v),rad,0,Math.PI*2);g.fillStyle=fill;g.fill();g.lineWidth=1.4;g.strokeStyle=edge;g.stroke()}
+function text(s,x,y,align='center'){g.textAlign=align;g.font='12px system-ui';g.strokeStyle=C.paper;g.lineWidth=3;g.strokeText(s,x,y);g.fillStyle=C.ink;g.fillText(s,x,y)}
+g.strokeStyle=C.rule;g.lineWidth=.7;g.beginPath();for(let i=-2;i<=18;i+=detail?1:2){g.moveTo(X(i),0);g.lineTo(X(i),h)}for(let j=-2;j<=4;j++){g.moveTo(0,Y(j));g.lineTo(w,Y(j))}g.stroke();
+cloud(wall,Math.max(1.3,k*.05),C.wall);if($('sites').checked)cloud(sites,detail?2.5:1.45,C.ink);
+if(!model&&detail){const row=D.rows[idx];if($('raw').checked)cloud(unpack(row.raw),4,C.wall);cloud(unpack(row.points),2.6,C.q)}
+g.strokeStyle=C.sub;g.lineWidth=1;g.setLineDash([4,3]);for(const b of [D.signal,D.finish])g.strokeRect(X(b.box_x[0]),Y(b.box_y[1]),k*(b.box_x[1]-b.box_x[0]),k*(b.box_y[1]-b.box_y[0]));g.setLineDash([]);
+g.beginPath();for(const [,u,v] of D.profile)g.lineTo(X(u),Y(v));g.strokeStyle=C.p;g.lineWidth=2.4;g.stroke();
+if(!detail){for(const [i,[u,v]] of stops.entries()){if(D.rows[i].accepted==='True')dot(u,v,w<470?2.7:4,C.q);else dot(u,v,4,C.paper,C.q)}
+for(const [j,word] of [[.0,'1 起点'],[3.55,'斑马线'],[7.15,'窄道'],[11.35,'交叉段'],[14.65,'掉头']]){if(w<470&&j===7.15)continue;text(word,Math.max(22,Math.min(w-23,X(j))),14)}
+text('6 左格',X(.22),h-4);text('灯区',X(12.7),h-4);if(w>470){text('规划线',X(8.35),Y(1.92));text('停车点',X(10.15),Y(-.78));}}
+if(!detail){for(const fraction of [.085,.30,.50,.63,.76,.93]){
+const i=Math.floor(fraction*D.profile.length),[,ax,ay]=D.profile[i], [,bx,by]=D.profile[i+1];g.save();g.translate(X(ax),Y(ay));g.rotate(Math.atan2(ay-by,bx-ax));g.beginPath();g.moveTo(-4,-3);g.lineTo(2,0);g.lineTo(-4,3);g.lineWidth=2;g.strokeStyle=C.p;g.stroke();g.restore()}}
+for(const [u,v] of D.cones){dot(u,v,4,C.paper,C.ink)}
+g.save();g.translate(X(x),Y(y));g.rotate(-a);const [f,b,l,r]=D.body;g.fillStyle=C.paper;g.strokeStyle=C.ink;g.lineWidth=1.6;g.fillRect(-b*k,-l*k,(f+b)*k,(l+r)*k);g.strokeRect(-b*k,-l*k,(f+b)*k,(l+r)*k);g.fillStyle=model?C.p:C.q;g.beginPath();g.moveTo(f*k,0);g.lineTo(-.07*k,.13*k);g.lineTo(-.07*k,-.13*k);g.closePath();g.fill();g.restore();
+if(detail){g.strokeStyle=C.ink;g.lineWidth=1.5;g.beginPath();g.moveTo(12,h-12);g.lineTo(12+k*.5,h-12);g.stroke();text('0.5 m',12,h-19,'left')}
+}
+function draw(){const [t,x,y,a,v,s]=state();$('scrub').value=idx;plot($('map'),false);plot($('zoom'),true);const row=D.rows[idx];$('clock').textContent=model?`${fmt(t,1)} 秒`:`${idx+1} / ${stops.length}`;$('info').replaceChildren();const title=document.createElement('strong');title.textContent=model?`模拟 · 已行驶 ${fmt(s)} m`:`第 ${idx+1} 站 · ${row.scan}`;$('info').append(title);
+for(const line of [`坐标 (${fmt(x)}, ${fmt(y)}) m · ${fmt(a*180/Math.PI,1)}°`,model?`速度 ${fmt(v)} m/s · 上限 ${fmt(D.peak)}`:`${row.beams} 束 · 匹配率 ${fmt(row.good*100,1)}%`,model?'5.43 秒灯周期 · 车身按模型绘制':`${reasons[row.ended]||row.ended} · ${row.accepted==='True'?'配准通过':'仅使用里程推算'}`]){const p=document.createElement('p');p.textContent=line;$('info').append(p)}}
+function stop(){clearInterval(timer);timer=0;$('play').textContent='播放'}
+function select(mode,i=0){stop();model=mode;idx=i;$('observed').setAttribute('aria-pressed',!mode);$('model').setAttribute('aria-pressed',mode);$('raw').disabled=mode;$('scrub').max=(mode?D.trace.length:stops.length)-1;$('help').textContent=mode?'蓝色箭头为仿真车身。橙色圆点是历史停车位置，包含调车和倒车。':'点选橙色圆点查看停车扫描。局部图橙点为多帧中值，灰点为可选首帧，黑白细点为多站回波。';draw()}
+$('play').onclick=()=>{if(timer){stop();return}if(idx>=+$('scrub').max)idx=0;$('play').textContent='暂停';timer=setInterval(()=>{idx++;draw();if(idx>=+$('scrub').max)stop()},model?60:440)};
+$('scrub').oninput=e=>{stop();idx=+e.target.value;draw()};$('observed').onclick=()=>select(false);$('model').onclick=()=>select(true);$('sites').onchange=$('raw').onchange=draw;
+function hit(e){const rect=$('map').getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;let best=Infinity,ix=0;stops.forEach(([u,v],i)=>{const [a,b]=projection(u,v),d=Math.hypot(x-a,y-b);if(d<best){ix=i;best=d}});return [ix,best,x,y]}
+$('map').onpointermove=e=>{const [i,d,x,y]=hit(e),tip=$('tip');tip.hidden=d>17;if(!tip.hidden){const p=D.rows[i];tip.textContent=`${i+1} · ${p.scan}  ${fmt(p.x)}, ${fmt(p.y)} m`;tip.style.left=Math.max(0,Math.min(x+10,$('map').clientWidth-185))+'px';tip.style.top=Math.max(0,y-36)+'px'}};
+$('map').onpointerleave=()=>{$('tip').hidden=true};$('map').onclick=e=>{const [i,d]=hit(e);if(d<20)select(false,i)};
+$('key').textContent=`${D.frames} 帧 · ${stops.length} 站 · ${fmt(D.profile.at(-1)[0])} m`;
+D.rows.forEach((r,i)=>{const tr=document.createElement('tr');for(const v of [r.scan,fmt(r.x),fmt(r.y),fmt(r.yaw_deg,1),fmt(100*r.good,1)+'%',r.beams,reasons[r.ended]||r.ended]){const td=document.createElement('td');td.textContent=v;tr.append(td)}$('rows').append(tr)});
+for(const red of new Set(D.runs.map(r=>r.red))){$('red').add(new Option(Number(red)+' 秒',red,false,+red===5.43))}
+function bars(){const max=10*Math.ceil(Math.max(60,...D.runs.map(r=>+r.seconds))/10);$('max').textContent=max+' 秒';$('bars').replaceChildren();for(const r of D.runs.filter(r=>r.red===$('red').value)){const node=document.createElement('div');node.className='panel';const label=document.createElement('span');label.textContent=fmt(r.vmax)+' m/s';const rail=document.createElement('div');rail.className='rail';rail.style.setProperty('--target',6000/max+'%');const mark=document.createElement('div');mark.className='fill';mark.style.width=100*r.seconds/max+'%';rail.append(mark);const value=document.createElement('span');value.className='number';value.textContent=r.ok==='True'?fmt(r.seconds)+' 秒':'未通过';node.append(label,rail,value);node.title='最小模拟余量 '+fmt(100*r.gap)+' cm，最大横偏 '+fmt(100*r.xte)+' cm';node.tabIndex=0;$('bars').append(node)}}
+$('red').onchange=bars;bars();select(false,idx);new ResizeObserver(draw).observe($('map'));matchMedia('(prefers-color-scheme: dark)').addEventListener('change',draw);
+</script></html>

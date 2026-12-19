@@ -1495,11 +1495,16 @@ html[data-theme="dark"]{
             <button class="btn ghost sm" onclick="$('#pulseMs').value=150;savePulse();">默认 150</button>
           </div>
           <div class="row"><span class="mut" style="width:60px;flex:none">前进速度</span>
-            <input type="range" id="spdFwd" min="10" max="180" value="44"><span class="mut num" id="spdFwdV">44</span>
+            <input type="range" id="spdFwd" min="10" max="180" value="53"><span class="mut num" id="spdFwdV">53</span>
             <button class="btn ghost sm" title="出厂上限 PWM 1680" onclick="$('#spdFwd').value=180;updLabels();savePrefs()">满</button></div>
           <div class="row" style="margin-top:8px"><span class="mut" style="width:60px;flex:none">后退速度</span>
-            <input type="range" id="spdBack" min="10" max="170" value="44"><span class="mut num" id="spdBackV">44</span>
+            <input type="range" id="spdBack" min="10" max="170" value="105"><span class="mut num" id="spdBackV">105</span>
             <button class="btn ghost sm" title="出厂下限 PWM 1330" onclick="$('#spdBack').value=170;updLabels();savePrefs()">满</button></div>
+          <div class="row" style="margin:8px 0">
+            <button class="btn ghost sm" onclick="useGroundSpeeds()">使用实测档</button>
+            <span class="mut">前进 53 · 后退 105 · 点动 1 秒</span>
+          </div>
+          <div class="mut" style="margin-bottom:8px">后退 105 档首次换向会先松油门约 0.24 秒。请持续按住或用点动，按停车可随时取消。</div>
           <div class="row" style="margin-top:8px"><span class="mut" style="width:60px;flex:none">左舵上限</span>
             <input type="range" id="trnL" min="10" max="36" value="26">
             <span class="mut num" id="trnLV" style="white-space:nowrap">26 → 舵 64°</span>
@@ -1518,6 +1523,19 @@ html[data-theme="dark"]{
             <button class="btn ghost sm" onclick="resetTrim()">归零</button>
             <button class="btn ghost sm" onclick="probeDriverParams()" title="只读探查 /racecar_driver 的 neutral_servo_pwm 参数类型与生效值">核对驱动</button></div>
           <div class="row" style="margin-top:4px"><span class="mut" id="trimWarn" style="font-size:12px"></span></div>
+          <div class="row wrap" style="margin-top:8px"><span class="mut" style="width:60px;flex:none">回正补偿</span>
+            <label class="row" style="gap:5px;cursor:pointer"><input type="checkbox" id="retCompOn" checked onchange="saveReturnComp()"><span>开启</span></label>
+            <span class="mut">反向 <input type="number" id="retCompPwm" min="0" max="35" step="1" value="11" style="width:62px" title="转向回中时的反向消回差脉冲 (µs，默认 11)"> µs</span>
+            <span class="mut">时长 <input type="number" id="retCompSec" min="0.08" max="1.2" step="0.05" value="0.35" style="width:68px" title="行驶中反向脉冲保持秒数（默认 0.35s）"> s</span>
+            <button class="btn ghost sm" onclick="saveReturnComp()" title="保存转弯回正消回差参数（转弯后仍偏向原转向侧就调大 2~3 µs，反偏就调小）">应用</button>
+            <span class="mut" id="retCompV" style="font-size:12px">转弯松手自动消回差（防斜走）</span></div>
+          <div class="row wrap" style="margin-top:8px">
+            <label class="mut" for="reverseServo">倒车直行</label>
+            <input type="number" id="reverseServo" min="1465" max="1535" step="1" style="width:76px" aria-label="倒车直行舵机脉宽">
+            <span class="mut">µs</span>
+            <button class="btn ghost sm" onclick="saveReverseServo()">保存倒车舵角</button>
+            <span class="mut" id="reverseServoHint">只用于 105 档直线倒车，1500 归零</span>
+          </div>
           <div class="row wrap" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
             <button class="btn danger" onclick="stopNow()">立即停车</button>
             <button class="btn" onclick="centerSteer()" title="快捷键 C：只回正前轮，保持当前油门"
@@ -2793,7 +2811,7 @@ async function refresh(){
     ACTIONS=s.actions||[];
     // 每步都单独兜住异常：某一步出错不应该让整页按钮都不出来
     [renderActions, fillLogSelect, () => renderStat(s), () => syncGui(s), () => syncLock(s),
-     () => syncTrim(s), () => syncSteerLimits(s), mapDiag, () => renderRace(s.race), () => dupCheck(s),
+     () => syncTrim(s), () => syncReturnComp(s), () => syncSteerLimits(s), mapDiag, () => renderRace(s.race), () => dupCheck(s),
      () => renderGuard(s), () => renderDrift(s), () => renderRemote(s), () => renderLoc(s),
      () => renderDash(s), () => renderSettings(s), () => syncCamSwitch(s), () => renderViz(s),
      () => renderTerm(s), () => renderRec(s), () => bbRender(s), () => renderPresets(s), () => renderNavComp(s),
@@ -5663,8 +5681,8 @@ async function send(force=false){
   if(sendBusy&&!force) return false;
   sendBusy=true;
   const {lin,ang}=cmd();
-  const low = Math.abs(lin-1500)>0 && Math.abs(lin-1500)<44;
-  const msg=`${DIRNAME[dirKey()]} · PWM ${lin} · 舵机 ${ang}`+(low?' '+si('warn')+' 速度低于起步阈值(≈44)，可能不动':'');
+  const low = belowGroundSpeed(lin);
+  const msg=`${DIRNAME[dirKey()]} · PWM ${lin} · 舵机 ${ang}`+(low?' '+si('warn')+' 低于本车实测档，可能无法起步':'');
   $('#tpMsg').innerHTML=msg;
   if($('#camTpMsg'))$('#camTpMsg').innerHTML=msg;
   try{
@@ -5683,13 +5701,16 @@ async function send(force=false){
     sendBusy=false;
   }
 }
+function belowGroundSpeed(lin){
+  return (lin>1500 && lin<1553) || (lin<1500 && lin>1400);
+}
 function renderDir(){
   const k=dirKey();
   $$('#dirGrid i').forEach(el=>el.classList.toggle('on',el.dataset.d===k));
   const n=$('#dirNow'); if(n)n.textContent=DIRNAME[k]||'停车';
   const s=$('#dirSub');
   if(s){ const {lin,ang}=cmd();
-    const low = Math.abs(lin-1500)>0 && Math.abs(lin-1500)<44;
+    const low = belowGroundSpeed(lin);
     s.innerHTML=(k==='stop')?'未按方向':`PWM ${lin} · 舵机 ${ang}`+(low?' · '+si('warn')+' 速度太低可能不动':''); }
 }
 function syncPress(){$$('[data-c]').forEach(b=>{const c=b.dataset.c;
@@ -5755,7 +5776,7 @@ function savePulse(){
 }
 function jogMsNow(){
   const el=$('#jogMs');
-  return el? Math.max(100,Math.min(2000,+el.value||400)) : 400;
+  return el? Math.max(100,Math.min(2000,+el.value||1000)) : 1000;
 }
 function saveJogMs(){
   try{ localStorage.setItem('rc-jogms',String(jogMsNow())); }catch(e){}
@@ -5832,20 +5853,31 @@ function syncSteerLimits(s){
 }
 function savePrefs(){
   lsSet('rc-spdFwd',$('#spdFwd').value);
-  lsSet('rc-spdBack',$('#spdBack').value);
+  lsSet('rc-spdBack2',$('#spdBack').value);
   lsSet('rc-trnL',$('#trnL').value);
   lsSet('rc-trnR',$('#trnR').value);
+}
+function useGroundSpeeds(){
+  if(moveCount() || sendBusy){ toast('请先松开方向键再切换速度',true); return; }
+  $('#spdFwd').value=53;
+  $('#spdBack').value=105;
+  $('#jogMs').value=1000;
+  updLabels(); savePrefs(); saveJogMs();
+  toast('已保存前进 53、后退 105 和点动 1 秒');
 }
 function loadPrefs(){
   const g=(k,d)=>{const v=lsGet(k);return v===null?d:+v;};
   const legacy=g('rc-trn',26);                 // 旧的单边滑条 → 两边都继承
   const c=v=>Math.max(10,Math.min(36,v));
-  $('#spdFwd').value=Math.min(180,g('rc-spdFwd',44));
-  $('#spdBack').value=Math.min(170,g('rc-spdBack',44));
+  $('#spdFwd').value=Math.min(180,g('rc-spdFwd',53));
+  // 已保存的用户速度不自动提高，旧浏览器可点“使用实测档”。
+  const oldBack=lsGet('rc-spdBack');
+  const defBack=(oldBack!==null && +oldBack>=10)? (+oldBack) : 105;
+  $('#spdBack').value=Math.min(170,g('rc-spdBack2',defBack));
   $('#trnL').value=c(g('rc-trnL',legacy));
   $('#trnR').value=c(g('rc-trnR',legacy));
   if($('#pulseMs')){const p=Math.max(0,Math.min(2000,g('rc-pulse',150)));$('#pulseMs').value=p;PULSE_MS=p;}
-  if($('#jogMs')){$('#jogMs').value=Math.max(100,Math.min(2000,g('rc-jogms',400)));}
+  if($('#jogMs')){$('#jogMs').value=Math.max(100,Math.min(2000,g('rc-jogms',1000)));}
 }
 ['spdFwd','spdBack','trnL','trnR'].forEach(id=>$('#'+id).addEventListener('input',()=>{
   updLabels(); savePrefs();
@@ -6247,6 +6279,60 @@ function syncTrim(s){
   renderTrimWarn(sc||null);
   updLabels();
 }
+let RETCOMP_DIRTY=false, REVERSE_SERVO_DIRTY=false;
+function syncReturnComp(s){
+  const rc=s&&s.steer_return; if(!rc) return;
+  const rev=$('#reverseServo'), hint=$('#reverseServoHint');
+  if(rev && !REVERSE_SERVO_DIRTY && document.activeElement!==rev)
+    rev.value=rc.reverse_servo_pwm??1500;
+  if(hint) hint.textContent=rc.enabled && s.safety && s.guard?.on && s.steer_center?.neutral_servo_pwm===1500
+    ? '只用于 105 档长按或点动至少 1 秒，1500 归零'
+    : '倒车补偿暂停。需要中位 1500 并开启回正补偿、安全锁和避障';
+  const cb=$('#retCompOn'), pel=$('#retCompPwm'), sel=$('#retCompSec'), vel=$('#retCompV');
+  if(!RETCOMP_DIRTY && document.activeElement!==pel && document.activeElement!==sel){
+    if(cb) cb.checked=!!rc.enabled;
+    if(pel && rc.kick_pwm!==undefined) pel.value=rc.kick_pwm;
+    if(sel && rc.move_sec!==undefined) sel.value=rc.move_sec;
+  }
+  if(vel){
+    vel.textContent=rc.enabled
+      ? `${rc.kick_pwm} µs (${(+rc.kick_deg||(rc.kick_pwm*0.09)).toFixed(2)}°) · 行驶 ${(+rc.move_sec||0.35).toFixed(2)}s`
+      : '已关闭（转弯直接回中位）';
+  }
+}
+on('#reverseServo','input',()=>{ REVERSE_SERVO_DIRTY=true; });
+async function saveReverseServo(){
+  const el=$('#reverseServo');
+  if(!el.value || !el.checkValidity()){ toast('请输入 1465 至 1535 的整数',true); return; }
+  if(moveCount() || sendBusy){ toast('请先停车回正',true); return; }
+  try{
+    const r=await api('/api/return_comp?reverse_servo_pwm='+el.valueAsNumber,{method:'POST'});
+    if(!r.ok || r.steer_return?.reverse_servo_pwm!==el.valueAsNumber){
+      toast(r.msg||'未确认倒车舵角保存成功',true); return;
+    }
+    REVERSE_SERVO_DIRTY=false;
+    STATUS.steer_return=r.steer_return;
+    syncReturnComp(STATUS);
+    toast('倒车舵角已保存，前进和停车中位不变');
+  }catch(e){ toast('倒车舵角未保存，请检查连接',true); }
+}
+async function saveReturnComp(){
+  const cb=$('#retCompOn'), pel=$('#retCompPwm'), sel=$('#retCompSec');
+  if(!cb||!pel||!sel) return;
+  const on=cb.checked?1:0;
+  const pwm=Math.max(0,Math.min(35,Math.round(+pel.value||0)));
+  const ms=Math.max(0.08,Math.min(1.20,+(+sel.value||0.35).toFixed(2)));
+  const ss=Math.max(ms,0.45);
+  try{
+    const r=await api(`/api/return_comp?on=${on}&pwm=${pwm}&move_sec=${ms}&stop_sec=${ss}`,{method:'POST'});
+    if(!r.ok){ toast(r.msg||'回正补偿保存失败',true); return; }
+    RETCOMP_DIRTY=false;
+    if(r.steer_return){ STATUS.steer_return=r.steer_return; syncReturnComp(STATUS); }
+    toast(on?`回正补偿已设为 ${pwm} µs / ${ms}s`:'回正补偿已关闭');
+  }catch(e){ toast('回正补偿保存失败：'+(e&&e.message),true); }
+}
+on('#retCompPwm','input',()=>{ RETCOMP_DIRTY=true; });
+on('#retCompSec','input',()=>{ RETCOMP_DIRTY=true; });
 on('#trim','input',()=>{ TRIM_DIRTY=true; trimLabel('deg'); updLabels(); });
 on('#trim','change',()=>{ setTrim('deg'); });
 on('#trimPwm','input',()=>{ TRIM_DIRTY=true; trimLabel('pwm'); updLabels(); });
@@ -6430,7 +6516,9 @@ function jog(d){
   const spd=+(d==='fwd'?$('#spdFwd').value:$('#spdBack').value);
   const ms=jogMsNow();
   fetch(u(`/api/jog?dir=${d}&ms=${ms}&spd=${spd}`),{method:'POST'});
-  $('#tpMsg').textContent=`点动${d==='fwd'?'前进':'后退'} · PWM ${spd} · ${(ms/1000).toFixed(2)}s`;
+  const pwm=1500+(d==='fwd'?spd:-spd);
+  $('#tpMsg').textContent=`点动${d==='fwd'?'前进':'后退'} · PWM ${pwm} · ${(ms/1000).toFixed(2)}s`
+    +(pwm===1395 && ms>=1000?' · 首次换向另需约 0.4 秒':'');
 }
 
 /* ---- 远程动作闸门 + 提醒弹窗 ---- */
