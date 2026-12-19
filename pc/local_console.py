@@ -43,6 +43,7 @@ PC_DIR = os.path.dirname(os.path.abspath(__file__))
 if PC_DIR not in sys.path:
     sys.path.insert(0, PC_DIR)
 import net_util  # noqa: E402
+import lan_transfer  # noqa: E402
 
 VERSION = 2
 DISCOVERY_PORT = 45678
@@ -249,7 +250,15 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):  # noqa: A003
+        if getattr(self, 'path', '').startswith('/local/transfer/'):
+            return
         sys.stderr.write("[local] " + (fmt % args) + "\n")
+
+    def _local_transfer(self):
+        host = self.headers.get('Host', '')
+        return (self.client_address[0] == '127.0.0.1'
+                and host.split(':')[0] in ('localhost', '127.0.0.1')
+                and self.headers.get('Origin') in (None, 'http://' + host))
 
     def _send(self, code, body, ctype="application/json; charset=utf-8"):
         if isinstance(body, str):
@@ -292,6 +301,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         path = self.path.split("?", 1)[0]
+        if path == '/transfer' and self._local_transfer():
+            with open(os.path.join(PC_DIR, 'transfer.html'), 'rb') as fh:
+                return self._send(200, fh.read(), 'text/html; charset=utf-8')
         if path in ("/", "/index.html"):
             try:
                 with open(UI_FILE, "r", encoding="utf-8") as fh:
@@ -310,7 +322,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({
                 "ok": True, "mode": "local", "version": VERSION,
                 "python": sys.version.split()[0],
-                "capabilities": ["cars", "probe", "discover"],
+                "capabilities": ["cars", "probe", "discover"] + (['transfer'] if self._local_transfer() else []),
                 "cars_file": CARS_FILE,
                 "ui_file": UI_FILE,
             })
@@ -337,6 +349,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = self.path.split("?", 1)[0]
+        if path.startswith('/local/transfer/'):
+            if not self._local_transfer() or self.headers.get_content_type() != 'application/json':
+                self.close_connection = True
+                return self._json(dict(ok=False, msg='仅支持本机 JSON 请求'), 403)
+            payload = self._body_json()
+            if self.server.transfer is None:
+                return self._json(dict(ok=False, msg=self.server.transfer_error), 503)
+            try:
+                result = self.server.transfer.action(path.split('/')[-1], payload)
+                return self._json(dict(result, ok=True))
+            except Exception as exc:
+                return self._json(dict(ok=False, msg=str(exc)), 400)
         if path == "/local/cars":
             payload = self._body_json()
             try:
@@ -373,6 +397,8 @@ def main():
     ap.add_argument("--ui", default=DEFAULT_UI)
     ap.add_argument("--favicon", default=DEFAULT_FAVICON)
     ap.add_argument("--cars", default=DEFAULT_CARS)
+    ap.add_argument('--transfer-port', type=int, default=lan_transfer.PORT)
+    ap.add_argument('--transfer-config', default=os.path.join(PC_DIR, 'transfer.json'))
     ap.add_argument("--open", action="store_true", help="启动后打开浏览器")
     args = ap.parse_args()
 
@@ -402,12 +428,21 @@ def main():
                          daemon=True).start()
 
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    srv.transfer = None
+    try:
+        srv.transfer = lan_transfer.Transfer(args.transfer_config, args.transfer_port)
+        print('  局域网传输:  %stransfer （TCP/UDP %d，明文）' % (url, srv.transfer.port), flush=True)
+    except Exception as exc:
+        srv.transfer_error = '传输服务启动失败，请检查端口和配置：%s' % exc
+        print(srv.transfer_error, file=sys.stderr)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\n收到 Ctrl+C，退出")
     finally:
         srv.server_close()
+        if srv.transfer:
+            srv.transfer.close()
     return 0
 
 

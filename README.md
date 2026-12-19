@@ -93,6 +93,7 @@ pc\deploy.ps1 -Go -Check
 | 车端连接自检 | `./map_anno/car_doctor.sh` | `python map_anno\car_doctor.py` |
 | 本地标注 / 地图管理 | `./map_anno/start_anno.sh` → `127.0.0.1:8099` | `map_anno\启动标注.cmd` → `127.0.0.1:8099` |
 | 本地控制台（多车） | `./pc/console.sh` → `127.0.0.1:8090` | `pc\启动控制台.cmd` → `127.0.0.1:8090` |
+| [局域网传输：共享录制目录、自动拉取、AI 接口](docs/局域网传输.md) | 启动本地控制台后打开 `127.0.0.1:8090/transfer` | 同左 |
 | 部署 car/ 到车 | `./pc/deploy.sh --go` | `pc\deploy.ps1 -Go` |
 | 局域网找车 | `python3 pc/racecar_find.py --watch` | `python pc\racecar_find.py --watch` |
 | 8088 控制台端口中继 | `./pc/forward_start.sh`（停：`./pc/forward_stop.sh`） | `powershell -File pc\forward_start.ps1` |

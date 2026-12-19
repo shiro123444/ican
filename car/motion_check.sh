@@ -60,7 +60,7 @@ bad = [l for l in ls if 'Failed' in l or 'error' in l.lower()]
 print('  串口写失败行数:', len(bad))
 "
 
-echo "=== 5) 恢复默认（避障 0.8m / ±35°，安全锁开） ==="
+echo "=== 5) 恢复安全设置（避障 0.8m / ±35°，安全锁开；仅本脚本体检后显式打开） ==="
 restore
 echo "  done"
 echo

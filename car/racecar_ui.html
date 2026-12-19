@@ -1073,8 +1073,8 @@ html[data-theme="dark"]{
 #taskNext{font-size:15px;line-height:1.55;overflow-wrap:anywhere}
 #taskMapping[data-setup]{grid-template-columns:minmax(0,640px);justify-content:center}
 #taskMapping[data-setup] #taskView{display:none}
-#taskBegin{background:var(--business-ink);color:var(--bg);font-weight:600}
-#taskBegin:disabled{background:var(--bg-card-2);color:var(--ink-2)}
+#taskUseMap{background:var(--business-ink);color:var(--bg);font-weight:600}
+#taskUseMap:disabled{background:var(--bg-card-2);color:var(--ink-2)}
 @media(max-width:950px){#taskView{order:2}#taskMapping .taskSide{gap:8px}}
 #taskPlanner{border:0;width:100%;height:max(560px,calc(100dvh - 230px));border-radius:var(--r-md)}
 @media(max-width:950px){.taskGrid{grid-template-columns:1fr}.taskMap{min-height:180px}.taskMap>*{max-height:38vh}#taskPlanner{height:80dvh}#taskOwner{max-width:48%}}
@@ -1739,7 +1739,12 @@ html[data-theme="dark"]{
               </ol>
             </details>
             <div id="taskNext" role="status">把车摆在起点，保持静止。</div>
-            <button class="btn" id="taskBegin" disabled onclick="taskMapAction('start')">一键准备并开始建图</button>
+            <div id="taskUseMapBox" hidden>
+              <label>已有地图<select id="taskMapPick" onchange="taskMapPickChange()"></select></label>
+              <button class="btn" id="taskUseMap" onclick="taskUseExistingMap()">一键使用已有地图</button>
+              <div class="mut" id="taskUseMapHint"></div>
+            </div>
+            <button class="btn ghost" id="taskBegin" disabled onclick="taskMapAction('start')">新建地图并开始建图</button>
             <button class="btn ghost" id="taskInspect" hidden onclick="go('ctl')">查看程序与日志</button>
             <div id="taskDrive" hidden>
               <div class="dpad sm" id="taskPad"></div>
@@ -1755,8 +1760,7 @@ html[data-theme="dark"]{
             <details id="taskOptions"><summary>建图选项 · GMapping</summary>
               <label>建图引擎<select id="taskEngine" onchange="$('#taskOptions summary').textContent='建图选项 · '+this.selectedOptions[0].textContent"><option value="gmapping">GMapping</option><option value="cartographer">Cartographer</option></select></label>
             </details>
-            <button class="btn ghost" id="taskExisting" onclick="taskStep(2)">使用已有地图</button>
-            <div id="taskLocalHint" class="mut" hidden>绕场一圈后停稳，在电脑 8098 保存地图，再标注、仿真、部署，最后到「5 发车」。仅存车端请用「地图 · 建图」。</div>
+            <div id="taskLocalHint" class="mut" hidden>新建地图后绕场一圈，停稳在电脑 8098 保存，再标注、仿真、部署，最后到「5 发车」。仅存车端请用「地图 · 建图」。</div>
           </div>
         </div>
         <iframe hidden id="taskPlanner" title="地图标注、仿真与部署"></iframe>
@@ -1833,11 +1837,11 @@ html[data-theme="dark"]{
         <div class="card tight" id="lockBar" style="margin-bottom:14px">
           <div class="row">
             <label class="row" style="gap:8px;cursor:pointer">
-              <input type="checkbox" id="safety" checked>
+              <input type="checkbox" id="safety">
               <b>安全锁</b>
               <span class="mut">单次连续运动 ≤ <span id="capS" class="num">1.5</span> 秒，到时自动停车</span>
             </label>
-            <label class="mut" title="解锁多久后自动重新上锁并回中">解锁有效期
+            <label class="mut" id="safetyLeaseWrap" title="解锁多久后自动重新上锁并回中">解锁有效期
               <select id="safetyLease" onchange="swLeaseInline('safety',this.value)">
                 <option value="60">1 分钟</option>
                 <option value="300" selected>5 分钟</option>
@@ -2541,6 +2545,7 @@ html[data-theme="dark"]{
             </div>
             <div class="sp"></div>
             <span class="tag" id="switchSummary">—</span>
+            <button class="btn ghost sm" onclick="switchReleaseAll()">一键释放所有锁</button>
             <button class="btn ghost sm danger" onclick="switchResetAll()">全部恢复默认</button>
           </div>
           <div id="switchStartup" class="warnbox" style="display:none;margin-top:10px"></div>
@@ -2548,8 +2553,8 @@ html[data-theme="dark"]{
             <div class="mut">连接车辆后显示</div>
           </div>
           <div class="hint" style="margin-top:10px">
-            安全锁 / 前方避障 / 主动刹车默认“开”；远程动作 / 浏览器发布 / 终端默认“关”。
-            关闭保护类开关后请先确认场地安全。导航转向补偿是标定配置，不参与时长，仍在下方卡片单独保存。
+            安全锁 / 前方避障 / 主动刹车默认“关”（解锁）；远程动作 / 终端默认“开”，浏览器发布默认“关”。
+            「一键释放所有锁」会立即关闭安全锁、前方避障、主动刹车、视觉近障。关闭保护类开关后请先确认场地安全。导航转向补偿是标定配置，不参与时长，仍在下方卡片单独保存。
           </div>
         </div>
 
@@ -2655,6 +2660,7 @@ html[data-theme="dark"]{
           </div>
           <div class="row wrap" style="margin-top:10px" id="annotateRow">
             <button class="btn ghost sm" onclick="openAnnotate()">打开地图标注工具</button>
+            <a class="btn ghost sm transferLink" style="display:none" href="/transfer" target="_blank" rel="noopener">局域网传输</a>
             <span class="mut">需要本机已启动 map_anno（127.0.0.1:8099）</span>
           </div>
         </div>
@@ -2683,6 +2689,7 @@ html[data-theme="dark"]{
       <div class="mut" id="connectMsg" style="margin-top:12px;min-height:1.4em"></div>
       <div class="row wrap" style="margin-top:14px">
         <button class="btn ghost" id="discoverBtn" onclick="discoverCars()">自动发现</button>
+        <a class="btn ghost transferLink" style="display:none" href="/transfer" target="_blank" rel="noopener">局域网传输</a>
         <button class="btn" onclick="openCarForm()">添加车辆</button>
         <button class="btn ghost" onclick="retrySameOrigin()" id="sameOriginBtn" style="display:none">改用当前地址</button>
       </div>
@@ -2944,6 +2951,7 @@ async function hasLocalServer(){
     if(!r||!r.ok) return false;
     const j=await r.json();
     CONN.planner=!!j.capabilities?.includes('task1');
+    if(j.capabilities?.includes('transfer')) document.querySelectorAll('.transferLink').forEach(a=>a.style.display='inline-flex');
     return !!(j&&j.mode==='local');
   }catch(e){ return false; }
 }
@@ -5315,7 +5323,8 @@ try{
 const DRIVE_ID=Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>n.toString(16).padStart(2,'0')).join('');
 let driveSeq=0;
 const TASK={stage:1,state:null,updated:0,pollFails:0,timer:null,polling:false,busy:false,epoch:0,
-  mine:'',course:null,courseKey:'',trail:[],trailId:'',mapBusy:false,retry:'',preparedVersion:''};
+  mine:'',course:null,courseKey:'',trail:[],trailId:'',mapBusy:false,retry:'',preparedVersion:'',
+  maps:null,mapsNext:0,mapsBusy:false,mapPick:'',plannerMap:''};
 const TASK_NAMES={idle:'空闲',manual:'手动遥控',mapping:'遥控建图',saving:'保存地图',replay:'动作回放',external:'其他自动任务',
   preparing:'发车准备',ready:'准备就绪',starting:'正在发车',running:'正式比赛中',finished:'已完赛 · 已锁定',stopped:'已锁定 · 停车待确认'};
 function driveHeaders(){return CONN.version>=10?{'X-Drive-Client':DRIVE_ID,'X-Drive-Seq':String(++driveSeq)}:{};}
@@ -5326,6 +5335,7 @@ function taskMessage(text,bad=false){$('#taskFeedback').textContent=text;$('#tas
 function clearTaskState(){
   TASK.epoch++; TASK.state=null; TASK.updated=0; TASK.pollFails=0; TASK.mine=''; TASK.busy=false; TASK.retry='';
   TASK.course=null; TASK.courseKey=''; TASK.preparedVersion=''; TASK.stage=1;
+  TASK.maps=null; TASK.mapsNext=0; TASK.mapsBusy=false; TASK.mapPick=''; TASK.plannerMap='';
   TASK.trail=[];TASK.trailId='';$('#taskName').value='';
   TASK.startError='';$('#taskCheck').open=true;$('#taskCheck').removeAttribute('data-ready');
   $('#taskMapping').setAttribute('data-setup','');$('#taskProgress').textContent='现场准备 · 正在连接车辆';
@@ -5334,7 +5344,7 @@ function clearTaskState(){
   $('#taskDrive').hidden=$('#taskSave').hidden=$('#taskReset').hidden=true;
   $('#taskPrepare').disabled=$('#taskLaunch').disabled=$('#taskBegin').disabled=true;
   $('#taskMode').textContent='读取车辆状态…';$('#taskOwner').textContent=$('#taskInfo').textContent='';
-  $('#taskConfirmed').checked=false; $('#taskPlanner').removeAttribute('src');
+  $('#taskConfirmed').checked=false; $('#taskPlanner').removeAttribute('src'); delete $('#taskPlanner').dataset.map;
   const img=$('#taskMapImg');if(img.src.startsWith('blob:'))URL.revokeObjectURL(img.src);
   img.removeAttribute('src');img.hidden=true;$('#vehicleBar').hidden=true;$('#taskMapHint').hidden=false;
   $('#taskCourse').hidden=true;$('#taskMetrics').textContent=$('#taskMapAge').textContent=$('#taskSensors').textContent='';
@@ -5352,10 +5362,19 @@ function taskStep(n){
   $('#taskMapping').hidden=n!==1; $('#taskRun').hidden=n!==5;
   const frame=$('#taskPlanner');frame.hidden=n===1||n===5;
   if(!frame.hidden){
-    if(!frame.hasAttribute('src'))frame.src='/planner';
-    else frame.contentWindow.showStep?.(n);
+    const want=(n===2&&TASK.plannerMap)?TASK.plannerMap:'';
+    if(!frame.hasAttribute('src')){
+      frame.src='/planner'+(want?'?map='+encodeURIComponent(want):'');
+      frame.dataset.map=want;
+    }else if(n===2&&want&&frame.dataset.map!==want){
+      frame.src='/planner?map='+encodeURIComponent(want);
+      frame.dataset.map=want;
+    }else{
+      frame.contentWindow?.showStep?.(n);
+    }
   }
-  $('#taskExisting').hidden=!CONN.planner; $('#taskLocalHint').hidden=!!CONN.planner;
+  $('#taskLocalHint').hidden=!!CONN.planner;
+  if(TASK.stage===1){ renderTaskMapPick(); refreshTaskMaps(); }
   if(TASK.state)renderVehicle(TASK.state);
 }
 function taskPage(on){
@@ -5364,9 +5383,85 @@ function taskPage(on){
   if(!on){if(TASK.state)renderVehicle(TASK.state);return;}
   taskStep(taskLocked()?5:TASK.stage); pollVehicle(); TASK.timer=setInterval(pollVehicle,1000);
   runnerInit(); RUNNER_UI.timer=setInterval(runnerPoll,500);
+  if(TASK.stage===1) refreshTaskMaps(true);
 }
 function plannerContext(){return {instance:TASK.state?.instance||'',stage:TASK.stage,theme:document.documentElement.dataset.theme};}
 function taskDeployed(version){TASK.preparedVersion=version;taskMessage('已部署 '+version+'，请核对车辆和版本。');pollVehicle();taskStep(5);}
+async function refreshTaskMaps(force){
+  if(!CONN.started||CUR_PAGE!=='task1') return TASK.maps;
+  const now=performance.now();
+  if(!force&&(TASK.mapsBusy||now<TASK.mapsNext)) return TASK.maps;
+  TASK.mapsBusy=true; TASK.mapsNext=now+5000;
+  try{
+    const r=await api('/api/maps');
+    if(r&&r.ok&&Array.isArray(r.maps)){
+      TASK.maps=r.maps; TASK.mapsActive=r.active||'';
+      renderTaskMapPick();
+      if(TASK.state&&CUR_PAGE==='task1') renderMapSetup(TASK.state,performance.now()-TASK.updated<2500);
+    }
+  }catch(e){}
+  finally{ TASK.mapsBusy=false; }
+  return TASK.maps;
+}
+function renderTaskMapPick(){
+  const sel=$('#taskMapPick');
+  if(!sel)return;
+  const maps=TASK.maps||[];
+  if(!maps.length)return;
+  const sig=maps.map(m=>m.name+(m.active?'*':'')).join('|');
+  if(sel.dataset.sig!==sig){
+    sel.dataset.sig=sig;
+    sel.innerHTML=maps.map(m=>`<option value="${esc(m.name)}">${esc(m.name)}${m.active?'（当前）':''}</option>`).join('');
+  }
+  if(TASK.mapPick&&maps.some(m=>m.name===TASK.mapPick)) sel.value=TASK.mapPick;
+  else{
+    const pick=maps.find(m=>m.active)||maps[0];
+    if(pick){ sel.value=pick.name; TASK.mapPick=pick.name; }
+  }
+  const hint=$('#taskUseMapHint');
+  if(hint) hint.textContent=CONN.planner
+    ?'直接进入标注/仿真/部署，并自动从车端拉取所选地图。'
+    :'加载所选地图到车端（不启动建图）；标注、仿真和部署需在电脑 8098 完成。';
+}
+function taskMapPickChange(){
+  const sel=$('#taskMapPick'); if(sel&&sel.value) TASK.mapPick=sel.value;
+}
+async function taskUseExistingMap(){
+  if(TASK.busy||!TASK.state||performance.now()-TASK.updated>=2500)return;
+  if(manualActive()||TASK.state.owner){taskMessage('请先松开遥控，确认车辆静止。',true);return;}
+  const v=TASK.state;
+  if(v.mode!=='idle'){taskMessage('请先结束当前任务并确认车辆停稳。',true);return;}
+  const maps=await refreshTaskMaps(true);
+  const name=(TASK.mapPick||$('#taskMapPick')?.value||'').trim();
+  if(!maps||!maps.length||!name){
+    taskMessage('车上还没有已保存的地图，请先点「新建地图并开始建图」。',true);return;
+  }
+  if(CONN.planner){
+    TASK.plannerMap=name;
+    taskMessage('使用已有地图：'+name);
+    taskStep(2);
+    return;
+  }
+  const epoch=TASK.epoch;
+  TASK.busy=true; renderVehicle(v);
+  taskMessage('正在加载已有地图 '+name+'…');
+  try{
+    const r=await api('/api/map/activate?name='+encodeURIComponent(name)+'&guided=1',{method:'POST'});
+    if(epoch!==TASK.epoch)return;
+    if(!r||!r.ok) throw Error((r&&r.msg)||'加载已有地图失败');
+    const cur=TASK.state?.versions?.current||'';
+    toast('已加载已有地图：'+name);
+    if(cur){
+      taskMessage('已加载已有地图 '+name+'，当前方案 '+cur+'，可去「5 发车」。');
+      taskStep(5);
+    }else{
+      taskMessage('已加载已有地图 '+name+'（未启动建图）；标注、仿真和部署请在电脑 8098 完成，或到「地图 · 建图」查看。');
+    }
+  }catch(e){ if(epoch===TASK.epoch) taskMessage(e.message||'加载已有地图失败',true); }
+  finally{
+    if(epoch===TASK.epoch){ TASK.busy=false; renderVehicle(TASK.state); refreshTaskMaps(true); }
+  }
+}
 function renderMapSetup(v,fresh){
   const s=v.setup, active=v.mode==='mapping', good=!!(fresh&&active&&s?.ready);
   const list=$('#taskCheck'), begin=$('#taskBegin'), other=v.owner&&!v.owner.endsWith(':'+DRIVE_ID);
@@ -5393,7 +5488,9 @@ function renderMapSetup(v,fresh){
   const n=checks.filter(c=>c[0]).length;
   $('#taskProgress').textContent=good?'建图已就绪 · 6/6':`现场准备 · ${n}/6`;
   const failed=checks.some(c=>c[2]);
-  let tip='把车摆在起点，保持静止。底盘、雷达和 IMU 将一起启动。';
+  let tip=(TASK.maps&&TASK.maps.length)
+    ?'已有地图可直接「一键使用已有地图」；需要重新扫图再点「新建地图并开始建图」。'
+    :'把车摆在起点，保持静止。底盘、雷达和 IMU 将一起启动。';
   if(!fresh)tip='连接中断，请确认车辆停稳并检查网络。';
   else if(!s)tip='请先升级车端控制台至版本 13，并重启网页服务。';
   else if(v.mode==='saving')tip='正在保存地图，保持停车。';
@@ -5410,9 +5507,14 @@ function renderMapSetup(v,fresh){
   $('#taskMapping').toggleAttribute('data-setup',!active&&v.mode!=='saving');
   $('#taskInspect').hidden=!fresh||!(failed||s?.exited);
   $('#taskOptions').hidden=active||waiting;
-  $('#taskExisting').hidden=!CONN.planner||active||waiting;
+  const maps=TASK.maps||[];
+  const canUse=!active&&!waiting&&v.mode==='idle'&&service&&maps.length>0;
+  const useBox=$('#taskUseMapBox'), useBtn=$('#taskUseMap');
+  if(useBox) useBox.hidden=!canUse;
+  if(useBtn) useBtn.disabled=!canUse||TASK.busy;
   begin.hidden=active||v.mode==='saving';begin.disabled=!service||waiting||v.mode!=='idle';
-  begin.textContent=waiting?'正在准备…':TASK.startError?'重新准备并开始建图':'一键准备并开始建图';
+  begin.textContent=waiting?'正在准备…':TASK.startError?'重新准备并新建地图':'新建地图并开始建图';
+  if(!active&&v.mode==='idle') refreshTaskMaps();
   if(TASK.stage===1&&(!good||other)&&manualActive())cancelDriveInput();
   $('#taskDrive').hidden=!good;
   $$('#taskPad button[data-c]:not([data-c="stop"])').forEach(b=>b.disabled=!good||!!other||TASK.busy);
@@ -5758,6 +5860,8 @@ async function taskMapAction(action){
     else if(result.ok||result.field_yaml)TASK.retry='';
     if(result.field_yaml){$('#taskPlanner').removeAttribute('src');$('#taskName').value='';TASK.preparedVersion='';}
     if(!result.ok)throw Error(result.error||result.msg);
+    if(action==='start')TASK.plannerMap='';
+    if(result.ok&&action==='save'&&result.name)TASK.plannerMap=result.name;
     taskMessage(action==='start'?'':result.msg||'操作完成');if(finish)taskStep(2);
   }catch(e){if(epoch===TASK.epoch){if(action==='start')TASK.startError=e.message;taskMessage(e.message,true);}}
   finally{if(epoch===TASK.epoch){TASK.busy=false;pollVehicle();}}
@@ -7848,8 +7952,17 @@ async function switchResetOne(name){
   }catch(e){ toast('恢复失败：'+e.message,true); }
   refresh();
 }
+async function switchReleaseAll(){
+  if(!confirm('一键释放所有锁？\n会关闭：安全锁、前方避障、主动刹车、视觉近障。\n关闭后车辆不会自动限时停车，也不会因前方障碍自动拦停，请确认场地安全。')) return;
+  try{
+    const r=await api('/api/switches?release=1',{method:'POST'});
+    if(!r.ok) toast(r.msg||'释放失败',true);
+    else toast('已释放所有锁');
+  }catch(e){ toast('释放失败：'+e.message,true); }
+  refresh();
+}
 async function switchResetAll(){
-  if(!confirm('把所有运行开关恢复默认？\n安全锁会重新锁上，避障/刹车会打开，远程/发布/终端会关闭。')) return;
+  if(!confirm('把所有运行开关恢复默认？\n安全锁、前方避障、主动刹车、视觉近障会回到默认关闭；远程/发布/终端会关闭。')) return;
   try{
     const r=await api('/api/switches?reset=1',{method:'POST'});
     if(!r.ok) toast(r.msg||'恢复失败',true);
@@ -7888,6 +8001,9 @@ function updateLock(s){
     const v=String(Math.round(+lk.lease_sec));
     if(Array.from(sel.options).some(o=>o.value===v)) sel.value=v;
   }
+  const leaseWrap=$('#safetyLeaseWrap');
+  const swSafety=s&&s.switches&&s.switches.safety;
+  if(leaseWrap&&swSafety) leaseWrap.style.display=swSafety.default?'':'none';
   ['#safetyWarn','#safetyWarnCam'].forEach(id=>{
     const w=$(id); if(w) w.style.display=on?'none':'block';
   });

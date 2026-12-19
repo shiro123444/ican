@@ -258,6 +258,7 @@ def steer_ang_range(trim=0.0):
 # ---------------------------------------------------------------------------
 DEFAULT_SWITCH_LEASE = 300.0
 SWITCH_DEFAULTS = {
+    # 运动保护类默认全部释放（解锁）；需要时手动打开，或点「一键释放所有锁」。
     "safety": False,
     "guard": False,
     "brake": False,
@@ -271,6 +272,8 @@ SWITCH_DEFAULTS = {
     "race": False,
     "gui": True,
 }
+# 安全与授权组里会限制车辆运动的保护锁；/api/switches?release=1 一次全部关闭。
+LOCK_SWITCHES = ("safety", "guard", "brake", "near")
 SWITCH_LABELS = {
     "safety": "安全锁",
     "guard": "前方避障",
@@ -616,6 +619,15 @@ class SwitchStore:
                     self.items.pop(name, None)
             self.save()
         for name in SWITCH_ORDER:
+            self.apply_item(name)
+        return self.snapshot()
+
+    def release_locks(self, src=None):
+        """一键释放所有运动保护锁：安全锁 / 前方避障 / 主动刹车 / 视觉近障。"""
+        with self.lock:
+            for name in LOCK_SWITCHES:
+                self.remember(name, False, lease=0, src=src)
+        for name in LOCK_SWITCHES:
             self.apply_item(name)
         return self.snapshot()
 
@@ -2607,7 +2619,7 @@ class RosBridge:
             if preview_expired:
                 self._preview_until = 0.0
             preview_ang = self._preview_ang
-            # 已移除解锁租约到期与空闲自动回锁
+            # 已移除解锁租约到期与空闲自动回锁（安全锁默认关闭时，“关”就是默认状态）
         if script_timed_out and REPLAY is not None:
             REPLAY.force_stop("回放线程超时", brake=False)
         # 前方避障：正前（或正后）方太近就回中值，宁可不动。这是"雷达兜底"，
@@ -3062,18 +3074,24 @@ class RosBridge:
                 self._safety_manual = False
                 self._move_start = 0.0
             else:
-                if lease_sec is not None:
-                    try:
-                        lease = float(lease_sec)
-                    except (TypeError, ValueError):
-                        lease = self._safety_lease
-                    self._safety_lease = max(0.0, min(86400.0, lease))
-                elif self._safety_lease <= 0:
-                    # 脚本没传 lease 时不要沿用上一次的“直到手动”，默认 5 分钟
-                    self._safety_lease = DEFAULT_SWITCH_LEASE
-                self._safety_until = (now + self._safety_lease
-                                      if self._safety_lease > 0 else 0.0)
-                self._safety_manual = (self._safety_lease <= 0)
+                if not SWITCH_DEFAULTS.get("safety", True):
+                    # 安全锁默认就是关闭：解锁（默认态）不再自动回锁。
+                    self._safety_lease = 0.0
+                    self._safety_until = 0.0
+                    self._safety_manual = True
+                else:
+                    if lease_sec is not None:
+                        try:
+                            lease = float(lease_sec)
+                        except (TypeError, ValueError):
+                            lease = self._safety_lease
+                        self._safety_lease = max(0.0, min(86400.0, lease))
+                    elif self._safety_lease <= 0:
+                        # 脚本没传 lease 时不要沿用上一次的“直到手动”，默认 5 分钟
+                        self._safety_lease = DEFAULT_SWITCH_LEASE
+                    self._safety_until = (now + self._safety_lease
+                                          if self._safety_lease > 0 else 0.0)
+                    self._safety_manual = (self._safety_lease <= 0)
                 if not self._safety_off_t:
                     # 记住"从什么时刻起被关掉"，用于前端提示 + 空闲自动回锁
                     self._safety_off_t = now
@@ -10041,6 +10059,10 @@ def make_handler(camera, bridge):
                     return self._json({"ok": False, "msg": "运行开关未初始化"}, 503)
                 q = self._q()
                 host = self.client_address[0]
+                if q.get("release") in ("1", "true", "on", "all"):
+                    snap = SWITCHES.release_locks(src=host)
+                    return self._json({"ok": True, "released": list(LOCK_SWITCHES),
+                                       "switches": snap})
                 if q.get("reset") in ("1", "true", "on"):
                     snap = SWITCHES.reset_all()
                     return self._json({"ok": True, "switches": snap})

@@ -615,7 +615,18 @@ function draw() {
 }
 
 if(window===parent)location.replace('/');
-else {showStep(context().stage);reloadState().catch(e=>logStatus(e.message,false));}
+else {
+  const wantMap = new URLSearchParams(location.search).get('map') || '';
+  if(wantMap) document.getElementById('remoteMapName').value = wantMap;
+  showStep(context().stage);
+  (async () => {
+    try { await reloadState(); } catch (e) { logStatus(e.message, false); }
+    if (wantMap) {
+      logStatus(`正在自动拉取车端已有地图 ${wantMap}.pgm/.yaml …`);
+      await pullMap();
+    }
+  })();
+}
 </script>
 </body>
 </html>

@@ -1,0 +1,2335 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#f5f7fb">
+<title>PC 文件传输 · Racecar 控制台</title>
+<style>
+:root{
+  --bg:#f5f7fb;
+  --card:#fff;
+  --ink:#182337;
+  --muted:#617089;
+  --faint:#8491a6;
+  --line:#dce3ee;
+  --line-soft:#edf1f7;
+  --blue:#3157ce;
+  --blue-hover:#2848ae;
+  --blue-soft:#eef2fd;
+  --blue-line:#c7d5f6;
+  --green:#087658;
+  --green-soft:#e8f5f0;
+  --green-line:#bfe2d4;
+  --warn:#995000;
+  --warn-soft:#fff4e5;
+  --warn-line:#efd1ac;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  --mono:ui-monospace,"SFMono-Regular","Cascadia Mono","Consolas","Liberation Mono",Menlo,monospace;
+  --shadow-sm:0 1px 2px rgba(24,35,55,.04);
+  --shadow-card:0 6px 22px rgba(24,35,55,.06);
+}
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font-family:var(--sans);font-size:14px;line-height:1.55;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+button,input,select{font:inherit}
+button{color:inherit}
+a{color:var(--blue);text-decoration:none}
+h1,h2,h3,p{margin:0}
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.mut{color:var(--muted)}
+.hint{font-size:12.5px;line-height:1.6;color:var(--muted)}
+.spacer{flex:1}
+.svg-sprite{position:absolute;width:0;height:0;overflow:hidden}
+.ic{width:16px;height:16px;flex:none;display:inline-block;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* 页面骨架：左对齐单列，记录列表占据主视觉 */
+.page{width:100%;max-width:1120px;margin:0;padding:18px 28px 56px}
+.main{display:flex;flex-direction:column;gap:14px}
+
+/* 顶栏：[返回控制台 / 本机名和地址] + 本机配对码 */
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:14px 24px;flex-wrap:wrap;padding:2px 0 16px}
+.topbar-left{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;min-width:0}
+.back-link{
+  display:inline-flex;align-items:center;gap:6px;padding:7px 10px;border-radius:8px;
+  border:1px solid var(--line);background:var(--card);color:var(--ink);
+  font-size:13px;font-weight:600;line-height:1.2;white-space:nowrap;
+  transition:border-color .15s ease,color .15s ease,background-color .15s ease;
+}
+.back-link:hover{border-color:var(--blue-line);color:var(--blue);background:#fbfcff}
+.back-link .ic{width:14px;height:14px}
+.local-id{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
+.local-tag{font-size:12px;line-height:1.5;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:0 6px;background:var(--card)}
+.machine-name{font-size:15px;font-weight:650;letter-spacing:.01em;overflow-wrap:anywhere}
+.machine-addr{font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
+.code-box{
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:8px 10px 8px 14px;box-shadow:var(--shadow-sm);
+}
+.code-copy{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap}
+.code-label{font-size:12px;color:var(--muted);white-space:nowrap}
+.code-value{
+  font-family:var(--mono);font-variant-numeric:tabular-nums;
+  font-size:22px;line-height:1.2;font-weight:700;letter-spacing:.14em;color:var(--blue);
+}
+.code-value.is-empty{color:#9da9bb;letter-spacing:.08em}
+.code-meta{font-size:12px;color:var(--muted);white-space:nowrap}
+.code-meta.is-live{color:var(--green);font-weight:600}
+
+/* 通用卡片、分区标题 */
+.card{
+  background:var(--card);border:1px solid var(--line);border-radius:14px;
+  box-shadow:var(--shadow-sm);padding:16px 18px;min-width:0;
+}
+.section-title{font-size:15px;font-weight:650;line-height:1.4;letter-spacing:.005em;color:var(--ink)}
+
+/* 提示条 / 内联消息 */
+.inline-alert{
+  display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;
+  border:1px solid var(--warn-line);background:var(--warn-soft);color:var(--warn);
+  border-radius:9px;padding:9px 12px;font-size:13px;line-height:1.55;overflow-wrap:anywhere;
+}
+.inline-alert.info{border-color:var(--blue-line);background:var(--blue-soft);color:#2a469b}
+.inline-alert.warn{border-color:var(--warn-line);background:var(--warn-soft);color:var(--warn)}
+.inline-msg{font-size:12.5px;line-height:1.5;color:var(--warn);font-weight:500;overflow-wrap:anywhere}
+
+/* 按钮 */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  min-height:34px;padding:0 13px;border-radius:8px;border:1px solid transparent;
+  font-size:13px;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;user-select:none;
+  transition:background-color .15s ease,border-color .15s ease,color .15s ease,box-shadow .15s ease;
+}
+.btn:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.btn.primary:hover:not(:disabled){background:var(--blue-hover);border-color:var(--blue-hover)}
+.btn.secondary{background:var(--card);border-color:#ccd6e5;color:#2d3e59}
+.btn.secondary:hover:not(:disabled){background:#f7f9fd;border-color:#aebcd2;color:var(--ink)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover:not(:disabled){background:#eef2f8;color:var(--ink)}
+.btn.outline{background:var(--blue-soft);border-color:var(--blue-line);color:var(--blue)}
+.btn.outline:hover:not(:disabled){background:#e1eafc;border-color:#9eb7ee}
+.btn.danger-ghost{background:transparent;border-color:var(--warn-line);color:var(--warn)}
+.btn.danger-ghost:hover:not(:disabled){background:var(--warn-soft);border-color:#d7aa78}
+.btn.danger{background:var(--warn);border-color:var(--warn);color:#fff}
+.btn.danger:hover:not(:disabled){background:#7e4200;border-color:#7e4200}
+.btn.sm{min-height:30px;padding:0 10px;border-radius:7px;font-size:12.5px}
+.btn .ic{width:14px;height:14px}
+.btn:disabled{opacity:.46;cursor:not-allowed;box-shadow:none}
+
+/* 标签 */
+.tag{
+  display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:5px;
+  font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;
+}
+.tag-gray{background:#eef1f6;color:#596981}
+.tag-green{background:var(--green-soft);color:var(--green)}
+.tag-warn{background:var(--warn-soft);color:var(--warn)}
+.tag-blue{background:var(--blue-soft);color:var(--blue)}
+
+/* 状态点与开关 */
+.status-dot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none;background:#adb8c8}
+.status-dot.is-online{background:var(--green);box-shadow:0 0 0 3px var(--green-soft)}
+.status-dot.is-offline{background:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
+.status-dot.is-loading{background:var(--blue);animation:pulse 1.15s ease-in-out infinite}
+.status-dot.is-idle{background:#b9c3d2}
+.switch{position:relative;display:inline-flex;align-items:center;gap:8px;min-height:28px;cursor:pointer;user-select:none;font-size:13px;font-weight:600;color:var(--ink)}
+.switch input.switch-input{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer;z-index:1}
+.switch:hover input:not(:disabled) + .switch-track{background:#b6c3d6}
+.switch:hover input:checked:not(:disabled) + .switch-track{background:var(--blue-hover)}
+.switch input:disabled{cursor:not-allowed}
+.switch-track{position:relative;flex:none;width:38px;height:22px;border-radius:999px;background:#c7d1e0;transition:background-color .16s ease;box-shadow:inset 0 0 0 1px rgba(24,35,55,.06)}
+.switch-track::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(24,35,55,.28);transition:transform .16s ease}
+.switch input:checked + .switch-track{background:var(--blue)}
+.switch input:checked + .switch-track::after{transform:translateX(16px)}
+.switch input:focus-visible + .switch-track{outline:2px solid var(--blue);outline-offset:2px}
+.switch input:disabled + .switch-track{opacity:.45}
+.switch input:disabled ~ .switch-text{color:var(--muted)}
+
+/* 输入控件 */
+input[type=text],select{
+  width:100%;height:36px;padding:0 10px;border:1px solid #cbd5e5;border-radius:8px;
+  background:var(--card);color:var(--ink);font-size:13px;line-height:1.2;min-width:0;
+  transition:border-color .15s ease,box-shadow .15s ease,background-color .15s ease;
+}
+input[type=text]::placeholder{color:#96a2b5;opacity:1}
+input[type=text]:hover:not(:disabled),select:hover:not(:disabled){border-color:#9eafc7}
+input[type=text]:focus,select:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(49,87,206,.16)}
+input[type=text]:disabled,select:disabled{background:#f2f5f9;color:#7e8b9e;cursor:not-allowed;opacity:1}
+select{
+  padding-right:30px;cursor:pointer;-webkit-appearance:none;appearance:none;
+  background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23617089' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 10px center;
+}
+
+/* 复选方框（自动拉取开关使用 .switch-input，不在此列） */
+input[type=checkbox]:not(.switch-input){
+  -webkit-appearance:none;appearance:none;display:inline-grid;place-content:center;flex:none;
+  width:18px;height:18px;margin:0;padding:0;border:1.5px solid #b3c0d3;border-radius:5px;
+  background:var(--card);cursor:pointer;vertical-align:middle;
+  transition:background-color .12s ease,border-color .12s ease,box-shadow .12s ease;
+}
+input[type=checkbox]:not(.switch-input)::before{
+  content:"";width:10px;height:10px;background:#fff;
+  clip-path:polygon(14% 44%,0 65%,50% 100%,100% 16%,80% 0,43% 62%);
+  transform:scale(0);transition:transform .1s ease;
+}
+input[type=checkbox]:not(.switch-input):hover:not(:disabled){border-color:#8498b7}
+input[type=checkbox]:not(.switch-input):checked{background:var(--blue);border-color:var(--blue)}
+input[type=checkbox]:not(.switch-input):checked::before{transform:scale(1)}
+input[type=checkbox]:not(.switch-input):indeterminate{background:var(--blue);border-color:var(--blue)}
+input[type=checkbox]:not(.switch-input):indeterminate::before{width:10px;height:2px;border-radius:1px;clip-path:none;transform:none}
+input[type=checkbox]:not(.switch-input):focus-visible{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(49,87,206,.22)}
+input[type=checkbox]:not(.switch-input):disabled{background:#eef1f6;border-color:#d2dae6;cursor:not-allowed;opacity:.8}
+input[type=checkbox]:not(.switch-input):disabled:checked{background:#9cafdc;border-color:#9cafdc;opacity:.9}
+
+/* 对端设备与可折叠设置 */
+.peer-card{padding-bottom:14px}
+.peer-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px 16px;flex-wrap:wrap}
+.peer-switch{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:1 1 320px;min-width:0}
+.section-kicker{font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap;letter-spacing:.02em}
+.peer-tabs{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.peer-empty-hint{font-size:12.5px;color:var(--faint)}
+.peer-tab{
+  display:inline-flex;align-items:center;gap:7px;min-height:34px;max-width:100%;
+  padding:5px 10px;border:1px solid var(--line);border-radius:9px;background:#f8fafd;
+  color:var(--ink);cursor:pointer;transition:background-color .15s ease,border-color .15s ease,box-shadow .15s ease;
+}
+.peer-tab:hover{border-color:#b9c7dc;background:var(--card)}
+.peer-tab.is-active{background:var(--blue-soft);border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
+.peer-tab:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.peer-tab-name{font-size:13px;font-weight:600;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.peer-tab-addr{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.settings-toggle{flex:none}
+.settings-toggle .toggle-state{font-size:12px;font-weight:500;color:var(--muted)}
+.settings-toggle .chevron{transition:transform .18s ease;width:14px;height:14px}
+.settings-toggle.is-open .chevron{transform:rotate(180deg)}
+.settings-toggle.is-open .toggle-state{color:var(--blue)}
+.active-peer{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line-soft)}
+.active-peer-id{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.active-peer-name{font-size:13.5px;font-weight:650;overflow-wrap:anywhere}
+.peer-status-text{font-size:12px;color:var(--muted)}
+.peer-status-text.is-online{color:var(--green);font-weight:600}
+.peer-status-text.is-offline{color:var(--warn);font-weight:600}
+.peer-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+
+/* 首次使用引导 */
+.onboarding{margin-top:14px;padding:14px 16px;border:1px dashed #b7c7e2;border-radius:12px;background:#f8faff}
+.onboard-head{display:flex;align-items:baseline;gap:8px 10px;flex-wrap:wrap;margin-bottom:8px}
+.onboard-head strong{font-size:14.5px;font-weight:650;color:var(--ink)}
+.onboarding ol{margin:0 0 12px;padding-left:20px;display:grid;gap:5px;color:var(--muted);font-size:13px;line-height:1.6}
+.onboarding li b{color:var(--ink);font-weight:600;margin-right:4px}
+
+/* 设置区 */
+.settings-panel{margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)}
+.settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 24px}
+.setting-block{min-width:0}
+.setting-block + .setting-block{border-left:1px solid var(--line-soft);padding-left:22px}
+.block-title-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:2px}
+.block-title{font-size:14.5px;font-weight:650;color:var(--ink)}
+.form-stack{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.field{display:flex;flex-direction:column;gap:5px;min-width:0;flex:1 1 0}
+.field label,.auto-dest-label{font-size:12.5px;font-weight:600;color:#34445e}
+.field-row{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:10px}
+.field-hint{font-size:12px;line-height:1.5;color:var(--faint)}
+.form-actions{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;min-height:34px}
+.local-share-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:14px 0 0}
+.local-share-head h3{font-size:13px;font-weight:650;color:#34445e}
+.local-share-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.local-share{display:flex;align-items:flex-start;justify-content:space-between;gap:8px 10px;padding:8px 10px;border:1px solid var(--line-soft);border-radius:9px;background:#fafbfe}
+.local-share-info{flex:1;min-width:0}
+.local-share-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.local-share-name{font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.local-share-path{font-size:11.5px;color:var(--muted);overflow-wrap:anywhere;margin-top:2px}
+.local-share-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;flex:none}
+.confirm-text{font-size:12px;color:var(--warn);font-weight:600}
+.empty-inline{font-size:12.5px;line-height:1.6;color:var(--muted);padding:8px 10px;border:1px dashed var(--line);border-radius:8px;background:#fafbfe}
+.settings-foot{margin-top:14px;padding-top:11px;border-top:1px solid var(--line-soft);font-size:12px;line-height:1.65;color:var(--faint)}
+
+/* 对端共享目录 + 自动拉取 */
+.remote-section{display:flex;flex-direction:column;gap:14px;min-width:0}
+.remote-bar{padding:14px 18px}
+.remote-controls{display:grid;grid-template-columns:minmax(190px,.9fr) minmax(0,1.4fr);gap:12px 22px;align-items:end}
+.remote-share-field select{font-weight:600}
+.auto-area{display:flex;flex-direction:column;gap:8px;min-width:0}
+.auto-line{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;min-height:24px}
+.auto-state{font-size:12px;color:var(--muted)}
+.auto-state.is-on{color:var(--green);font-weight:600}
+.auto-state.is-dirty{color:var(--warn);font-weight:600}
+.auto-state.is-busy{color:var(--blue);font-weight:600}
+.auto-dest-row{display:flex;align-items:center;gap:8px;min-width:0}
+.auto-dest-label{white-space:nowrap}
+.auto-dest-row input{flex:1;min-width:0;height:34px;font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:12.5px}
+.auto-dest-row .btn{flex:none}
+.remote-bar .hint{margin-top:9px}
+#autoError{margin-top:9px}
+
+/* 共享记录列表：主视觉 */
+.records-card{padding:0;overflow:hidden;border-color:#cbd7ea;box-shadow:var(--shadow-card)}
+.records-head{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;padding:14px 18px 12px}
+.records-title-group{display:flex;align-items:baseline;gap:8px 10px;flex-wrap:wrap;min-width:0}
+.records-title{display:inline-flex;align-items:center;gap:8px;font-size:17px;font-weight:650;line-height:1.35}
+.records-title::before{content:"";width:4px;height:18px;border-radius:2px;background:var(--blue);flex:none}
+.records-sub{font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
+.records-head-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-left:auto}
+.sync-note{font-size:12px;color:var(--muted);white-space:nowrap}
+#offlineBanner{margin:0 18px 12px}
+#shareError{margin:10px 18px 0}
+.select-bar{
+  display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;
+  padding:9px 18px;background:#f7f9fc;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft);
+}
+.check-all{display:inline-flex;align-items:center;gap:7px;min-height:30px;font-size:12.5px;font-weight:600;color:#2f3f59;cursor:pointer;user-select:none}
+.select-info{font-size:12.5px;color:#42526b}
+.select-recording{font-size:12px;font-weight:600;color:var(--warn)}
+.record-list{display:flex;flex-direction:column;min-height:76px}
+.record-row{
+  display:grid;grid-template-columns:22px 34px minmax(0,1fr) auto;align-items:center;gap:8px 12px;
+  padding:11px 18px;border-bottom:1px solid var(--line-soft);background:var(--card);
+  transition:background-color .12s ease;
+}
+.record-row:last-child{border-bottom:0}
+.record-row:hover{background:#f8faff}
+.record-row:focus-within{background:#f5f8ff}
+.record-row.is-recording{background:#fffaf3}
+.record-row.is-recording:hover,.record-row.is-recording:focus-within{background:#fff6ea}
+.rec-check{display:inline-flex;align-items:center;justify-content:center;min-height:34px;cursor:pointer}
+.rec-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:8px;flex:none;background:var(--blue-soft);color:var(--blue)}
+.record-row.is-recording .rec-icon{background:var(--warn-soft);color:var(--warn)}
+.rec-icon .ic{width:18px;height:18px}
+.rec-body{display:flex;flex-direction:column;gap:4px;min-width:0}
+.rec-name-line{display:flex;align-items:center;gap:5px 8px;flex-wrap:wrap;min-width:0}
+.rec-name{font-size:14px;font-weight:600;line-height:1.4;letter-spacing:.005em;color:var(--ink);overflow-wrap:anywhere;cursor:pointer}
+.rec-name:hover{color:var(--blue)}
+.rec-badges{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+.rec-detail{display:flex;align-items:center;gap:3px 14px;flex-wrap:wrap;font-size:12px;line-height:1.45;color:var(--muted)}
+.meta-item{display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap}
+.meta-k{color:var(--faint)}
+.rec-detail .mono{font-size:12px;color:#465771}
+.rec-action{display:flex;align-items:center;justify-content:flex-end}
+.rec-pull-btn{min-width:58px}
+.record-empty{display:flex;align-items:center;justify-content:center;gap:9px;flex-wrap:wrap;padding:32px 18px;color:var(--muted);font-size:13px;text-align:center;line-height:1.6}
+.spinner{display:inline-block;flex:none;width:16px;height:16px;border:2px solid #c9d6ec;border-top-color:var(--blue);border-radius:50%;animation:spin .8s linear infinite}
+.records-foot{padding:9px 18px 11px;border-top:1px solid var(--line-soft);background:#fbfcfe}
+.records-foot .hint{margin:0}
+
+/* 任务进度 */
+.tasks-card{padding:14px 18px 8px}
+.tasks-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-bottom:6px}
+.tasks-note{margin-top:2px}
+.job-list{display:flex;flex-direction:column}
+.job-empty{padding:18px 0 14px;color:var(--muted);font-size:13px;line-height:1.6;text-align:center}
+.job-row{padding:11px 0;border-top:1px solid var(--line-soft)}
+.job-row:first-child{border-top:0}
+.job-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.job-badge{flex:none}
+.job-name{flex:1 1 160px;min-width:0;font-size:13.5px;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.job-pct{margin-left:auto;font-size:12.5px;font-weight:600;color:#3f5069;white-space:nowrap}
+.job-retry{flex:none;min-height:28px;padding:0 10px;font-size:12px}
+.progress{position:relative;height:6px;margin:7px 0 6px;border-radius:999px;background:#e8edf5;overflow:hidden}
+.progress-bar{display:block;position:relative;z-index:1;width:0;height:100%;border-radius:inherit;background:var(--blue);transition:width .35s ease}
+.job-row[data-status="done"] .progress-bar{background:var(--green)}
+.job-row[data-status="error"] .progress-bar{background:var(--warn)}
+.job-row[data-status="queued"] .progress-bar{background:#93a7cf}
+.progress.is-indeterminate .progress-bar{width:36%!important;animation:indeterminate 1.3s ease-in-out infinite}
+.job-detail{display:flex;align-items:baseline;gap:3px 14px;flex-wrap:wrap;font-size:12px;line-height:1.5;color:var(--muted)}
+.job-detail .mono{font-size:12px}
+.job-path{overflow-wrap:anywhere}
+.job-error{margin:5px 0 0;font-size:12.5px;line-height:1.5;color:var(--warn);overflow-wrap:anywhere}
+.job-error::before{content:"原因：";font-weight:600}
+
+/* 提示条 */
+.toast{
+  position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:100;
+  max-width:min(640px,92vw);padding:10px 15px;border-radius:10px;
+  background:var(--ink);color:#fff;font-size:13px;line-height:1.5;
+  box-shadow:0 10px 30px rgba(24,35,55,.25);white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.toast.good{background:var(--green)}
+.toast.warn,.toast.bad{background:var(--warn)}
+
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+@keyframes indeterminate{0%{transform:translateX(-115%)}100%{transform:translateX(305%)}}
+
+@media (max-width:860px){
+  .settings-grid{grid-template-columns:minmax(0,1fr);gap:16px}
+  .setting-block + .setting-block{border-left:0;padding-left:0;border-top:1px solid var(--line-soft);padding-top:14px}
+  .remote-controls{grid-template-columns:minmax(0,1fr);gap:12px}
+}
+@media (max-width:640px){
+  .page{padding:12px 12px 40px}
+  .topbar{gap:10px;padding-bottom:12px}
+  .topbar-left{gap:8px 12px;width:100%}
+  .back-link{padding:6px 9px}
+  .local-id{gap:6px}
+  .machine-name{font-size:14px}
+  .code-box{width:100%;justify-content:space-between;padding:8px 10px 8px 12px;gap:8px}
+  .code-value{font-size:20px}
+  .card{padding:13px 12px;border-radius:12px}
+  .peer-card{padding-bottom:12px}
+  .peer-switch{flex-basis:100%}
+  .settings-toggle{width:100%;justify-content:space-between}
+  .settings-toggle .toggle-state{margin-left:auto}
+  .peer-tab{max-width:100%}
+  .peer-tab-name{max-width:150px}
+  .onboarding{padding:12px}
+  .field-row{grid-template-columns:minmax(0,1fr)}
+  .local-share{flex-direction:column;align-items:stretch}
+  .local-share-actions{justify-content:flex-start}
+  .remote-bar{padding:12px}
+  .records-head{padding:12px 12px 10px}
+  .records-title{font-size:16px}
+  .select-bar{padding:9px 12px}
+  .select-recording{flex-basis:100%}
+  .record-row{padding:10px 12px;gap:8px 10px;grid-template-columns:22px 32px minmax(0,1fr) auto}
+  .rec-icon{width:32px;height:32px}
+  .rec-action .btn{min-height:36px;padding:0 12px}
+  .record-empty{padding:26px 14px}
+  .records-foot{padding:8px 12px 10px}
+  #offlineBanner{margin:0 12px 10px}
+  #shareError{margin:10px 12px 0}
+  .tasks-card{padding:13px 12px 6px}
+  .job-pct{margin-left:auto}
+  .btn.sm{min-height:34px}
+  .settings-panel .btn.sm,.auto-dest-row .btn{min-height:32px}
+  .auto-dest-row{flex-wrap:wrap}
+  .auto-dest-label{flex-basis:100%}
+  .auto-dest-row input{flex:1 1 180px}
+  .toast{bottom:14px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+}
+</style>
+</head>
+<body>
+<svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5m7-7-7 7 7 7"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.5 13.5a4.5 4.5 0 0 0 6.36 0l2.12-2.12a4.5 4.5 0 0 0-6.36-6.36l-1.2 1.2"/><path d="M13.5 10.5a4.5 4.5 0 0 0-6.36 0l-2.12 2.12a4.5 4.5 0 0 0 6.36 6.36l1.2-1.2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/></symbol>
+</svg>
+
+<div class="page">
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="back-link" href="/" aria-label="返回控制台首页">
+        <svg class="ic" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
+        <span>返回控制台</span>
+      </a>
+      <div class="local-id" aria-live="polite">
+        <span class="local-tag">本机</span>
+        <strong id="machineName" class="machine-name">—</strong>
+        <span id="machineAddr" class="machine-addr mono">连接中…</span>
+      </div>
+    </div>
+    <div class="code-box" role="group" aria-label="本机配对码">
+      <div class="code-copy">
+        <span class="code-label">本机配对码</span>
+        <code id="codeValue" class="code-value mono is-empty" aria-live="polite">------</code>
+        <span id="codeMeta" class="code-meta mono">5 分钟一次性码</span>
+      </div>
+      <button id="codeBtn" class="btn secondary sm" type="button" disabled>生成配对码</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <h1 class="sr-only">PC 间局域网文件传输</h1>
+    <div id="bootMsg" class="inline-alert info" role="status">正在连接本机控制台…</div>
+    <div id="connBanner" class="inline-alert warn" role="alert" hidden></div>
+    <div id="stateWarning" class="inline-alert warn" role="status" hidden></div>
+
+    <section id="peerCard" class="card peer-card" aria-label="对端设备与配对设置" hidden>
+      <div class="peer-top">
+        <div class="peer-switch">
+          <span class="section-kicker">对端设备</span>
+          <div id="peerTabs" class="peer-tabs" role="group" aria-label="对端设备切换"></div>
+        </div>
+        <button id="settingsToggle" class="btn secondary settings-toggle" type="button" aria-expanded="false" aria-controls="settingsPanel">
+          <svg class="ic" aria-hidden="true"><use href="#i-link"></use></svg>
+          <span>配对与本机共享</span>
+          <span id="settingsToggleState" class="toggle-state">展开</span>
+          <svg class="ic chevron" aria-hidden="true"><use href="#i-chevron"></use></svg>
+        </button>
+      </div>
+
+      <div id="activePeerBar" class="active-peer" hidden>
+        <div class="active-peer-id">
+          <span id="peerStatusDot" class="status-dot"></span>
+          <strong id="activePeerName" class="active-peer-name"></strong>
+          <span id="activePeerAddr" class="mono mut"></span>
+          <span id="peerStatusText" class="peer-status-text"></span>
+        </div>
+        <div class="peer-actions">
+          <button id="forgetBtn" class="btn danger-ghost sm" type="button">断开配对</button>
+          <button id="forgetConfirmBtn" class="btn danger sm" type="button" hidden>确认断开</button>
+          <button id="forgetCancelBtn" class="btn ghost sm" type="button" hidden>取消</button>
+        </div>
+      </div>
+
+      <div id="onboarding" class="onboarding" hidden>
+        <div class="onboard-head">
+          <strong>先配对一台电脑，再选择要拉取的共享记录</strong>
+          <span class="hint">只需配置一次</span>
+        </div>
+        <ol>
+          <li><b>生成配对码</b><span>在对方电脑打开本页，点顶部的“生成配对码”；也可以在本机生成后交给对方输入。</span></li>
+          <li><b>完成配对</b><span>在下方“配对新设备”填入对方的 6 位配对码。同网段可留空 IP 自动发现，跨网段请填对方 IPv4 地址。</span></li>
+          <li><b>共享并拉取</b><span>录制端在“本机共享”添加已有目录，配对设备即可只读浏览，并按顶层文件或整次记录目录拉取。</span></li>
+        </ol>
+        <button id="onboardPairBtn" class="btn primary" type="button">填写配对码</button>
+      </div>
+
+      <div id="settingsPanel" class="settings-panel" hidden>
+        <div class="settings-grid">
+          <section class="setting-block" aria-labelledby="pairTitle">
+            <div class="block-title-row">
+              <h2 id="pairTitle" class="block-title">配对新设备</h2>
+              <span class="tag tag-gray">局域网明文</span>
+            </div>
+            <p class="hint">在对方电脑顶部点“生成配对码”，把 6 位码填在这里。同网段可留空 IP 自动发现；跨网段请手输对方 IPv4。</p>
+            <form id="pairForm" class="form-stack" novalidate>
+              <div class="field">
+                <label for="pairCode">配对码</label>
+                <input id="pairCode" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位数字" spellcheck="false" aria-describedby="pairHelp">
+                <span id="pairHelp" class="field-hint">配对码由对方电脑生成，5 分钟内有效且只能使用一次。</span>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="pairHost">对方 IP（可选）</label>
+                  <input id="pairHost" name="host" type="text" inputmode="decimal" autocomplete="off" placeholder="留空自动发现" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label for="pairPort">端口（可选）</label>
+                  <input id="pairPort" name="port" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="8091" spellcheck="false">
+                </div>
+              </div>
+              <p id="pairErr" class="inline-msg" role="alert" hidden></p>
+              <div class="form-actions">
+                <button id="pairBtn" class="btn primary" type="submit">配对</button>
+                <span id="pairProgress" class="hint" role="status" hidden>正在查找设备并配对，请稍候…</span>
+              </div>
+            </form>
+          </section>
+
+          <section class="setting-block" aria-labelledby="shareTitle">
+            <div class="block-title-row">
+              <h2 id="shareTitle" class="block-title">本机共享</h2>
+              <span class="hint">配对设备可只读访问</span>
+            </div>
+            <p class="hint">共享已存在的目录，配置一次即可。对端可按顶层文件或整次记录目录拉取。</p>
+            <form id="shareForm" class="form-stack" novalidate>
+              <div class="field">
+                <label for="sharePath">目录绝对路径</label>
+                <input id="sharePath" name="path" type="text" autocomplete="off" placeholder="例如 D:\racecar_logs 或 /home/me/logs" spellcheck="false">
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="shareName">显示名称（可选）</label>
+                  <input id="shareName" name="name" type="text" autocomplete="off" placeholder="留空使用目录名" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label for="shareMode">识别模式</label>
+                  <select id="shareMode" name="mode">
+                    <option value="auto" selected>通用 · 静默 3 秒</option>
+                    <option value="ros">ROS 记录 · 需 metadata.yaml</option>
+                  </select>
+                </div>
+              </div>
+              <p id="modeHint" class="field-hint">通用模式：目录静默 3 秒无新写入后视为就绪，适合普通文件与任意记录目录。</p>
+              <p id="shareErr" class="inline-msg" role="alert" hidden></p>
+              <div class="form-actions">
+                <button id="shareBtn" class="btn primary" type="submit">添加共享</button>
+              </div>
+            </form>
+            <div class="local-share-head">
+              <h3>已共享目录</h3>
+              <span id="localShareCount" class="hint"></span>
+            </div>
+            <div id="localShareList" class="local-share-list"></div>
+          </section>
+        </div>
+        <p class="settings-foot">传输在本机局域网内明文直连，请在可信网络使用；取消共享不会删除原目录中的文件。关闭网页后任务仍在控制台后台继续，但请保持控制台运行。</p>
+      </div>
+    </section>
+
+    <div id="remoteSection" class="remote-section" hidden>
+      <section class="card remote-bar" aria-labelledby="remoteShareLabel">
+        <div class="remote-controls">
+          <div class="field remote-share-field">
+            <label id="remoteShareLabel" for="shareSelect">对端共享目录</label>
+            <select id="shareSelect" disabled>
+              <option value="">等待读取共享目录…</option>
+            </select>
+          </div>
+          <div class="auto-area">
+            <div class="auto-line">
+              <label class="switch" for="autoToggle">
+                <input id="autoToggle" class="switch-input" type="checkbox" role="switch" disabled>
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="switch-text">自动拉取新记录</span>
+              </label>
+              <span id="autoStateText" class="auto-state"></span>
+            </div>
+            <div class="auto-dest-row">
+              <label for="autoDest" class="auto-dest-label">保存到</label>
+              <input id="autoDest" type="text" autocomplete="off" spellcheck="false" placeholder="默认接收目录" disabled>
+              <button id="autoApplyBtn" class="btn secondary sm" type="button" disabled title="修改保存目录后点此应用">应用</button>
+            </div>
+          </div>
+        </div>
+        <p id="autoHint" class="hint">手动和自动拉取都使用上方保存目录。开启自动拉取后，新增或变化的记录会在就绪后接收，跳过此前已就绪的记录。</p>
+        <p id="autoError" class="inline-alert warn" role="alert" hidden></p>
+      </section>
+
+      <section class="card records-card" aria-labelledby="recordsTitle">
+        <div class="records-head">
+          <div class="records-title-group">
+            <h2 id="recordsTitle" class="records-title">共享记录</h2>
+            <span id="recordsSub" class="records-sub"></span>
+          </div>
+          <div class="records-head-right">
+            <span id="listSync" class="sync-note mono" aria-live="polite"></span>
+            <button id="refreshListBtn" class="btn secondary sm" type="button" title="立即刷新共享目录">
+              <svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg>
+              <span>刷新</span>
+            </button>
+          </div>
+        </div>
+        <div id="offlineBanner" class="inline-alert warn" role="alert" hidden>
+          <span id="offlineMsg"></span>
+          <button id="offlineRetryBtn" class="btn secondary sm" type="button">立即重试</button>
+        </div>
+        <div id="selectBar" class="select-bar">
+          <label class="check-all" for="selectAll">
+            <input id="selectAll" type="checkbox" disabled>
+            <span>全选就绪</span>
+          </label>
+          <span id="selectInfo" class="select-info" aria-live="polite">未选择条目</span>
+          <span class="spacer"></span>
+          <span id="selectRecording" class="select-recording" hidden></span>
+          <button id="pullSelectedBtn" class="btn primary" type="button" disabled>拉取所选</button>
+        </div>
+        <div id="shareError" class="inline-alert warn" role="alert" hidden></div>
+        <div id="recordList" class="record-list" aria-label="共享记录列表"></div>
+        <div class="records-foot">
+          <span class="hint">每 3 秒自动刷新。只可勾选已就绪的文件或整次记录目录；录制中的条目会标为“录制中”，就绪后自动变为可拉取。</span>
+        </div>
+      </section>
+    </div>
+
+    <section id="tasksCard" class="card tasks-card" aria-labelledby="tasksTitle" hidden>
+      <div class="tasks-head">
+        <div>
+          <h2 id="tasksTitle" class="section-title">任务进度</h2>
+          <p class="hint tasks-note">拉取由本机控制台在后台执行：关闭网页不会中断任务，但请保持控制台运行。</p>
+        </div>
+      </div>
+      <div id="jobList" class="job-list"></div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+
+<script>
+(function () {
+  'use strict';
+
+  const API_BASE = '/local/transfer/';
+  const POLL_STATE_MS = 2000;
+  const POLL_LIST_MS = 3000;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const EMPTY_SET = new Set();
+
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  };
+  const svgIcon = (name, cls) => {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', cls || 'ic');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    const use = document.createElementNS(SVG_NS, 'use');
+    use.setAttribute('href', '#i-' + name);
+    svg.appendChild(use);
+    return svg;
+  };
+  const setText = (node, value) => {
+    const text = value === undefined || value === null ? '' : String(value);
+    if (node.textContent !== text) node.textContent = text;
+  };
+  const setHidden = (node, hidden) => {
+    if (node.hidden !== !!hidden) node.hidden = !!hidden;
+  };
+  const str = (value, fallback) => (value === undefined || value === null ? (fallback === undefined ? '' : fallback) : String(value));
+  const num = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  function fmtBytes(value) {
+    let n = Math.max(0, num(value));
+    if (n < 1024) return Math.round(n) + ' B';
+    const units = ['KB', 'MB', 'GB', 'TB', 'PB'];
+    let i = -1;
+    do { n /= 1024; i += 1; } while (n >= 1024 && i < units.length - 1);
+    const text = n >= 100 ? n.toFixed(0) : (n >= 10 ? n.toFixed(1) : n.toFixed(2));
+    return text + ' ' + units[i];
+  }
+  function fmtSpeed(value) {
+    return fmtBytes(value) + '/s';
+  }
+  function fmtTime(sec) {
+    const s = Number(sec);
+    if (!Number.isFinite(s) || s <= 0) return '—';
+    const d = new Date(s * 1000);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function fmtFullTime(sec) {
+    const s = Number(sec);
+    if (!Number.isFinite(s) || s <= 0) return '';
+    const d = new Date(s * 1000);
+    if (Number.isNaN(d.getTime())) return '';
+    return fmtTime(s) + ':' + pad2(d.getSeconds());
+  }
+  function fmtClock(ts) {
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+  function fmtCountdown(total) {
+    const sec = Math.max(0, Math.floor(num(total)));
+    return pad2(Math.floor(sec / 60)) + ':' + pad2(sec % 60);
+  }
+  function fmtDuration(seconds) {
+    let sec = Math.max(0, Math.ceil(num(seconds)));
+    if (sec >= 3600) {
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      return h + ' 小时 ' + m + ' 分';
+    }
+    if (sec >= 60) {
+      const m = Math.floor(sec / 60);
+      return m + ' 分 ' + (sec % 60) + ' 秒';
+    }
+    return sec + ' 秒';
+  }
+  function formatHostPort(host, port) {
+    let h = str(host);
+    const p = Number(port);
+    if (!h) return p ? String(p) : '';
+    if (h.indexOf(':') !== -1 && h.charAt(0) !== '[') h = '[' + h + ']';
+    return p ? h + ':' + p : h;
+  }
+  function isIPv4(value) {
+    const parts = String(value).split('.');
+    if (parts.length !== 4) return false;
+    return parts.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255);
+  }
+  function isAbsolutePath(value) {
+    const p = String(value || '').trim();
+    if (!p) return false;
+    return /^\//.test(p) || /^[A-Za-z]:[\\/]/.test(p) || /^\\\\[^\\]+\\[^\\]+/.test(p);
+  }
+
+  async function api(action, payload, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs || 15000);
+    try {
+      const response = await fetch(API_BASE + action, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(payload || {}),
+        cache: 'no-store',
+        credentials: 'same-origin',
+        signal: controller.signal
+      });
+      const raw = await response.text();
+      let data = null;
+      if (raw) {
+        try { data = JSON.parse(raw); } catch (err) { data = null; }
+      }
+      if (!response.ok) {
+        const msg = data && typeof data.msg === 'string' && data.msg ? data.msg : ('控制台返回 HTTP ' + response.status);
+        return { ok: false, msg: msg };
+      }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return { ok: false, msg: '控制台返回格式异常' };
+      }
+      return data;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return { ok: false, msg: '请求超时，请检查局域网连接或控制台状态' };
+      return { ok: false, msg: '无法连接本机控制台，请确认控制台仍在运行' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function normalizeState(raw) {
+    raw = raw && typeof raw === 'object' ? raw : {};
+    const shares = (Array.isArray(raw.shares) ? raw.shares : []).filter((s) => s && typeof s === 'object' && str(s.id)).map((s) => ({
+      id: str(s.id),
+      name: str(s.name, str(s.id)),
+      path: str(s.path),
+      mode: s.mode === 'ros' ? 'ros' : 'auto'
+    }));
+    const peers = (Array.isArray(raw.peers) ? raw.peers : []).filter((p) => p && typeof p === 'object' && str(p.id)).map((p) => ({
+      id: str(p.id),
+      name: str(p.name, str(p.host || p.id)),
+      host: str(p.host),
+      port: num(p.port) || 8091
+    }));
+    const states = ['queued', 'running', 'done', 'error'];
+    const jobs = (Array.isArray(raw.jobs) ? raw.jobs : []).filter((j) => j && typeof j === 'object').map((j, i) => ({
+      _key: str(j.id) || ('job-' + i),
+      id: str(j.id),
+      name: str(j.name),
+      status: states.indexOf(j.status) !== -1 ? j.status : 'queued',
+      done: Math.max(0, num(j.done)),
+      total: Math.max(0, num(j.total)),
+      speed: Math.max(0, num(j.speed)),
+      path: str(j.path),
+      error: str(j.error)
+    }));
+    const rules = (Array.isArray(raw.rules) ? raw.rules : []).filter((r) => r && typeof r === 'object').map((r) => ({
+      peer: str(r.peer),
+      share: str(r.share),
+      dest: str(r.dest),
+      error: str(r.error),
+      enabled: r.enabled !== false
+    }));
+    return {
+      name: str(raw.name, '本机'),
+      port: num(raw.port) || 0,
+      ips: (Array.isArray(raw.ips) ? raw.ips : []).map((ip) => str(ip)).filter(Boolean),
+      code: /^\d{6}$/.test(str(raw.code)) ? str(raw.code) : '',
+      expires: Math.max(0, Math.floor(num(raw.expires))),
+      warning: str(raw.warning),
+      shares: shares,
+      peers: peers,
+      jobs: jobs,
+      rules: rules,
+      dest: str(raw.dest)
+    };
+  }
+
+  function normalizeListResponse(raw) {
+    const arr = raw && Array.isArray(raw.shares) ? raw.shares : [];
+    return {
+      shares: arr.filter((s) => s && typeof s === 'object').map((s, si) => ({
+        id: str(s.id) || ('share-' + si),
+        name: str(s.name, str(s.id)),
+        mode: s.mode === 'ros' ? 'ros' : 'auto',
+        error: str(s.error),
+        items: (Array.isArray(s.items) ? s.items : []).filter((i) => i && typeof i === 'object' && typeof i.name === 'string' && i.name).map((i) => ({
+          name: i.name,
+          size: Math.max(0, num(i.size)),
+          mtime: num(i.mtime),
+          ready: i.ready === true,
+          dir: i.dir === true
+        }))
+      }))
+    };
+  }
+
+  const els = {
+    machineName: $('machineName'), machineAddr: $('machineAddr'),
+    codeValue: $('codeValue'), codeMeta: $('codeMeta'), codeBtn: $('codeBtn'),
+    bootMsg: $('bootMsg'), connBanner: $('connBanner'), stateWarning: $('stateWarning'),
+    peerCard: $('peerCard'), peerTabs: $('peerTabs'),
+    settingsToggle: $('settingsToggle'), settingsToggleState: $('settingsToggleState'),
+    activePeerBar: $('activePeerBar'), peerStatusDot: $('peerStatusDot'),
+    activePeerName: $('activePeerName'), activePeerAddr: $('activePeerAddr'), peerStatusText: $('peerStatusText'),
+    forgetBtn: $('forgetBtn'), forgetConfirmBtn: $('forgetConfirmBtn'), forgetCancelBtn: $('forgetCancelBtn'),
+    onboarding: $('onboarding'), onboardPairBtn: $('onboardPairBtn'), settingsPanel: $('settingsPanel'),
+    pairForm: $('pairForm'), pairCode: $('pairCode'), pairHost: $('pairHost'), pairPort: $('pairPort'),
+    pairErr: $('pairErr'), pairBtn: $('pairBtn'), pairProgress: $('pairProgress'),
+    shareForm: $('shareForm'), sharePath: $('sharePath'), shareName: $('shareName'), shareMode: $('shareMode'),
+    modeHint: $('modeHint'), shareErr: $('shareErr'), shareBtn: $('shareBtn'),
+    localShareCount: $('localShareCount'), localShareList: $('localShareList'),
+    remoteSection: $('remoteSection'), shareSelect: $('shareSelect'),
+    autoToggle: $('autoToggle'), autoStateText: $('autoStateText'), autoDest: $('autoDest'),
+    autoApplyBtn: $('autoApplyBtn'), autoHint: $('autoHint'), autoError: $('autoError'),
+    recordsSub: $('recordsSub'), listSync: $('listSync'), refreshListBtn: $('refreshListBtn'),
+    offlineBanner: $('offlineBanner'), offlineMsg: $('offlineMsg'), offlineRetryBtn: $('offlineRetryBtn'),
+    selectAll: $('selectAll'), selectInfo: $('selectInfo'), selectRecording: $('selectRecording'),
+    pullSelectedBtn: $('pullSelectedBtn'), shareError: $('shareError'), recordList: $('recordList'),
+    tasksCard: $('tasksCard'), jobList: $('jobList'), toast: $('toast')
+  };
+
+  // ----- 状态 -----
+  let state = null;
+  let stateError = '';
+  let stateSeq = 0;
+  let stateTimer = null;
+
+  let activePeerId = null;
+  let activeShareId = null;
+  let activeList = null;
+  let listState = 'idle'; // idle | loading | online | offline
+  let listError = '';
+  let listLastAt = 0;
+  let listSeq = 0;
+  let listTimer = null;
+  let listPending = false;
+
+  let peerSig = '';
+  let peerTabEls = new Map();
+  let shareSelectSig = '';
+  let settingsOpen = false;
+  let settingsInitialized = false;
+  let pendingForget = null;
+  let forgettingPeer = false;
+  let forgetTimer = null;
+
+  let localShareSig = '';
+  let pendingUnshare = null;
+  let unshareBusy = false;
+  let unshareTimer = null;
+  let pairing = false;
+  let codeBusy = false;
+  let shareBusy = false;
+
+  let autoSeq = 0;
+  let autoKey = '';
+  let autoBusy = false;
+  let autoDirty = false;
+  let autoActionError = '';
+
+  let selected = new Map(); // "peer\0share" -> Set(names)
+  let recordCache = new Map();
+  let recUid = 0;
+  let rowPulling = new Set();
+  let pullBusy = false;
+
+  let jobCache = new Map();
+  let retrying = new Set();
+
+  let toastTimer = null;
+
+  const JOB_META = {
+    queued: { label: '排队中', cls: 'tag-gray' },
+    running: { label: '拉取中', cls: 'tag-blue' },
+    done: { label: '已完成', cls: 'tag-green' },
+    error: { label: '失败', cls: 'tag-warn' }
+  };
+  const AUTO_MODE_HINTS = {
+    auto: '通用模式：目录静默 3 秒无新写入后视为就绪，适合普通文件与任意记录目录。',
+    ros: 'ROS 记录模式：每条记录目录必须包含 metadata.yaml，否则一直视为录制中。'
+  };
+
+  function activePeer() {
+    if (!state || !activePeerId) return null;
+    return state.peers.find((p) => p.id === activePeerId) || null;
+  }
+  function findActiveShare() {
+    if (!activeList || !activeShareId) return null;
+    return activeList.shares.find((s) => s.id === activeShareId) || null;
+  }
+  function activeRule() {
+    if (!state || !activePeerId || !activeShareId) return null;
+    const rule = state.rules.find((r) => r.peer === activePeerId && r.share === activeShareId && r.enabled);
+    return rule || null;
+  }
+  function isAutoEnabled() {
+    return !!activeRule();
+  }
+  function autoContextKey() {
+    return (activePeerId || '') + '\u0000' + (activeShareId || '');
+  }
+  function selectionKey() {
+    return activePeerId && activeShareId ? activePeerId + '\u0000' + activeShareId : null;
+  }
+  function getSelection(create) {
+    const key = selectionKey();
+    if (!key) return create ? new Set() : EMPTY_SET;
+    let set = selected.get(key);
+    if (!set && create) {
+      set = new Set();
+      selected.set(key, set);
+    }
+    return set || EMPTY_SET;
+  }
+  function rowPullKey(name) {
+    return autoContextKey() + '\u0000' + name;
+  }
+  function ensureActiveShare() {
+    const shares = activeList ? activeList.shares : [];
+    if (activeShareId && shares.some((s) => s.id === activeShareId)) return false;
+    activeShareId = shares.length ? shares[0].id : null;
+    return true;
+  }
+
+  // ----- 顶部与本机信息 -----
+  function renderHeader() {
+    if (!state) return;
+    setText(els.machineName, state.name || '本机');
+    const addrs = state.ips.map((ip) => formatHostPort(ip, state.port)).filter(Boolean);
+    const addrText = addrs.length ? addrs.join('  ·  ') : (state.port ? ('传输端口 ' + state.port) : '地址未知');
+    setText(els.machineAddr, addrText);
+    els.machineAddr.title = addrText;
+
+    const activeCode = !!state.code && state.expires > 0;
+    setText(els.codeValue, activeCode ? state.code : '------');
+    els.codeValue.classList.toggle('is-empty', !activeCode);
+    setText(els.codeMeta, activeCode ? ('有效 ' + fmtCountdown(state.expires)) : '5 分钟一次性码');
+    els.codeMeta.classList.toggle('is-live', activeCode);
+    els.codeBtn.disabled = codeBusy;
+    setText(els.codeBtn, codeBusy ? '生成中…' : (activeCode ? '重新生成' : '生成配对码'));
+  }
+
+  function renderConnectionUi() {
+    setHidden(els.bootMsg, !!state);
+    if (!state) {
+      if (stateError) {
+        els.bootMsg.className = 'inline-alert warn';
+        setText(els.bootMsg, '无法读取本机控制台状态：' + stateError + '。请确认已启动控制台（pc/local_console.py）并保持运行，页面正在自动重试…');
+      } else {
+        els.bootMsg.className = 'inline-alert info';
+        setText(els.bootMsg, '正在连接本机控制台…');
+      }
+      setHidden(els.connBanner, true);
+    } else {
+      setHidden(els.connBanner, !stateError);
+      if (stateError) setText(els.connBanner, '与本地控制台的连接中断：' + stateError + '。已保留当前页面，正在自动重连…');
+    }
+    const warning = state ? state.warning : '';
+    setHidden(els.stateWarning, !warning);
+    if (warning) setText(els.stateWarning, warning);
+  }
+
+  function renderSettingsOpen() {
+    setHidden(els.settingsPanel, !settingsOpen);
+    els.settingsToggle.setAttribute('aria-expanded', settingsOpen ? 'true' : 'false');
+    els.settingsToggle.classList.toggle('is-open', settingsOpen);
+    setText(els.settingsToggleState, settingsOpen ? '收起' : '展开');
+  }
+
+  function renderVisibility() {
+    const hasState = !!state;
+    setHidden(els.peerCard, !hasState);
+    setHidden(els.tasksCard, !hasState);
+    const hasPeers = hasState && state.peers.length > 0;
+    setHidden(els.onboarding, !hasState || hasPeers);
+    setHidden(els.remoteSection, !hasState || !hasPeers || !activePeerId);
+  }
+
+  // ----- 对端设备 -----
+  function peerStatusClass() {
+    if (listState === 'online') return 'is-online';
+    if (listState === 'offline') return 'is-offline';
+    return 'is-loading';
+  }
+
+  function syncPeerTabs() {
+    const peers = state ? state.peers : [];
+    const sig = JSON.stringify(peers.map((p) => [p.id, p.name, p.host, p.port]));
+    if (sig === peerSig) {
+      updatePeerTabStates();
+      return;
+    }
+    peerSig = sig;
+    peerTabEls.clear();
+    const frag = document.createDocumentFragment();
+    if (!peers.length) {
+      frag.appendChild(el('span', 'peer-empty-hint', '尚未配对'));
+    } else {
+      for (const peer of peers) {
+        const btn = el('button', 'peer-tab');
+        btn.type = 'button';
+        btn.dataset.peerId = peer.id;
+        const dot = el('span', 'status-dot is-idle');
+        const name = el('span', 'peer-tab-name', peer.name || peer.id);
+        const addr = el('span', 'peer-tab-addr mono', formatHostPort(peer.host, peer.port));
+        btn.title = (peer.name || peer.id) + ' · ' + formatHostPort(peer.host, peer.port);
+        btn.append(dot, name, addr);
+        btn.addEventListener('click', () => { selectPeer(peer.id); });
+        frag.appendChild(btn);
+        peerTabEls.set(peer.id, { btn: btn, dot: dot, name: name, addr: addr });
+      }
+    }
+    els.peerTabs.replaceChildren(frag);
+    updatePeerTabStates();
+  }
+
+  function updatePeerTabStates() {
+    for (const entry of peerTabEls.entries()) {
+      const id = entry[0];
+      const ref = entry[1];
+      const active = id === activePeerId;
+      ref.btn.classList.toggle('is-active', active);
+      ref.btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      ref.btn.setAttribute('aria-label', ref.name.textContent + '，' + ref.addr.textContent + (active ? '，当前设备' : ''));
+      ref.dot.className = 'status-dot ' + (active ? peerStatusClass() : 'is-idle');
+    }
+  }
+
+  function updateForgetUi() {
+    const peer = activePeer();
+    const pending = !!peer && pendingForget === peer.id;
+    setHidden(els.forgetBtn, !peer || pending);
+    setHidden(els.forgetConfirmBtn, !peer || !pending);
+    setHidden(els.forgetCancelBtn, !peer || !pending);
+    els.forgetBtn.disabled = forgettingPeer;
+    els.forgetConfirmBtn.disabled = forgettingPeer;
+    els.forgetCancelBtn.disabled = forgettingPeer;
+    setText(els.forgetConfirmBtn, forgettingPeer ? '断开中…' : '确认断开');
+  }
+
+  function updateActivePeerBar() {
+    const peer = activePeer();
+    setHidden(els.activePeerBar, !peer);
+    if (peer) {
+      setText(els.activePeerName, peer.name || peer.id);
+      setText(els.activePeerAddr, formatHostPort(peer.host, peer.port));
+    }
+    updateForgetUi();
+  }
+
+  function updateSyncNote() {
+    let text = '';
+    if (activePeerId) {
+      if (listPending) {
+        text = listState === 'offline' ? '正在重试连接…' : (activeList ? '正在刷新…' : '正在读取共享目录…');
+      } else if (listState === 'offline') {
+        text = '已离线 · 自动重试';
+      } else if (listLastAt) {
+        text = '更新于 ' + fmtClock(listLastAt);
+      } else if (listState === 'loading' || listState === 'idle') {
+        text = '正在读取共享目录…';
+      }
+    }
+    setText(els.listSync, text);
+  }
+
+  function updateOnlineUi() {
+    const peer = activePeer();
+    const offline = !!activePeerId && listState === 'offline';
+    setHidden(els.offlineBanner, !offline);
+    if (offline) {
+      const who = peer ? ('「' + (peer.name || peer.id) + '」(' + formatHostPort(peer.host, peer.port) + ')') : '';
+      const reason = listError || '请确认对方控制台正在运行';
+      setText(els.offlineMsg, '无法连接设备' + who + '：' + reason + '。每 3 秒自动重试。');
+    }
+    els.peerStatusDot.className = 'status-dot ' + (activePeerId ? peerStatusClass() : 'is-idle');
+    const statusText = !activePeerId ? '' : (listState === 'online' ? '在线' : (listState === 'offline' ? '离线' : '正在连接…'));
+    setText(els.peerStatusText, statusText);
+    els.peerStatusText.className = 'peer-status-text' + (listState === 'online' ? ' is-online' : (listState === 'offline' ? ' is-offline' : ''));
+    updatePeerTabStates();
+    updateSyncNote();
+  }
+
+  // ----- 本机共享列表 -----
+  function syncLocalShares() {
+    const shares = state ? state.shares : [];
+    if (pendingUnshare && !shares.some((s) => s.id === pendingUnshare)) {
+      pendingUnshare = null;
+      clearTimeout(unshareTimer);
+    }
+    const sig = JSON.stringify([
+      pendingUnshare || '',
+      unshareBusy ? 1 : 0,
+      shares.map((s) => [s.id, s.name, s.path, s.mode])
+    ]);
+    setText(els.localShareCount, shares.length ? (shares.length + ' 个目录') : '');
+    if (sig === localShareSig) return;
+    localShareSig = sig;
+    const frag = document.createDocumentFragment();
+    if (!shares.length) {
+      frag.appendChild(el('p', 'empty-inline', '还没有共享目录。添加后，已配对设备即可只读浏览并按记录拉取。'));
+    } else {
+      for (const share of shares) {
+        const item = el('div', 'local-share');
+        const info = el('div', 'local-share-info');
+        const top = el('div', 'local-share-top');
+        top.append(el('strong', 'local-share-name', share.name), el('span', 'tag tag-gray', share.mode === 'ros' ? 'ROS 记录' : '通用'));
+        const path = el('div', 'local-share-path mono', share.path);
+        path.title = share.path;
+        info.append(top, path);
+        const actions = el('div', 'local-share-actions');
+        if (pendingUnshare === share.id) {
+          actions.appendChild(el('span', 'confirm-text', '取消共享？'));
+          const confirmBtn = el('button', 'btn danger sm', unshareBusy ? '正在取消…' : '确认取消');
+          confirmBtn.type = 'button';
+          confirmBtn.dataset.confirmShare = share.id;
+          confirmBtn.disabled = unshareBusy;
+          confirmBtn.addEventListener('click', confirmUnshare);
+          const cancelBtn = el('button', 'btn ghost sm', '返回');
+          cancelBtn.type = 'button';
+          cancelBtn.dataset.cancelShare = share.id;
+          cancelBtn.disabled = unshareBusy;
+          cancelBtn.addEventListener('click', cancelUnshare);
+          actions.append(confirmBtn, cancelBtn);
+        } else {
+          const btn = el('button', 'btn danger-ghost sm', '取消共享');
+          btn.type = 'button';
+          btn.dataset.unshareId = share.id;
+          btn.disabled = unshareBusy;
+          btn.addEventListener('click', () => { askUnshare(share.id); });
+          actions.appendChild(btn);
+        }
+        item.append(info, actions);
+        frag.appendChild(item);
+      }
+    }
+    els.localShareList.replaceChildren(frag);
+  }
+
+  function findLocalShareButton(attr, id) {
+    const buttons = els.localShareList.querySelectorAll('button[' + attr + ']');
+    for (const btn of buttons) {
+      if (btn.getAttribute(attr) === id) return btn;
+    }
+    return null;
+  }
+
+  function askUnshare(id) {
+    if (unshareBusy) return;
+    pendingUnshare = id;
+    clearTimeout(unshareTimer);
+    syncLocalShares();
+    const confirmBtn = findLocalShareButton('data-confirm-share', id);
+    if (confirmBtn) confirmBtn.focus();
+    unshareTimer = setTimeout(() => {
+      if (pendingUnshare === id && !unshareBusy) {
+        pendingUnshare = null;
+        syncLocalShares();
+      }
+    }, 5000);
+  }
+
+  function cancelUnshare() {
+    if (unshareBusy) return;
+    const id = pendingUnshare;
+    clearTimeout(unshareTimer);
+    pendingUnshare = null;
+    syncLocalShares();
+    if (id) {
+      const btn = findLocalShareButton('data-unshare-id', id);
+      if (btn) btn.focus();
+    }
+  }
+
+  async function confirmUnshare() {
+    if (unshareBusy || !pendingUnshare) return;
+    const id = pendingUnshare;
+    clearTimeout(unshareTimer);
+    unshareBusy = true;
+    syncLocalShares();
+    const res = await api('unshare', { share: id }, 10000);
+    unshareBusy = false;
+    if (!res || !res.ok) {
+      toast('warn', (res && res.msg) || '取消共享失败');
+      syncLocalShares();
+      return;
+    }
+    pendingUnshare = null;
+    syncLocalShares();
+    toast('good', '已取消共享');
+    await pollState();
+  }
+
+  // ----- 本机配对码 / 配对 / 断开 -----
+  async function generateCode() {
+    if (codeBusy || !state) return;
+    codeBusy = true;
+    renderHeader();
+    const res = await api('code', {}, 10000);
+    codeBusy = false;
+    if (!res || !res.ok) {
+      renderHeader();
+      toast('warn', (res && res.msg) || '生成配对码失败');
+      return;
+    }
+    if (state && res.code) {
+      state.code = String(res.code);
+      state.expires = Math.max(0, Math.floor(num(res.expires === undefined ? 300 : res.expires)));
+      renderHeader();
+    }
+    toast('good', '已生成 6 位配对码，5 分钟内有效');
+    await pollState();
+  }
+
+  function setPairBusy(busy) {
+    els.pairBtn.disabled = busy;
+    setText(els.pairBtn, busy ? '配对中…' : '配对');
+    setHidden(els.pairProgress, !busy);
+  }
+  function showPairError(msg) {
+    setText(els.pairErr, msg || '');
+    setHidden(els.pairErr, !msg);
+  }
+  function setShareBusy(busy) {
+    els.shareBtn.disabled = busy;
+    setText(els.shareBtn, busy ? '添加中…' : '添加共享');
+  }
+  function showShareError(msg) {
+    setText(els.shareErr, msg || '');
+    setHidden(els.shareErr, !msg);
+  }
+  function updateModeHint() {
+    setText(els.modeHint, AUTO_MODE_HINTS[els.shareMode.value] || AUTO_MODE_HINTS.auto);
+  }
+
+  function resetForget() {
+    clearTimeout(forgetTimer);
+    pendingForget = null;
+    forgettingPeer = false;
+    updateForgetUi();
+  }
+
+  function askForget() {
+    if (!activePeerId || forgettingPeer) return;
+    pendingForget = activePeerId;
+    clearTimeout(forgetTimer);
+    updateForgetUi();
+    els.forgetConfirmBtn.focus();
+    forgetTimer = setTimeout(() => {
+      if (pendingForget && !forgettingPeer) {
+        pendingForget = null;
+        updateForgetUi();
+      }
+    }, 5000);
+  }
+
+  function cancelForget() {
+    if (forgettingPeer) return;
+    clearTimeout(forgetTimer);
+    pendingForget = null;
+    updateForgetUi();
+    els.forgetBtn.focus();
+  }
+
+  async function confirmForget() {
+    if (!activePeerId || forgettingPeer) return;
+    const peerId = activePeerId;
+    clearTimeout(forgetTimer);
+    forgettingPeer = true;
+    updateForgetUi();
+    const res = await api('forget', { peer: peerId }, 10000);
+    if (!res || !res.ok) {
+      forgettingPeer = false;
+      updateForgetUi();
+      toast('warn', (res && res.msg) || '断开配对失败');
+      return;
+    }
+    forgettingPeer = false;
+    pendingForget = null;
+    updateForgetUi();
+    for (const key of Array.from(selected.keys())) {
+      if (key.indexOf(peerId + '\u0000') === 0) selected.delete(key);
+    }
+    toast('good', '已断开配对');
+    await pollState();
+    if (state && state.peers.length === 0) {
+      settingsOpen = true;
+      renderSettingsOpen();
+    }
+  }
+
+  // ----- 对端共享目录选择与自动拉取 -----
+  function renderAutoHint() {
+    const def = state && state.dest ? state.dest : '';
+    const base = '手动和自动拉取都使用上方保存目录。自动拉取会等新增或变更的记录就绪，跳过开启前已就绪的记录。';
+    setText(els.autoHint, base + (def ? ('保存目录留空时使用默认接收目录：' + def) : '保存目录留空时使用默认接收目录。'));
+  }
+
+  function syncAutoControls() {
+    const key = autoContextKey();
+    const keyChanged = key !== autoKey;
+    if (keyChanged) {
+      autoKey = key;
+      autoDirty = false;
+      autoActionError = '';
+      if (autoBusy) {
+        autoSeq += 1;
+        autoBusy = false;
+      }
+    }
+    const available = !!activePeerId && !!activeShareId && !!findActiveShare();
+    const enabled = isAutoEnabled();
+    const rule = activeRule();
+    const defaultDest = state && state.dest ? state.dest : '';
+
+    if (!autoBusy && els.autoToggle.checked !== enabled) els.autoToggle.checked = enabled;
+    els.autoToggle.disabled = !available || autoBusy;
+    els.autoToggle.title = !available ? '请先选择对端共享目录' : (autoBusy ? '正在保存设置' : '');
+    els.autoDest.disabled = !available;
+    els.autoApplyBtn.disabled = !available || !enabled || autoBusy || !autoDirty;
+
+    const placeholder = defaultDest ? ('默认：' + defaultDest) : '默认接收目录';
+    if (els.autoDest.placeholder !== placeholder) els.autoDest.placeholder = placeholder;
+    if (defaultDest && els.autoDest.title !== defaultDest) els.autoDest.title = defaultDest;
+
+    const shouldSyncValue = !autoBusy && (keyChanged || (!autoDirty && document.activeElement !== els.autoDest));
+    if (shouldSyncValue) {
+      const canonical = enabled ? ((rule && rule.dest) || defaultDest || '') : '';
+      if (els.autoDest.value !== canonical) els.autoDest.value = canonical;
+    }
+
+    const error = autoActionError || (rule && rule.error) || '';
+    setHidden(els.autoError, !error);
+    if (error) setText(els.autoError, error);
+
+    let stateText = '';
+    let stateCls = 'auto-state';
+    const typedValue = els.autoDest.value.trim();
+    if (!available) {
+      stateText = '';
+    } else if (autoBusy) {
+      stateText = '正在保存设置…';
+      stateCls += ' is-busy';
+    } else if (enabled && autoDirty) {
+      stateText = '保存目录待应用';
+      stateCls += ' is-dirty';
+    } else if (enabled) {
+      stateText = (rule && rule.error) ? '已开启（同步异常）' : '已开启';
+      stateCls += ' is-on';
+    } else if (autoDirty && typedValue) {
+      stateText = '手动拉取将保存到此目录';
+      stateCls += ' is-dirty';
+    } else {
+      stateText = '未开启';
+    }
+    setText(els.autoStateText, stateText);
+    els.autoStateText.className = stateCls;
+  }
+
+  async function saveAuto(enabled) {
+    if (autoBusy) return;
+    const peer = activePeerId;
+    const share = activeShareId;
+    if (!peer || !share || !findActiveShare()) {
+      syncAutoControls();
+      return;
+    }
+    const key = autoContextKey();
+    const typed = els.autoDest.value.trim();
+    const defaultDest = state && state.dest ? state.dest : '';
+    let dest = typed || defaultDest;
+    if (enabled) {
+      if (!dest) {
+        autoActionError = '请填写保存目录，或先在控制台设置默认接收目录';
+        syncAutoControls();
+        els.autoDest.focus();
+        return;
+      }
+      if (!isAbsolutePath(dest)) {
+        autoActionError = '保存目录必须是绝对路径，例如 D:\\logs 或 /home/me/logs';
+        syncAutoControls();
+        els.autoDest.focus();
+        return;
+      }
+    } else if (!dest) {
+      const rule = activeRule();
+      dest = (rule && rule.dest) || '';
+    }
+    const seq = ++autoSeq;
+    autoBusy = true;
+    autoActionError = '';
+    syncAutoControls();
+    const res = await api('auto', { peer: peer, share: share, enabled: !!enabled, dest: dest }, 20000);
+    if (seq !== autoSeq) return;
+    autoBusy = false;
+    if (autoContextKey() !== key) {
+      syncAutoControls();
+      return;
+    }
+    if (!res || !res.ok) {
+      autoActionError = (res && res.msg) || (enabled ? '开启自动拉取失败' : '关闭自动拉取失败');
+      syncAutoControls();
+      toast('warn', autoActionError);
+      return;
+    }
+    autoActionError = '';
+    if (els.autoDest.value.trim() === typed) autoDirty = false;
+    toast('good', enabled ? '已开启自动拉取' : '已关闭自动拉取');
+    await pollState();
+  }
+
+  // ----- 共享记录列表 -----
+  function showRecordPlaceholder(text, kind) {
+    const sig = kind + '|' + text;
+    if (els.recordList.dataset.placeholder === sig && recordCache.size === 0) return;
+    recordCache.clear();
+    els.recordList.dataset.placeholder = sig;
+    const box = el('div', 'record-empty');
+    if (kind === 'loading') box.appendChild(el('span', 'spinner'));
+    box.appendChild(el('span', '', text));
+    els.recordList.replaceChildren(box);
+  }
+
+  function createRecordRow(name) {
+    recUid += 1;
+    const cbId = 'rec_cb_' + recUid;
+    const row = el('div', 'record-row');
+    row.dataset.name = name;
+    const checkWrap = el('label', 'rec-check');
+    checkWrap.htmlFor = cbId;
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.id = cbId;
+    checkWrap.appendChild(cb);
+
+    const iconWrap = el('span', 'rec-icon');
+    const body = el('div', 'rec-body');
+    const nameLine = el('div', 'rec-name-line');
+    const nameLabel = el('label', 'rec-name', name);
+    nameLabel.htmlFor = cbId;
+    nameLabel.title = name;
+    const badges = el('span', 'rec-badges');
+    const stateBadge = el('span', 'tag rec-state');
+    const dirBadge = el('span', 'tag tag-gray rec-dir', '目录');
+    badges.append(stateBadge, dirBadge);
+    nameLine.append(nameLabel, badges);
+
+    const detail = el('div', 'rec-detail');
+    const sizeItem = el('span', 'meta-item');
+    sizeItem.appendChild(el('span', 'meta-k', '大小'));
+    const sizeVal = el('span', 'mono rec-size-val');
+    sizeItem.appendChild(sizeVal);
+    const timeItem = el('span', 'meta-item');
+    timeItem.appendChild(el('span', 'meta-k', '修改'));
+    const timeVal = el('span', 'mono rec-time-val');
+    timeItem.appendChild(timeVal);
+    detail.append(sizeItem, timeItem);
+    body.append(nameLine, detail);
+
+    const actionWrap = el('div', 'rec-action');
+    const pullBtn = el('button', 'btn outline sm rec-pull-btn', '拉取');
+    pullBtn.type = 'button';
+    actionWrap.appendChild(pullBtn);
+    row.append(checkWrap, iconWrap, body, actionWrap);
+
+    cb.addEventListener('change', () => { onItemCheck(name, cb.checked); });
+    pullBtn.addEventListener('click', () => { pullOne(name); });
+
+    return {
+      row: row, cb: cb, iconWrap: iconWrap, nameLabel: nameLabel, stateBadge: stateBadge,
+      dirBadge: dirBadge, sizeVal: sizeVal, timeVal: timeVal, pullBtn: pullBtn,
+      isDir: null, ready: null
+    };
+  }
+
+  function updateRecordRow(entry, item, online, isSelected) {
+    if (entry.isDir !== item.dir) {
+      entry.isDir = item.dir;
+      entry.iconWrap.replaceChildren(svgIcon(item.dir ? 'folder' : 'file'));
+    }
+    entry.ready = item.ready;
+    entry.row.classList.toggle('is-recording', !item.ready);
+    entry.row.dataset.ready = item.ready ? '1' : '0';
+
+    const stateText = item.ready ? '就绪' : '录制中';
+    if (entry.stateBadge.textContent !== stateText) entry.stateBadge.textContent = stateText;
+    entry.stateBadge.className = 'tag rec-state ' + (item.ready ? 'tag-green' : 'tag-warn');
+    setHidden(entry.dirBadge, !item.dir);
+
+    setText(entry.sizeVal, fmtBytes(item.size));
+    const sizeTitle = Number(item.size).toLocaleString('zh-CN') + ' 字节';
+    if (entry.sizeVal.title !== sizeTitle) entry.sizeVal.title = sizeTitle;
+    setText(entry.timeVal, fmtTime(item.mtime));
+    const timeTitle = fmtFullTime(item.mtime);
+    if (entry.timeVal.title !== timeTitle) entry.timeVal.title = timeTitle;
+
+    const selectable = online && item.ready;
+    entry.cb.disabled = !selectable;
+    entry.cb.checked = !!item.ready && !!isSelected;
+    entry.cb.setAttribute('aria-label', item.ready ? ('选择 ' + item.name) : ('选择 ' + item.name + '（录制中，暂不可选）'));
+
+    const pulling = rowPulling.has(rowPullKey(item.name));
+    entry.pullBtn.disabled = !selectable || pulling;
+    setText(entry.pullBtn, pulling ? '拉取中…' : '拉取');
+    entry.pullBtn.title = !item.ready ? '仍在录制，就绪后可拉取' : (!online ? '设备离线，恢复后可拉取' : ('拉取 ' + item.name));
+    entry.pullBtn.setAttribute('aria-label', '拉取 ' + item.name);
+  }
+
+  function renderSelectionUi() {
+    const share = findActiveShare();
+    const items = share ? share.items : [];
+    const ready = items.filter((item) => item.ready);
+    const sel = getSelection(false);
+    let selectedCount = 0;
+    for (const item of ready) {
+      if (sel.has(item.name)) selectedCount += 1;
+    }
+    const online = listState === 'online';
+    const hasShare = !!share;
+    const recCount = items.length - ready.length;
+
+    els.selectAll.disabled = !(online && hasShare && ready.length > 0);
+    els.selectAll.checked = ready.length > 0 && selectedCount === ready.length;
+    els.selectAll.indeterminate = selectedCount > 0 && selectedCount < ready.length;
+
+    setText(els.selectInfo, selectedCount > 0 ? ('已选 ' + selectedCount + ' 项') : '未选择条目');
+    setHidden(els.selectRecording, recCount <= 0 || !share);
+    if (recCount > 0) setText(els.selectRecording, recCount + ' 项录制中，暂不可拉取');
+
+    const canPull = online && hasShare && selectedCount > 0 && !pullBusy;
+    els.pullSelectedBtn.disabled = !canPull;
+    setText(els.pullSelectedBtn, pullBusy ? '正在加入…' : (selectedCount > 0 ? ('拉取所选（' + selectedCount + '）') : '拉取所选'));
+  }
+
+  function renderRecords() {
+    const shares = activeList ? activeList.shares : [];
+    const share = findActiveShare();
+    const items = share ? share.items : [];
+    const online = listState === 'online';
+    const ready = items.filter((item) => item.ready);
+
+    const readyNames = new Set(ready.map((item) => item.name));
+    const sel = getSelection(false);
+    if (sel !== EMPTY_SET) {
+      for (const name of Array.from(sel)) {
+        if (!readyNames.has(name)) sel.delete(name);
+      }
+    }
+
+    const shareErr = share && share.error ? share.error : '';
+    setHidden(els.shareError, !shareErr);
+    if (shareErr) setText(els.shareError, '共享目录读取异常：' + shareErr);
+
+    let sub = '';
+    if (!activeList) {
+      sub = listState === 'offline' ? '设备离线' : '正在读取共享目录…';
+    } else if (!shares.length) {
+      sub = '对方暂未共享目录';
+    } else if (share) {
+      const rec = items.length - ready.length;
+      sub = '「' + (share.name || share.id) + '」 · ' + ready.length + ' 项可拉取' + (rec > 0 ? (' · ' + rec + ' 项录制中') : '');
+    }
+    setText(els.recordsSub, sub);
+
+    if (!activeList) {
+      showRecordPlaceholder(listState === 'offline' ? '无法连接设备，恢复后会自动读取共享目录。' : '正在读取共享目录…', listState === 'offline' ? 'empty' : 'loading');
+      renderSelectionUi();
+      return;
+    }
+    if (!shares.length) {
+      showRecordPlaceholder('对方还没有共享目录。请对方展开“配对与本机共享”，添加要共享的目录。', 'empty');
+      renderSelectionUi();
+      return;
+    }
+    if (!share) {
+      showRecordPlaceholder('请选择一个共享目录。', 'empty');
+      renderSelectionUi();
+      return;
+    }
+    if (!items.length) {
+      showRecordPlaceholder(share.error ? '共享目录暂时无法读取，请检查对方路径和读取权限。' : '这个共享目录里暂时没有可拉取的条目。', 'empty');
+      renderSelectionUi();
+      return;
+    }
+
+    if ('placeholder' in els.recordList.dataset) delete els.recordList.dataset.placeholder;
+    const wanted = new Set();
+    let cursor = els.recordList.firstChild;
+    for (const item of items) {
+      wanted.add(item.name);
+      let entry = recordCache.get(item.name);
+      if (!entry) {
+        entry = createRecordRow(item.name);
+        recordCache.set(item.name, entry);
+      }
+      updateRecordRow(entry, item, online, sel.has(item.name));
+      if (cursor === entry.row) {
+        cursor = cursor.nextSibling;
+      } else {
+        els.recordList.insertBefore(entry.row, cursor);
+      }
+    }
+    while (cursor) {
+      const next = cursor.nextSibling;
+      cursor.remove();
+      cursor = next;
+    }
+    for (const name of Array.from(recordCache.keys())) {
+      if (!wanted.has(name)) recordCache.delete(name);
+    }
+    renderSelectionUi();
+  }
+
+  function clearRecordCacheDom() {
+    recordCache.clear();
+    els.recordList.replaceChildren();
+    if ('placeholder' in els.recordList.dataset) delete els.recordList.dataset.placeholder;
+  }
+
+  function renderShareSelect() {
+    const shares = activeList ? activeList.shares : [];
+    const sig = (activePeerId || '') + '|' + (activeList ? '1' : ('0:' + listState)) + '|' + JSON.stringify(shares.map((s) => [s.id, s.name, s.mode]));
+    if (sig !== shareSelectSig) {
+      shareSelectSig = sig;
+      const frag = document.createDocumentFragment();
+      if (!shares.length) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.disabled = true;
+        opt.selected = true;
+        opt.textContent = !activeList ? (listState === 'offline' ? '无法读取共享目录' : '正在读取共享目录…') : '对方暂未共享目录';
+        frag.appendChild(opt);
+      } else {
+        for (const share of shares) {
+          const opt = document.createElement('option');
+          opt.value = share.id;
+          opt.textContent = (share.name || share.id) + ' · ' + (share.mode === 'ros' ? 'ROS 记录' : '通用');
+          frag.appendChild(opt);
+        }
+      }
+      els.shareSelect.replaceChildren(frag);
+    }
+    if (shares.length && shares.some((s) => s.id === activeShareId)) {
+      if (els.shareSelect.value !== activeShareId) els.shareSelect.value = activeShareId;
+      els.shareSelect.disabled = false;
+    } else {
+      els.shareSelect.disabled = true;
+      if (els.shareSelect.options.length) els.shareSelect.selectedIndex = 0;
+    }
+  }
+
+  function onItemCheck(name, checked) {
+    if (listState !== 'online') {
+      renderRecords();
+      return;
+    }
+    const share = findActiveShare();
+    const item = share ? share.items.find((i) => i.name === name) : null;
+    if (!item || !item.ready) {
+      renderRecords();
+      return;
+    }
+    if (checked) getSelection(true).add(name);
+    else {
+      const sel = getSelection(false);
+      if (sel !== EMPTY_SET) sel.delete(name);
+    }
+    renderSelectionUi();
+  }
+
+  function onSelectAll() {
+    const share = findActiveShare();
+    if (!share || listState !== 'online') {
+      renderRecords();
+      return;
+    }
+    const set = getSelection(true);
+    for (const item of share.items) {
+      if (!item.ready) continue;
+      if (els.selectAll.checked) set.add(item.name);
+      else set.delete(item.name);
+    }
+    renderRecords();
+  }
+
+  async function pullOne(name) {
+    if (!activePeerId || !activeShareId || listState !== 'online') {
+      toast('warn', '设备离线，暂时无法拉取');
+      return;
+    }
+    const share = findActiveShare();
+    const item = share ? share.items.find((i) => i.name === name) : null;
+    if (!item) {
+      toast('warn', '条目已不存在，正在刷新列表');
+      loadList();
+      return;
+    }
+    if (!item.ready) {
+      toast('warn', '仍在录制，就绪后再拉取');
+      return;
+    }
+    const peer = activePeerId;
+    const shareId = activeShareId;
+    const key = autoContextKey();
+    const taskKey = rowPullKey(name);
+    if (rowPulling.has(taskKey)) return;
+    rowPulling.add(taskKey);
+    renderRecords();
+    let res;
+    try {
+      res = await api('pull', { peer: peer, share: shareId, names: [name], dest: els.autoDest.value.trim() }, 25000);
+    } finally {
+      rowPulling.delete(taskKey);
+    }
+    if (autoContextKey() === key) {
+      if (res && res.ok) {
+        const sel = getSelection(false);
+        if (sel !== EMPTY_SET) sel.delete(name);
+      }
+      renderRecords();
+    }
+    if (!res || !res.ok) {
+      toast('warn', (res && res.msg) || '拉取失败');
+      loadList();
+      return;
+    }
+    toast('good', '已加入拉取任务：' + name);
+    await pollState();
+  }
+
+  async function pullSelected() {
+    if (pullBusy) return;
+    if (listState !== 'online') {
+      toast('warn', '设备离线，暂时无法拉取');
+      return;
+    }
+    const share = findActiveShare();
+    const sel = getSelection(false);
+    const names = [];
+    if (share) {
+      for (const item of share.items) {
+        if (item.ready && sel.has(item.name)) names.push(item.name);
+      }
+    }
+    if (!names.length) return;
+    const peer = activePeerId;
+    const shareId = activeShareId;
+    const key = autoContextKey();
+    pullBusy = true;
+    renderSelectionUi();
+    let res;
+    try {
+      res = await api('pull', { peer: peer, share: shareId, names: names, dest: els.autoDest.value.trim() }, 30000);
+    } finally {
+      pullBusy = false;
+    }
+    if (res && res.ok) {
+      if (autoContextKey() === key) {
+        const set = getSelection(false);
+        if (set !== EMPTY_SET) names.forEach((name) => set.delete(name));
+        renderRecords();
+      }
+      const count = res.jobs && Array.isArray(res.jobs) ? res.jobs.length : names.length;
+      toast('good', '已加入 ' + count + ' 个拉取任务');
+      await pollState();
+      if (autoContextKey() === key) renderSelectionUi();
+    } else {
+      if (autoContextKey() === key) renderSelectionUi();
+      toast('warn', (res && res.msg) || '拉取失败');
+      loadList();
+    }
+  }
+
+  // ----- 任务进度 -----
+  function createJobRow(id) {
+    const row = el('div', 'job-row');
+    const top = el('div', 'job-top');
+    const badge = el('span', 'tag job-badge');
+    const name = el('span', 'job-name');
+    const pct = el('span', 'job-pct mono');
+    const retryBtn = el('button', 'btn outline sm job-retry', '重试');
+    retryBtn.type = 'button';
+    retryBtn.dataset.jobId = id;
+    retryBtn.addEventListener('click', () => { retryJob(retryBtn.dataset.jobId); });
+    top.append(badge, name, pct, retryBtn);
+
+    const barWrap = el('div', 'progress');
+    barWrap.setAttribute('role', 'progressbar');
+    barWrap.setAttribute('aria-valuemin', '0');
+    barWrap.setAttribute('aria-valuemax', '100');
+    const bar = el('span', 'progress-bar');
+    barWrap.appendChild(bar);
+
+    const detail = el('div', 'job-detail');
+    const bytes = el('span', 'job-bytes mono');
+    const speed = el('span', 'job-speed mono');
+    const eta = el('span', 'job-eta');
+    const path = el('span', 'job-path mono');
+    detail.append(bytes, speed, eta, path);
+
+    const errEl = el('p', 'job-error');
+    errEl.hidden = true;
+    row.append(top, barWrap, detail, errEl);
+    return {
+      row: row, badge: badge, name: name, pct: pct, retryBtn: retryBtn,
+      barWrap: barWrap, bar: bar, bytes: bytes, speed: speed, eta: eta, path: path, errEl: errEl
+    };
+  }
+
+  function updateJobRow(entry, job) {
+    const status = job.status;
+    const meta = JOB_META[status] || JOB_META.queued;
+    entry.row.dataset.status = status;
+    entry.badge.className = 'tag job-badge ' + meta.cls;
+    setText(entry.badge, meta.label);
+    setText(entry.name, job.name || job.id || '未命名任务');
+    entry.name.title = job.name || job.id || '';
+
+    let percent = 0;
+    if (job.total > 0) {
+      percent = Math.min(100, Math.max(0, (job.done / job.total) * 100));
+      if (status === 'done') percent = 100;
+      else if (status === 'running' && job.done < job.total) percent = Math.min(99, percent);
+    } else if (status === 'done') {
+      percent = 100;
+    }
+    const indeterminate = status === 'running' && job.total <= 0;
+    const pctText = status === 'queued' ? '0%' : (indeterminate ? '—' : (Math.round(percent) + '%'));
+    setText(entry.pct, pctText);
+    entry.barWrap.classList.toggle('is-indeterminate', indeterminate);
+    entry.barWrap.setAttribute('aria-valuenow', String(Math.round(percent)));
+    entry.barWrap.setAttribute('aria-valuetext', indeterminate ? '正在传输' : pctText);
+    entry.barWrap.setAttribute('aria-label', (job.name || '任务') + ' 拉取进度');
+    if (!indeterminate) entry.bar.style.width = percent.toFixed(1) + '%';
+
+    setText(entry.bytes, '已传 ' + fmtBytes(job.done) + ' / ' + fmtBytes(job.total));
+    if (status === 'running') {
+      setHidden(entry.speed, false);
+      setText(entry.speed, '速度 ' + fmtSpeed(job.speed));
+      if (job.speed > 0 && job.total > job.done) {
+        setHidden(entry.eta, false);
+        setText(entry.eta, '剩余 ' + fmtDuration((job.total - job.done) / job.speed));
+      } else {
+        setHidden(entry.eta, true);
+      }
+    } else if (status === 'queued') {
+      setHidden(entry.speed, true);
+      setHidden(entry.eta, false);
+      setText(entry.eta, '等待开始');
+    } else {
+      setHidden(entry.speed, true);
+      setHidden(entry.eta, true);
+    }
+
+    const hasPath = !!job.path;
+    setHidden(entry.path, !hasPath);
+    if (hasPath) {
+      setText(entry.path, '保存到 ' + job.path);
+      entry.path.title = job.path;
+    }
+
+    const isError = status === 'error';
+    setHidden(entry.errEl, !isError);
+    if (isError) setText(entry.errEl, job.error || '拉取失败');
+    entry.retryBtn.dataset.jobId = job.id;
+    setHidden(entry.retryBtn, !isError);
+    entry.retryBtn.disabled = !isError || retrying.has(job.id);
+    setText(entry.retryBtn, retrying.has(job.id) ? '重试中…' : '重试');
+    entry.retryBtn.setAttribute('aria-label', '重试 ' + (job.name || '该任务'));
+  }
+
+  function renderJobs() {
+    const jobs = state ? state.jobs : [];
+    if (!jobs.length) {
+      jobCache.clear();
+      const msg = '暂无拉取任务。勾选上方已就绪的记录并点击“拉取”，任务会在控制台后台执行。';
+      if (els.jobList.dataset.empty === msg) return;
+      els.jobList.dataset.empty = msg;
+      els.jobList.replaceChildren(el('div', 'job-empty', msg));
+      return;
+    }
+    if ('empty' in els.jobList.dataset) delete els.jobList.dataset.empty;
+    const wanted = new Set();
+    let cursor = els.jobList.firstChild;
+    for (const job of jobs) {
+      const key = job._key;
+      wanted.add(key);
+      let entry = jobCache.get(key);
+      if (!entry) {
+        entry = createJobRow(job.id);
+        jobCache.set(key, entry);
+      }
+      updateJobRow(entry, job);
+      if (cursor === entry.row) {
+        cursor = cursor.nextSibling;
+      } else {
+        els.jobList.insertBefore(entry.row, cursor);
+      }
+    }
+    while (cursor) {
+      const next = cursor.nextSibling;
+      cursor.remove();
+      cursor = next;
+    }
+    for (const key of Array.from(jobCache.keys())) {
+      if (!wanted.has(key)) jobCache.delete(key);
+    }
+  }
+
+  async function retryJob(id) {
+    if (!id || retrying.has(id)) return;
+    retrying.add(id);
+    renderJobs();
+    const res = await api('retry', { id: id }, 20000);
+    retrying.delete(id);
+    renderJobs();
+    if (!res || !res.ok) {
+      toast('warn', (res && res.msg) || '重试失败');
+      return;
+    }
+    toast('good', '已重新加入拉取队列');
+    await pollState();
+  }
+
+  // ----- 状态轮询与对端切换 -----
+  function scheduleStatePoll() {
+    clearTimeout(stateTimer);
+    stateTimer = null;
+    if (document.hidden) return;
+    stateTimer = setTimeout(() => { pollState(); }, POLL_STATE_MS);
+  }
+
+  async function pollState() {
+    clearTimeout(stateTimer);
+    stateTimer = null;
+    if (document.hidden) return;
+    const seq = ++stateSeq;
+    const res = await api('state', {}, 8000);
+    if (seq !== stateSeq) return;
+    if (res && res.ok) {
+      applyState(res);
+    } else {
+      stateError = (res && res.msg) || '无法连接本机控制台，请确认控制台仍在运行';
+      renderConnectionUi();
+    }
+    scheduleStatePoll();
+  }
+
+  function scheduleListPoll() {
+    clearTimeout(listTimer);
+    listTimer = null;
+    if (document.hidden || !activePeerId) return;
+    listTimer = setTimeout(() => { loadList(); }, POLL_LIST_MS);
+  }
+
+  async function loadList() {
+    clearTimeout(listTimer);
+    listTimer = null;
+    if (!activePeerId || document.hidden) return;
+    const peerId = activePeerId;
+    const seq = ++listSeq;
+    listPending = true;
+    updateSyncNote();
+    const res = await api('list', { peer: peerId }, 12000);
+    if (seq !== listSeq || peerId !== activePeerId) return;
+    listPending = false;
+    if (res && res.ok) {
+      activeList = normalizeListResponse(res);
+      listState = 'online';
+      listError = '';
+      listLastAt = Date.now();
+      ensureActiveShare();
+      renderShareSelect();
+      syncAutoControls();
+      renderAutoHint();
+      renderRecords();
+      updateOnlineUi();
+    } else {
+      listState = 'offline';
+      listError = (res && res.msg) || '无法连接对端设备';
+      renderShareSelect();
+      syncAutoControls();
+      renderRecords();
+      updateOnlineUi();
+    }
+    scheduleListPoll();
+  }
+
+  function activatePeer(peerId) {
+    if (!state || !state.peers.some((p) => p.id === peerId)) return;
+    clearTimeout(listTimer);
+    listTimer = null;
+    activePeerId = peerId;
+    activeShareId = null;
+    activeList = null;
+    listState = 'loading';
+    listError = '';
+    listLastAt = 0;
+    listPending = false;
+    listSeq += 1;
+    resetForget();
+    if (autoBusy) {
+      autoSeq += 1;
+      autoBusy = false;
+    }
+    autoDirty = false;
+    autoActionError = '';
+    shareSelectSig = '';
+    clearRecordCacheDom();
+    renderVisibility();
+    syncPeerTabs();
+    updateActivePeerBar();
+    renderShareSelect();
+    syncAutoControls();
+    renderAutoHint();
+    renderRecords();
+    updateOnlineUi();
+    loadList();
+  }
+
+  function clearPeerContext() {
+    clearTimeout(listTimer);
+    listTimer = null;
+    listSeq += 1;
+    activePeerId = null;
+    activeShareId = null;
+    activeList = null;
+    listState = 'idle';
+    listError = '';
+    listLastAt = 0;
+    listPending = false;
+    resetForget();
+    if (autoBusy) {
+      autoSeq += 1;
+      autoBusy = false;
+    }
+    autoDirty = false;
+    autoActionError = '';
+    shareSelectSig = '';
+    clearRecordCacheDom();
+    renderVisibility();
+    syncPeerTabs();
+    updateActivePeerBar();
+    renderShareSelect();
+    syncAutoControls();
+    renderAutoHint();
+    renderRecords();
+    updateOnlineUi();
+  }
+
+  function selectPeer(peerId) {
+    if (!state || !state.peers.some((p) => p.id === peerId)) return;
+    if (peerId === activePeerId) return;
+    activatePeer(peerId);
+  }
+
+  function applyState(rawState) {
+    state = normalizeState(rawState);
+    stateError = '';
+    renderConnectionUi();
+    renderHeader();
+    syncLocalShares();
+    syncPeerTabs();
+    renderVisibility();
+
+    const ids = new Set(state.peers.map((p) => p.id));
+    if (!settingsInitialized) {
+      settingsInitialized = true;
+      settingsOpen = state.peers.length === 0;
+      renderSettingsOpen();
+    }
+    const hadActive = !!activePeerId;
+    if (!activePeerId || !ids.has(activePeerId)) {
+      if (state.peers.length) {
+        activatePeer(state.peers[0].id);
+      } else {
+        if (hadActive) {
+          settingsOpen = true;
+          renderSettingsOpen();
+        }
+        clearPeerContext();
+      }
+    }
+    updateActivePeerBar();
+    updatePeerTabStates();
+    renderJobs();
+    syncAutoControls();
+    renderAutoHint();
+    renderShareSelect();
+    renderSelectionUi();
+    updateOnlineUi();
+  }
+
+  // ----- 提示条 -----
+  function toast(kind, message) {
+    if (!message) return;
+    const text = String(message);
+    els.toast.textContent = text;
+    els.toast.className = 'toast ' + (kind === 'good' ? 'good' : (kind === 'bad' ? 'bad' : 'warn'));
+    els.toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      els.toast.hidden = true;
+    }, kind === 'good' ? 3400 : 5200);
+  }
+
+  // ----- 事件绑定 -----
+  els.codeBtn.addEventListener('click', generateCode);
+  els.settingsToggle.addEventListener('click', () => {
+    settingsOpen = !settingsOpen;
+    renderSettingsOpen();
+  });
+  els.onboardPairBtn.addEventListener('click', () => {
+    if (!settingsOpen) {
+      settingsOpen = true;
+      renderSettingsOpen();
+    }
+    els.pairCode.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+    els.pairCode.focus({ preventScroll: true });
+  });
+
+  els.pairForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (pairing) return;
+    showPairError('');
+    const code = els.pairCode.value.replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(code)) {
+      showPairError('请输入 6 位数字配对码');
+      els.pairCode.focus();
+      return;
+    }
+    const host = els.pairHost.value.trim();
+    if (host && !isIPv4(host)) {
+      showPairError('对方 IP 格式不正确，例如 192.168.1.20');
+      els.pairHost.focus();
+      return;
+    }
+    const portText = els.pairPort.value.trim();
+    if (portText && (!/^\d{1,5}$/.test(portText) || Number(portText) < 1 || Number(portText) > 65535)) {
+      showPairError('端口应为 1–65535 的数字');
+      els.pairPort.focus();
+      return;
+    }
+    const payload = { code: code };
+    if (host) payload.host = host;
+    if (portText) payload.port = Number(portText);
+    pairing = true;
+    setPairBusy(true);
+    const res = await api('pair', payload, 25000);
+    pairing = false;
+    setPairBusy(false);
+    if (!res || !res.ok) {
+      const msg = (res && res.msg) || '配对失败';
+      showPairError(msg);
+      toast('warn', msg);
+      return;
+    }
+    els.pairCode.value = '';
+    showPairError('');
+    const targetId = res.peer === undefined || res.peer === null ? '' : String(res.peer);
+    await pollState();
+    let target = targetId && state && state.peers.some((p) => p.id === targetId) ? targetId : '';
+    if (target && target !== activePeerId) {
+      activatePeer(target);
+    } else if (!target && state && state.peers.length) {
+      const first = state.peers[0].id;
+      if (first !== activePeerId) activatePeer(first);
+    }
+    const finalPeer = state && state.peers.find((p) => p.id === (target || activePeerId));
+    if (target || finalPeer) {
+      settingsOpen = false;
+      renderSettingsOpen();
+    }
+    toast('good', finalPeer ? ('配对成功：' + (finalPeer.name || finalPeer.id)) : '配对成功');
+  });
+
+  els.forgetBtn.addEventListener('click', askForget);
+  els.forgetConfirmBtn.addEventListener('click', confirmForget);
+  els.forgetCancelBtn.addEventListener('click', cancelForget);
+
+  els.shareMode.addEventListener('change', updateModeHint);
+  els.shareForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (shareBusy) return;
+    showShareError('');
+    const path = els.sharePath.value.trim();
+    const name = els.shareName.value.trim();
+    const mode = els.shareMode.value === 'ros' ? 'ros' : 'auto';
+    if (!path) {
+      showShareError('请填写要共享的目录绝对路径');
+      els.sharePath.focus();
+      return;
+    }
+    if (!isAbsolutePath(path)) {
+      showShareError('目录必须是绝对路径，例如 D:\\racecar_logs 或 /home/me/logs');
+      els.sharePath.focus();
+      return;
+    }
+    const payload = { path: path, mode: mode };
+    if (name) payload.name = name;
+    shareBusy = true;
+    setShareBusy(true);
+    const res = await api('share', payload, 15000);
+    shareBusy = false;
+    setShareBusy(false);
+    if (!res || !res.ok) {
+      showShareError((res && res.msg) || '添加共享失败');
+      return;
+    }
+    els.sharePath.value = '';
+    els.shareName.value = '';
+    showShareError('');
+    await pollState();
+    toast('good', '已添加共享目录');
+  });
+
+  els.refreshListBtn.addEventListener('click', () => {
+    if (activePeerId) loadList();
+  });
+  els.offlineRetryBtn.addEventListener('click', () => {
+    if (activePeerId) loadList();
+  });
+
+  els.shareSelect.addEventListener('change', () => {
+    const next = els.shareSelect.value || null;
+    if (next === activeShareId) return;
+    activeShareId = next;
+    syncAutoControls();
+    renderAutoHint();
+    renderRecords();
+  });
+
+  els.autoToggle.addEventListener('change', () => {
+    if (!activePeerId || !activeShareId || !findActiveShare()) {
+      syncAutoControls();
+      return;
+    }
+    saveAuto(els.autoToggle.checked);
+  });
+  els.autoApplyBtn.addEventListener('click', () => {
+    if (!isAutoEnabled() || autoBusy || !findActiveShare()) return;
+    saveAuto(true);
+  });
+  els.autoDest.addEventListener('input', () => {
+    autoDirty = true;
+    if (autoActionError) autoActionError = '';
+    syncAutoControls();
+  });
+  els.autoDest.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    if (!autoBusy && isAutoEnabled() && activeShareId) saveAuto(true);
+  });
+
+  els.selectAll.addEventListener('change', onSelectAll);
+  els.pullSelectedBtn.addEventListener('click', pullSelected);
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      clearTimeout(stateTimer);
+      clearTimeout(listTimer);
+      stateTimer = null;
+      listTimer = null;
+    } else {
+      pollState();
+      if (activePeerId) loadList();
+    }
+  });
+
+  // 初始化
+  updateModeHint();
+  renderSettingsOpen();
+  renderAutoHint();
+  pollState();
+})();
+</script>
+</body>
+</html>
