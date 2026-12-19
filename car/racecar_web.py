@@ -1730,7 +1730,7 @@ class RosBridge:
             self.node.create_subscription(Path, "/plan", self._on_plan, 1)
             self.node.create_subscription(String, "/road_perception", self._on_road, 10)
             # 直行自测用：IMU 航向（主）+ 激光里程计航向（交叉核对）
-            self.node.create_subscription(Imu, "/imu_data", self._on_imu, 20)
+            self.node.create_subscription(Imu, "/IMU_data", self._on_imu, 20)
             self.node.create_subscription(Odometry, "/odom_rf2o", self._on_odom, 10)
             # 单点导航：Nav2 action 客户端（server_is_ready() 就是「bt_navigator 已 active」）
             try:
@@ -1785,12 +1785,20 @@ class RosBridge:
         # 顺便算一个"正前方 ±8° 的中位数距离"当尺子：直行自测要用它证明
         # "这一趟车真的往前走了"（否则车没动也会被当成"走得很直"）。
         vals = []
+        a0 = msg.angle_min
+        inc = msg.angle_increment
+        rmin = msg.range_min
+        rmax = msg.range_max
+        half = math.radians(8.0)
+        pi = math.pi
+        tau = 2.0 * pi
         for i, r in enumerate(msg.ranges):
-            if not (msg.range_min <= r <= msg.range_max):
+            if not (rmin <= r <= rmax):
                 continue
-            a = math.degrees(msg.angle_min + i * msg.angle_increment)
-            a = (a + 180.0) % 360.0 - 180.0
-            if abs(a) <= 8.0:
+            a = a0 + i * inc
+            if a > pi or a <= -pi:
+                a = (a + pi) % tau - pi
+            if -half <= a <= half:
                 vals.append(r)
         med = None
         if vals:
@@ -6959,7 +6967,7 @@ def cached(key, ttl, fn):
     return val
 
 
-def proc_snapshot(ttl=1.5):
+def proc_snapshot(ttl=3.0):
     """一次扫完 /proc，缓存 1.5 秒。
     （之前每个状态请求要扫十几遍 /proc，一次 /api/status 要 6.5 秒，UI 直接卡死。）
     锁必须盖住整个扫描：否则并发来的 /api/status 会各自把 /proc 扫一遍，
@@ -8519,8 +8527,10 @@ def make_handler(camera, bridge):
                     return self._handle_post(path)
                 with vehicle.request(path, q):
                     return self._handle_post(path)
-            except (ValueError, RuntimeError, OSError, KeyError) as exc:
+            except OSError as exc:
                 self.close_connection = True
+                return self._json({'ok': False, 'msg': str(exc)}, 409)
+            except (ValueError, RuntimeError, KeyError) as exc:
                 return self._json({'ok': False, 'msg': str(exc)}, 409)
 
         def _handle_post(self, path):

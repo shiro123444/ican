@@ -3263,7 +3263,7 @@ on('#flDl','click', async e=>{
 /* ---- 状态轮询（并发保护 + 超时，避免服务端慢的时候把界面卡住） ---- */
 let refreshing=false;
 async function refresh(){
-  if(!CONN.started || refreshing) return;
+  if(!CONN.started || refreshing || document.hidden || CUR_PAGE==='task1') return;
   const base=CONN.base;
   refreshing=true;
   try{
@@ -5270,16 +5270,17 @@ try{
 /* ---- 正式比赛：浏览器始终直连车端控制；本地规划器只负责地图和文件。 ---- */
 const DRIVE_ID=Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>n.toString(16).padStart(2,'0')).join('');
 let driveSeq=0;
-const TASK={stage:1,state:null,updated:0,timer:null,polling:false,busy:false,epoch:0,
+const TASK={stage:1,state:null,updated:0,pollFails:0,timer:null,polling:false,busy:false,epoch:0,
   mine:'',course:null,courseKey:'',trail:[],trailId:'',mapBusy:false,retry:'',preparedVersion:''};
 const TASK_NAMES={idle:'空闲',manual:'手动遥控',mapping:'遥控建图',saving:'保存地图',replay:'动作回放',external:'其他自动任务',
   preparing:'发车准备',ready:'准备就绪',starting:'正在发车',running:'正式比赛中',finished:'已完赛 · 已锁定',stopped:'已锁定 · 停车待确认'};
 function driveHeaders(){return CONN.version>=10?{'X-Drive-Client':DRIVE_ID,'X-Drive-Seq':String(++driveSeq)}:{};}
-function taskDriving(){return CUR_PAGE==='task1'&&TASK.stage===1&&TASK.state?.mode==='mapping'&&TASK.state.setup?.ready&&!TASK.busy&&performance.now()-TASK.updated<2500;}
+function taskFresh(){return TASK.pollFails<3 && performance.now()-TASK.updated<6000;}
+function taskDriving(){return CUR_PAGE==='task1'&&TASK.stage===1&&TASK.state?.mode==='mapping'&&TASK.state.setup?.ready&&!TASK.busy&&taskFresh();}
 function taskLocked(){return ['preparing','ready','starting','running','finished','stopped'].includes(TASK.state?.mode);}
 function taskMessage(text,bad=false){$('#taskFeedback').textContent=text;$('#taskFeedback').classList.toggle('bad',bad);}
 function clearTaskState(){
-  TASK.epoch++; TASK.state=null; TASK.updated=0; TASK.mine=''; TASK.busy=false; TASK.retry='';
+  TASK.epoch++; TASK.state=null; TASK.updated=0; TASK.pollFails=0; TASK.mine=''; TASK.busy=false; TASK.retry='';
   TASK.course=null; TASK.courseKey=''; TASK.preparedVersion=''; TASK.stage=1;
   TASK.trail=[];TASK.trailId='';$('#taskName').value='';
   TASK.startError='';$('#taskCheck').open=true;$('#taskCheck').removeAttribute('data-ready');
@@ -5316,7 +5317,7 @@ function taskStep(n){
 function taskPage(on){
   clearInterval(TASK.timer); TASK.timer=null;
   if(!on){if(TASK.state)renderVehicle(TASK.state);return;}
-  taskStep(taskLocked()?5:TASK.stage); pollVehicle(); TASK.timer=setInterval(pollVehicle,650);
+  taskStep(taskLocked()?5:TASK.stage); pollVehicle(); TASK.timer=setInterval(pollVehicle,1000);
 }
 function plannerContext(){return {instance:TASK.state?.instance||'',stage:TASK.stage,theme:document.documentElement.dataset.theme};}
 function taskDeployed(version){TASK.preparedVersion=version;taskMessage('已部署 '+version+'，请核对车辆和版本。');pollVehicle();taskStep(5);}
@@ -5368,7 +5369,7 @@ function renderMapSetup(v,fresh){
   begin.textContent=waiting?'正在准备…':TASK.startError?'重新准备并开始建图':'一键准备并开始建图';
   if(TASK.stage===1&&(!good||other)&&manualActive())cancelDriveInput();
   $('#taskDrive').hidden=!good;
-  $$('#taskPad button').forEach(b=>b.disabled=!good||!!other||TASK.busy);
+  $$('#taskPad button[data-c]:not([data-c="stop"])').forEach(b=>b.disabled=!good||!!other||TASK.busy);
 }
 function renderVehicle(v){
   if(!v?.instance)return;
@@ -5385,7 +5386,7 @@ function renderVehicle(v){
   if(enteringRace && TASK.stage!==5){taskStep(5);return;}
   $('#taskMode').textContent=mode; $('#taskOwner').textContent=owner;
   $('#taskInfo').textContent=[v.msg,v.legacy_lock?'旧版比赛模式已锁定遥控，请在旧版比赛流程关闭。':''].filter(Boolean).join(' ');
-  const fresh=performance.now()-TASK.updated<2500;
+  const fresh=taskFresh();
   $('#taskDock').toggleAttribute('data-stale',!fresh);
   if(!fresh){$('#taskMode').textContent='状态未知';$('#taskInfo').textContent='请检查车端连接，必要时使用独立硬件急停。';}
   renderMapSetup(v,fresh);
@@ -5396,7 +5397,7 @@ function renderVehicle(v){
   $('#taskSaveBtn').disabled||=!v.setup?.field.ok;
   if(!manualActive())$('#taskSlider').value=$('#spdFwd').value;
   $('#taskPower').value=$('#spdFwd').value;
-  $('#taskSensors').textContent=`雷达发布者 ${STATUS?.sensors?.scan??'—'}　IMU 发布者 ${STATUS?.sensors?.imu??'—'}`;
+  $('#taskSensors').textContent=`雷达发布者 ${v.setup?.scan?.count>=0?v.setup.scan.count:(STATUS?.sensors?.scan??'—')}　IMU 发布者 ${v.setup?.imu?.count>=0?v.setup.imu.count:(STATUS?.sensors?.imu??'—')}`;
   $('#taskReset').hidden=!['stopped','finished'].includes(v.mode);
   $('#taskReset').disabled=v.stopping||v.cleaning||TASK.busy||!fresh;
   const version=v.versions.current;
@@ -5467,20 +5468,24 @@ async function pollVehicle(){
   if(!CONN.started||TASK.polling||CUR_PAGE!=='task1'||document.hidden)return;
   TASK.polling=true; const epoch=TASK.epoch;
   try{
-    const r=await fetch(u('/api/vehicle'),{cache:'no-store',signal:AbortSignal.timeout(2200)});
+    const r=await fetch(u('/api/vehicle'),{cache:'no-store',signal:AbortSignal.timeout(4000)});
     if(!r.ok)throw Error('车端控制台需要更新至支持正式比赛的版本');
     const v=await r.json(); if(epoch!==TASK.epoch||CUR_PAGE!=='task1')return;
     if(!v.instance)throw Error('没有收到车辆控制状态');
     const first=!TASK.state;
+    TASK.pollFails=0;
     TASK.updated=performance.now();renderVehicle(v);
     if(first&&taskLocked())taskStep(5);
     if(TASK.stage===1 && ['mapping','saving'].includes(v.mode))loadTaskMap();
     else if(v.mode!=='mapping'){$('#taskMapImg').hidden=true;$('#taskMapHint').hidden=false;$('#taskMapAge').textContent='';}
   }catch(e){
     if(epoch!==TASK.epoch)return;
-    TASK.updated=-Infinity; if(TASK.state)renderVehicle(TASK.state);
-    $('#taskMode').textContent='状态未知';$('#taskInfo').textContent=e.message+'。请检查连接，必要时使用硬件急停。';
-    cancelDriveInput();
+    TASK.pollFails++;
+    if(TASK.pollFails>=3 || !taskFresh()){
+      TASK.updated=-Infinity; if(TASK.state)renderVehicle(TASK.state);
+      $('#taskMode').textContent='状态未知';$('#taskInfo').textContent=e.message+'。请检查连接，必要时使用硬件急停。';
+      cancelDriveInput();
+    }
   }finally{TASK.polling=false;}
 }
 async function loadTaskMap(){
@@ -5498,7 +5503,7 @@ async function loadTaskMap(){
   finally{TASK.mapBusy=false;}
 }
 async function taskMapAction(action){
-  if(TASK.busy||!TASK.state||performance.now()-TASK.updated>=2500)return;
+  if(TASK.busy||!TASK.state||!taskFresh())return;
   if(manualActive()||TASK.state.owner){taskMessage('请先松开遥控，确认车辆静止。',true);return;}
   if(action==='stop'&&!confirm('放弃本次未保存的地图并停止建图？'))return;
   if(action==='save'&&!confirm('已确认小车静止、地图完整？将锁住遥控，存图并下载，成功后停止建图。'))return;
@@ -5536,7 +5541,7 @@ async function vehicleStop(){
   }catch(e){const msg='停车未确认，请立即使用独立硬件急停！';if(epoch===TASK.epoch)taskMessage(msg,true);toast(msg,true);}
 }
 async function taskAction(action){
-  const v=TASK.state;if(!v||TASK.busy||performance.now()-TASK.updated>=2500)return;
+  const v=TASK.state;if(!v||TASK.busy||!taskFresh())return;
   const q={instance:v.instance};
   if(action==='reset'){
     if(!confirm('已确认实车停止、场地安全且所有运动程序已退出？复位后可重新遥控。'))return;
@@ -7028,18 +7033,27 @@ async function send(force=false){
   $('#tpMsg').innerHTML=msg;
   if($('#camTpMsg'))$('#camTpMsg').innerHTML=msg;
   try{
-    const r=await fetch(u('/api/teleop?lin='+lin+'&ang='+ang),{method:'POST',headers:driveHeaders()});
+    const r=await fetch(u('/api/teleop?lin='+lin+'&ang='+ang),{method:'POST',headers:driveHeaders(),signal:AbortSignal.timeout(3000)});
     let j={}; try{ j=await r.json(); }catch(e){}
     if(req!==lastDrive)return false;
     if(j&&j.lock)LAST_LOCK=j.lock;
     if(!r.ok){
+      const errMsg='遥控被服务端拒绝：'+(j.msg||('HTTP '+r.status));
       clearDirections();joyReset();syncPress();
-      toast('遥控被服务端拒绝：'+(j.msg||('HTTP '+r.status)), true);
+      $('#tpMsg').textContent=errMsg;
+      if($('#camTpMsg'))$('#camTpMsg').textContent=errMsg;
+      if(CUR_PAGE==='task1')taskMessage(errMsg,true);
+      toast(errMsg, true);
       return false;
     }
     return true;
   }catch(e){
-    if(req===lastDrive)toast('遥控请求发不出去：'+(e && e.message), true);
+    if(req===lastDrive){
+      const errMsg='遥控请求发不出去：'+(e && e.message);
+      $('#tpMsg').textContent=errMsg;
+      if($('#camTpMsg'))$('#camTpMsg').textContent=errMsg;
+      toast(errMsg, true);
+    }
     return false;
   }finally{
     if(req===lastDrive){ sendBusy=false; joyReadout(); }
@@ -7261,7 +7275,10 @@ function saveJogMs(){
 $$('[data-c]').forEach(b=>{
   const c=b.dataset.c;
   b.addEventListener('pointerdown',e=>{
-    if(b.closest('#taskPad')&&!taskDriving())return;
+    if(c!=='stop'&&b.closest('#taskPad')&&!taskDriving()){
+      taskMessage('当前不可遥控，请先确认上方检查清单或等待连接恢复。',true);
+      return;
+    }
     e.preventDefault();POINTER_DIR[e.pointerId]=c;PRESS_T0[c]=performance.now();setDir(c,true);
   });
 });
