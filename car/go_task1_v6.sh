@@ -21,7 +21,7 @@ sleep 0.5
 
 if ! pgrep -f "racecar_driver_node" >/dev/null || ! pgrep -f "lslidar_driver_node" >/dev/null || ! pgrep -f "publisher_imu_node" >/dev/null; then
   cd "$WS"
-  ros2 launch racecar Run_car.launch.py > "$RUN_DIR/car.log" 2>&1 &
+  ros2 launch racecar Run_car.launch.py 9>&- > "$RUN_DIR/car.log" 2>&1 &
   sleep 4
 fi
 pkill -9 -f "[r]f2o_laser_odometry" 2>/dev/null || true

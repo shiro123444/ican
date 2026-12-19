@@ -258,7 +258,9 @@ class Race:
             short = remaining > 0 and behind and not inside_box(p, box, self.stop_body)
         # Accept a compliant stop once. No new pulses on pose jitter during
         # HOLD. Both bounds apply even when noisy scans fake forward motion.
-        if self.phase != 'HOLD' and short and self.stalled_creeps < 2 and self.creeps < 4:
+        max_creeps = 6 if name == 'signal' else 4
+        max_pulse = .40 if (name == 'signal' and remaining > .20) else .34
+        if self.phase != 'HOLD' and short and self.stalled_creeps < 2 and self.creeps < max_creeps:
             # Recheck a stationary fix before issuing a bounded trim pulse.
             if held < .10:
                 self.phase = 'COAST'
@@ -267,7 +269,7 @@ class Race:
             self.creeps += 1
             self.phase = 'CREEP'
             boost = .06 * self.stalled_creeps
-            self.creep_until = p.t + clamp(math.sqrt(remaining*.54) + boost, .08 + boost, .34)
+            self.creep_until = p.t + clamp(math.sqrt(remaining*.54) + boost, .08 + boost, max_pulse)
             self.still = self.coast = None
             self.green_frames, self.first_green = 0, None
             self.speeds.clear()
@@ -303,11 +305,16 @@ class Race:
                     self.stops[name]['release'] = 'green'
                     self._passed(p, name)
                     return Command()
-            # Maximum legal red is 10 s. Start this clock only once
-            # the reference point itself has crossed the estimated beam.
-            start = self.trigger_time if self.trigger_time is not None else self.still
+            # Maximum legal red is 10 s. Start the 10.5 s UNKNOWN fallback only
+            # once the car has actually crossed trigger_x AND entered the stop box,
+            # so stopping short of the photoelectric beam cannot release into a fresh red.
             red_clear = self.last_red is None or p.t-self.last_red >= 1.
-            if p.light == 'UNKNOWN' and red_clear and held >= .35 and p.t-start >= 10.5:
+            in_box = self.stops[name]['inside']
+            triggered_ready = (in_box and self.trigger_time is not None
+                               and p.t - self.trigger_time >= 10.5)
+            emergency_ready = (not in_box or self.trigger_time is None) and held >= 16.0 and (
+                self.last_red is None or p.t - self.last_red >= 1.5)
+            if p.light == 'UNKNOWN' and red_clear and held >= .35 and (triggered_ready or emergency_ready):
                 self.stops[name]['release'] = 'timeout'
                 self._passed(p, name)
         return Command()
@@ -352,7 +359,7 @@ class Race:
                            min(v+.025+1.25*(p.t-t) for t,v in recent))
             # A trailing median overestimates speed while slowing. Bound
             # the correction to a sustained fall over several observations.
-            if name == '6' and len(recent) >= 5:
+            if name in ('walk_out', 'walk_back', 'signal', '6') and len(recent) >= 5:
                 tail = median(v for _, v in recent[-3:])
                 approach -= clamp(2.5*(approach-tail), 0., .05)
             if self.phase == 'CREEP':
@@ -380,7 +387,8 @@ class Race:
             return Command(.26)
         self._steer(p, i, dt)
         # Include the next curvature peak before the steering servo moves.
-        end = bisect_left(self.ss, self.s + .32)
+        preview_m = clamp(.15 + .23*p.speed, .32, .53) if 'bend' in cfg else .32
+        end = bisect_left(self.ss, self.s + preview_m)
         peak = max(abs(row[4]) for row in self.track[i:max(i+1, end)])
         k = max(peak, abs(self.steer*cfg['gain']))
         limit = math.sqrt(cfg['lateral']/max(k, 1e-6))
@@ -389,10 +397,14 @@ class Race:
         space = clamp((self.track[i][6]-.10)/.20, 0., 1.)
         lateral = clamp((abs(self.xte)-.05)/(.06+.06*space), 0., 1.)
         bend = clamp((k-.50)/.50, 0., 1.)
+        bend_floor = float(cfg.get('bend', .45))
         xte_cap = cfg['vmax'] - (cfg['vmax']-.45-.20*space)*lateral
-        bend_cap = cfg['vmax'] - (cfg['vmax']-.45)*bend
+        bend_cap = cfg['vmax'] - (cfg['vmax']-bend_floor)*bend
         raw_v = min(self.track[i][5], xte_cap, bend_cap, limit)
-        self.v_cmd = min(raw_v, (self.v_cmd or .50) + 1.25*dt)
+        if 'bend' in cfg:
+            self.v_cmd = min(raw_v, (self.v_cmd or .55) + 1.50*dt)
+        else:
+            self.v_cmd = min(raw_v, (self.v_cmd or .50) + 1.25*dt)
         return Command(self.v_cmd, self.steer)
 
     def _steer(self, p, i, dt):
@@ -403,7 +415,8 @@ class Race:
         cfg = self.plan
         _, _, _, h, k, _, _ = self.track[i]
         offset = cfg['rear_axle_offset_m']
-        ahead = self.s + p.speed*.21 - offset
+        tau = clamp(.21 + .045*(p.speed-.75), .21, .25) if 'bend' in cfg else .21
+        ahead = self.s + p.speed*tau - offset
         j = min(len(self.ss)-1, bisect_left(self.ss, ahead))
         yaw_error = wrap(p.yaw - h + math.atan(offset*k))
         target = (self.track[j][4] - 3.6*yaw_error - 5.4*self.xte)/cfg['gain']

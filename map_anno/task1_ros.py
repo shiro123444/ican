@@ -58,7 +58,9 @@ class FastImuScanLocalizer:
         self.last_scan_ros_t = None
         self.last_scan_mono_t = None
         self.v_forward = 0.0
-        self.scan_pose_hist = deque(maxlen=20)  # (ros_t, x, y, yaw)
+        self.cum_jump_x = 0.0
+        self.cum_jump_y = 0.0
+        self.scan_pose_hist = deque(maxlen=20)  # (ros_t, x, y, yaw, cum_jump_x, cum_jump_y)
         self.mono_pose_hist = deque(maxlen=80)  # (mono_t, x, y, yaw)
 
         # Precompute the coarse and fine candidate grids.
@@ -222,7 +224,9 @@ class FastImuScanLocalizer:
             self.last_scan_ros_t = ros_t
             self.last_scan_mono_t = mono_t
             self.v_forward = 0.0
-            self.scan_pose_hist.append((ros_t, self.pose_x, self.pose_y, self.pose_yaw))
+            self.cum_jump_x = 0.0
+            self.cum_jump_y = 0.0
+            self.scan_pose_hist.append((ros_t, self.pose_x, self.pose_y, self.pose_yaw, 0.0, 0.0))
             self.mono_pose_hist.append((mono_t, self.pose_x, self.pose_y, self.pose_yaw))
             self.initialized = True
             return
@@ -241,7 +245,8 @@ class FastImuScanLocalizer:
         if cmd_v <= 0.001 and self.v_forward < 0.025 and abs(dyaw) < 0.006 and self.last_score <= .08:
             self.pose_yaw = ackermann.wrap(self.pose_yaw + dyaw)
             self.v_forward = 0.0
-            self.scan_pose_hist.append((ros_t, self.pose_x, self.pose_y, self.pose_yaw))
+            self.scan_pose_hist.append((ros_t, self.pose_x, self.pose_y, self.pose_yaw,
+                                        self.cum_jump_x, self.cum_jump_y))
             self.mono_pose_hist.append((mono_t, self.pose_x, self.pose_y, self.pose_yaw))
             return
 
@@ -286,8 +291,22 @@ class FastImuScanLocalizer:
         b2 = int(np.argmin(reg_sc2))
 
         self.last_score = float(raw_sc2[b2])
-        self.pose_x = cx + float(FDX[b2, 0])
-        self.pose_y = cy + float(FDY[b2, 0])
+        raw_x = cx + float(FDX[b2, 0])
+        raw_y = cy + float(FDY[b2, 0])
+        innov_x = raw_x - pred_x
+        innov_y = raw_y - pred_y
+        innov = math.hypot(innov_x, innov_y)
+        # Dampen unconfirmed single-scan map jumps (>8 cm) while preserving genuine convergence
+        max_step = 0.08 + 0.15 * dt_clamped
+        if innov > max_step and self.last_score <= 0.08:
+            scale = max(0.50, max_step / innov)
+            self.pose_x = pred_x + innov_x * scale
+            self.pose_y = pred_y + innov_y * scale
+            self.cum_jump_x += self.pose_x - pred_x
+            self.cum_jump_y += self.pose_y - pred_y
+        else:
+            self.pose_x = raw_x
+            self.pose_y = raw_y
         # Trust 100Hz IMU gyro for short-term yaw, blend 25% scan-match yaw to prevent long-term drift
         self.pose_yaw = ackermann.wrap(pred_yaw + 0.25 * float(total_da[b2]))
 
@@ -312,21 +331,29 @@ class FastImuScanLocalizer:
                 self.pose_yaw = ackermann.wrap(float(h[j,0]))
                 self.last_score = float(full[j])
                 self.recoveries += 1
+                self.cum_jump_x = 0.0
+                self.cum_jump_y = 0.0
                 # Never differentiate a map correction into a throttle input.
                 self.scan_pose_hist.clear()
                 self.mono_pose_hist.clear()
 
-        self.scan_pose_hist.append((ros_t, self.pose_x, self.pose_y, self.pose_yaw))
+        self.scan_pose_hist.append((ros_t, self.pose_x, self.pose_y, self.pose_yaw,
+                                    self.cum_jump_x, self.cum_jump_y))
         self.mono_pose_hist.append((mono_t, self.pose_x, self.pose_y, self.pose_yaw))
 
-        # Estimate clean forward speed over ~0.18s window (2 scans) for fast closed-loop speed control
+        # Estimate clean forward speed over ~0.18s window (2 scans) for fast closed-loop speed control.
+        # Subtract cumulative damped map-correction jumps across the entire [t0, t1] window so a
+        # jump at scan k-1 cannot inflate speed at scan k.
         if len(self.scan_pose_hist) >= 2:
-            t1, x1, y1, h1 = self.scan_pose_hist[-1]
-            t0, x0, y0, h0 = next((p for p in reversed(self.scan_pose_hist) if t1 - p[0] >= 0.16),
-                                 self.scan_pose_hist[0])
+            t1, x1, y1, h1, jx1, jy1 = self.scan_pose_hist[-1]
+            t0, x0, y0, h0, jx0, jy0 = next(
+                (p for p in reversed(self.scan_pose_hist) if t1 - p[0] >= 0.16),
+                self.scan_pose_hist[0])
             if 0.05 <= t1 - t0 <= 1.2:
                 mid = h0 + .5*ackermann.wrap(h1-h0)
-                along = (x1 - x0) * math.cos(mid) + (y1 - y0) * math.sin(mid)
+                dx_clean = (x1 - x0) - (jx1 - jx0)
+                dy_clean = (y1 - y0) - (jy1 - jy0)
+                along = dx_clean * math.cos(mid) + dy_clean * math.sin(mid)
                 v_inst = max(0.0, min(2.0, along / (t1 - t0)))
                 # Restrict single-scan jumps but allow rapid decay on release.
                 estimate = .25*self.v_forward + .75*v_inst
@@ -380,7 +407,8 @@ def esc_speed(offset):
 
 class SpeedGovernor:
     """Return PWM offset / 100. Only the driver owns the 1555 launch pulse."""
-    def __init__(self):
+    def __init__(self, decel_rate=None):
+        self.decel_rate = decel_rate
         self.last = self.stall_since = None
         self.history = deque(maxlen=24)
         self.i_term = 0.
@@ -403,7 +431,8 @@ class SpeedGovernor:
         if v_actual < .06:
             if self.stall_since is None:
                 self.stall_since = now
-            self.output = .45 if now-self.stall_since < .60 else .46
+            dwell = .25 if self.decel_rate is not None else .60
+            self.output = .45 if now-self.stall_since < dwell else .46
             return self.output
         self.stall_since = None
         v_des = min(v_des, 1.25)
@@ -433,6 +462,8 @@ class SpeedGovernor:
         output = ackermann.clamp(u, floor, ceiling)
         if self.output:
             output = min(output, self.output+.80*dt)
+            if self.decel_rate is not None:
+                output = max(self.output - self.decel_rate*dt, output)
         self.output = output
         self.history.append((now, round(output*100)))
         return output
@@ -683,7 +714,7 @@ def main():
             super().__init__('task1_race')
             self.driver = Race(plan)
             self.loc = localizer
-            self.gov = SpeedGovernor()
+            self.gov = SpeedGovernor(decel_rate=plan.get('gov_decel_rate'))
             self.tf_br = tf2_ros.TransformBroadcaster(self)
             self.loc_tf_pub = self.create_publisher(TransformStamped, '/localizer/tf', 10)
             self.light, self.seq, self.capture = 'UNKNOWN', -1, -math.inf
