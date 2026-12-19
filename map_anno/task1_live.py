@@ -632,20 +632,23 @@ def car_console_request(path: str, *, post: bool = False):
     return payload
 
 
-def start_task1_on_car(speed: str):
+def start_task1_on_car(speed: str, field_name: str = 'field_live'):
     """Start the selected, already-uploaded task plan and its horizontal-light camera node."""
     if speed not in ('safe', 'fast'):
         return {'ok': False, 'error': '路线选择无效'}
+    if not field_name or not all(c.isalnum() or c in '_-' for c in field_name):
+        return {'ok': False, 'error': '地图文件名无效'}
     import car_ssh
     cfg, err = car_ssh.load_car_cfg()
     if err:
         return {'ok': False, 'error': car_ssh.car_hint(err)}
     ws = car_ssh.car_remote_ws(cfg)
     plan = f'{ws}/plan_{speed}.json'
-    field = f'{ws}/field_live.yaml'
+    field = f'{ws}/{field_name}.yaml'
+    map_pgm = f'{ws}/{field_name}.pgm'
     pidfile = f'{ws}/.task1_live.pid'
     preflight = (
-        f'test -s {shlex.quote(plan)} && test -s {shlex.quote(field)} || '
+        f'test -s {shlex.quote(plan)} && test -s {shlex.quote(field)} && test -s {shlex.quote(map_pgm)} || '
         f'{{ echo "缺少已推送的路线或地图"; exit 2; }}; '
         f'if test -s {shlex.quote(pidfile)} && kill -0 "$(cat {shlex.quote(pidfile)})" 2>/dev/null; '
         f'then echo "任务一已经在运行"; exit 3; fi'
@@ -659,7 +662,7 @@ def start_task1_on_car(speed: str):
     logfile = f'{ws}/task1_live.log'
     # Repeat checks immediately before launch to reduce the window for duplicate starts.
     script = (
-        f'test -s {shlex.quote(plan)} && test -s {shlex.quote(field)} || '
+        f'test -s {shlex.quote(plan)} && test -s {shlex.quote(field)} && test -s {shlex.quote(map_pgm)} || '
         f'{{ echo "缺少已推送的路线或地图"; exit 2; }}; '
         f'if test -s {shlex.quote(pidfile)} && kill -0 "$(cat {shlex.quote(pidfile)})" 2>/dev/null; '
         f'then echo "任务一已经在运行"; exit 3; fi; '
@@ -870,7 +873,10 @@ def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: 
                     if not state['pushed']:
                         self._json({'ok': False, 'error': '请先推送地图和路线到小车'}, status=409)
                         return
-                    res = start_task1_on_car(str(body.get('speed', 'safe')))
+                    res = start_task1_on_car(
+                        str(body.get('speed', 'safe')),
+                        Path(state['active_field']).stem,
+                    )
                     self._json(res, status=200 if res.get('ok') else 502)
                     return
                 if self.path == '/api/stop_run':

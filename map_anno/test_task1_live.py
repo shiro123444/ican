@@ -128,12 +128,19 @@ class LiveFinalsWorkflowTests(unittest.TestCase):
         self.assertIn('light_backend:=horizontal', command)
         self.assertIn('/home/test/racecar/field_live.yaml', command)
 
+        result = start_task1_on_car('safe', 'field_20261031_1612')
+        self.assertTrue(result['ok'], result)
+        command = car_exec.call_args.args[1]
+        self.assertIn('/home/test/racecar/field_20261031_1612.yaml', command)
+        self.assertIn('/home/test/racecar/field_20261031_1612.pgm', command)
+
     @patch('task1_live.car_console_request')
     @patch('car_ssh.load_car_cfg')
     @patch('car_ssh.car_exec')
     def test_start_task1_refuses_invalid_speed_and_base_failure(self, car_exec, load_cfg, console):
         from task1_live import start_task1_on_car
         self.assertFalse(start_task1_on_car('unsafe')['ok'])
+        self.assertFalse(start_task1_on_car('safe', '../field')['ok'])
         load_cfg.return_value = ({'remote_ws': '/home/test/racecar'}, None)
         car_exec.return_value = (0, '')
         console.return_value = {'ok': False, 'error': '底盘冲突'}
