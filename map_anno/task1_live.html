@@ -44,6 +44,8 @@
   .danger { background:#a84340; }
   .speed-choice { padding:10px; border:1px solid var(--border); border-radius:5px; flex:1; }
   .speed-choice input { accent-color:var(--accent); }
+  #runStatus { min-height:42px; padding:10px; border:1px solid var(--border); border-left:4px solid var(--accent); border-radius:4px; background:#101a22; color:var(--text); font-size:13px; }
+  button:disabled { opacity:.6; cursor:wait; }
   .card-title { font-size: 13px; font-weight: 600; color: #e2e8f0; display: flex; justify-content: space-between; }
   .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
@@ -189,8 +191,8 @@
       <label class="speed-choice"><input type="radio" name="runSpeed" value="safe" checked> 稳妥路线 · 0.55 m/s（建议首跑）</label>
       <label class="speed-choice"><input type="radio" name="runSpeed" value="fast"> 冲刺路线 · 0.95 m/s</label>
       <label><input type="checkbox" id="runConfirm"> 我已确认车辆静止、场地安全且急停可用</label>
-      <div class="row"><button class="success" onclick="startRun()">确认启动</button><button class="danger" onclick="stopRun()">停止本向导启动的任务</button></div>
-      <div id="runStatus" class="sub" role="status">等待启动</div>
+      <div class="row"><button id="startRunBtn" class="success" onclick="startRun()">确认启动</button><button class="danger" onclick="stopRun()">停止本向导启动的任务</button></div>
+      <div id="runStatus" role="status" aria-live="polite">等待启动</div>
     </div>
   </div>
 
@@ -361,10 +363,10 @@ async function applyClickTool(wx, wy) {
   draw();
 }
 
-async function post(url, data) {
+async function post(url, data, options = {}) {
   const res = await fetch(url, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data || {})
+    body: JSON.stringify(data || {}), signal: options.signal
   });
   return await res.json();
 }
@@ -475,18 +477,31 @@ async function pushCar() {
 }
 
 async function startRun() {
+  const btn = document.getElementById('startRunBtn');
+  const status = document.getElementById('runStatus');
+  if (btn.disabled) return;
   if (!document.getElementById('runConfirm').checked) {
-    document.getElementById('runStatus').textContent = '请先确认车辆静止、场地安全且急停可用。';
+    status.textContent = '请先勾选“我已确认车辆静止、场地安全且急停可用”。';
     return;
   }
   if (!confirm('现在向小车启动任务一？发车后请勿触碰车辆或操作遥控。')) return;
   const speed = document.querySelector('input[name="runSpeed"]:checked').value;
-  document.getElementById('runStatus').textContent = '正在连接小车并启动任务…';
-  const r = await post('/api/start_run', { speed });
-  document.getElementById('runStatus').textContent = r.ok
-    ? `已请求启动 ${r.plan}。运行日志：${r.log}`
-    : `启动失败：${r.error || '未知错误'}`;
-  if (r.ok) document.getElementById('runConfirm').checked = false;
+  btn.disabled = true;
+  status.textContent = '正在连接小车并检查文件；等待启动结果…';
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 60000);
+  try {
+    const r = await post('/api/start_run', { speed }, { signal: controller.signal });
+    status.textContent = r.ok
+      ? `已请求启动 ${r.plan}。运行日志：${r.log}`
+      : `启动失败：${r.error || '未知错误'}`;
+    if (r.ok) document.getElementById('runConfirm').checked = false;
+  } catch (e) {
+    status.textContent = `请求未完成：${e.name === 'AbortError' ? '等待超时，请查看小车状态后再决定是否重试。' : e.message}`;
+  } finally {
+    clearTimeout(timeoutId);
+    btn.disabled = false;
+  }
 }
 
 async function stopRun() {
