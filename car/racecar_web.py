@@ -8460,7 +8460,7 @@ def make_handler(camera, bridge):
             path = self.path.split("?", 1)[0]
             if path == '/api/teleop/stop':
                 return self._release_drive()
-            if path.startswith('/api/runner/'):
+            if path.startswith('/api/runner/') and path != '/api/runner/run':
                 return self._handle_post(path)
             q = self._q()
             try:
@@ -8479,6 +8479,8 @@ def make_handler(camera, bridge):
                     if action in ('prepare', 'reset', 'hold_map'):
                         self._refresh_replay()
                     extra = vehicle.action(action, q, self._driver())
+                    if action == 'power_hold':
+                        RUNNER.stop('准备关机或重启')
                     return self._json({**vehicle.snapshot(), **(extra or {})})
                 if path in ('/api/race/stop', '/api/follow/stop', '/api/nav/cancel', '/api/replay/stop', '/api/brake') and vehicle.mode != 'idle':
                     vehicle.stop('已请求停车，请确认实车停车')

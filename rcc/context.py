@@ -30,7 +30,7 @@ def settings(flags, command):
         if extra or not isinstance(commands, dict) or not isinstance(source.get('options', {}), dict):
             raise ValueError('配置仅支持 car、options 和 commands：' + ', '.join(sorted(extra)))
         # A profile may be shared by web, race, status and emergency stop.
-        if command in ('stop', 'status', 'doctor', 'install', 'uninstall'):
+        if command in ('stop', 'shutdown', 'reboot', 'status', 'doctor', 'install', 'uninstall'):
             continue
         overrides = commands.get(command, {})
         if not isinstance(overrides, dict):

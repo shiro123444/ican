@@ -96,7 +96,8 @@ def main(argv=None):
             root.error('只有 web 支持 -- 透传参数')
         args.extra = extra
         ctx = Context(flags, address)
-        needs_terminal = ((args.command == 'race' and getattr(args, 'action', None) != 'status') or
+        needs_terminal = (args.command in ('shutdown', 'reboot') or
+                          (args.command == 'race' and getattr(args, 'action', None) != 'status') or
                           (args.command == 'action' and getattr(args, 'action_cmd', None) in ('run', 'resume')))
         if needs_terminal and not ctx.dry_run and not sys.stdin.isatty():
             raise RuntimeError('请在交互终端执行并现场确认；仅查看计划请加 --dry-run')

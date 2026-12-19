@@ -16,6 +16,8 @@ rcc race --dry-run        核对已部署方案
 rcc race --speed safe     准备就绪后现场确认发车
 rcc action list           查看车端动作库
 rcc stop                  请求紧急停车，务必确认实车已停
+rcc shutdown              停车、现场确认后请求车载系统关机
+rcc reboot                停车、现场确认后请求车载系统重启
 ```
 
 详见 [rcc 使用说明](docs/rcc.md) 和 [正式比赛操作手册](docs/正式比赛操作手册.md)。

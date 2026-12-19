@@ -30,6 +30,10 @@ class VehicleManager:
         self.pending = 0
         self.transition = False
         self.stopping = False
+        self.power_token = ''
+        self.power_until = 0
+        self.power_committed = False
+        self.power_error = ''
         self.hold_until = 0
         self.hold = ''
         self.mapping_session = uuid.uuid4().hex
@@ -44,6 +48,8 @@ class VehicleManager:
 
     def _expire(self):
         now = time.monotonic()
+        if self.power_token and now >= self.power_until:
+            self.power_token = ''
         if now >= self.until:
             self.owner = ''  # RosBridge independently enforces the shorter command timeout.
             self.preview = False
@@ -91,6 +97,7 @@ class VehicleManager:
             except (OSError, ValueError):
                 versions = dict(current='', previous='')
             return dict(ok=True, instance=self.instance, mode=mode, msg=self.message,
+                        power_locked=bool(self.power_token),
                         setup=self.mapping_status(mapping),
                         owner=self.owner, mapping=mapping, versions=versions,
                         legacy_lock=self.web.RACE['mode'], stopping=self.stopping,
@@ -146,6 +153,8 @@ class VehicleManager:
     def command(self, owner, seq, seconds, apply, preview=False):
         with self.lock:
             self._expire()
+            if self.power_token:
+                raise ValueError('正在准备关机或重启，遥控已锁定')
             self._sequence(owner, seq)
             if self.mode == 'stopped' and not self.stopping:
                 self.mode, self.message = 'idle', ''
@@ -170,6 +179,8 @@ class VehicleManager:
                 self.transition = False
 
     def _drive(self, owner, seconds, apply, preview):
+        if self.power_token:
+            raise ValueError('正在准备关机或重启，遥控已锁定')
         result = apply()  # a failed validation must never acquire a lease
         self.owner, self.preview = owner, preview
         timeout = max(seconds, .9, self.web.CONFIG.get('cmd_timeout', .6),
@@ -233,10 +244,15 @@ class VehicleManager:
                 raise ValueError('车端已切换或重启，请刷新状态')
             saving = self.mode == 'saving' and q.get('hold') == self.hold and not self.pending and (
                 path == '/api/map/save' or (path == '/api/map/slam' and q.get('on') == '0'))
-            if self.mode == 'stopped' and not self.stopping:
+            save_record = (path == '/api/record/stop' and self.power_token and
+                           q.get('token') == self.power_token and not self.power_committed and
+                           not self.stopping and not self.pending)
+            if self.power_token and not save_record:
+                raise ValueError('正在准备关机或重启，操作已锁定')
+            if self.mode == 'stopped' and not self.stopping and not self.power_token:
                 self.mode, self.message = 'idle', ''
                 self.latch.unlink(missing_ok=True)
-            if self.mode != 'idle' and not saving:
+            if self.mode != 'idle' and not saving and not save_record:
                 raise ValueError('车辆忙碌中：' + (self.message or self.mode))
             if switching:
                 if self.transition or self.owner:
@@ -386,6 +402,44 @@ class VehicleManager:
             if any(self.bridge.pub_count(t) != 0 for t in ('/scan', '/IMU_data', '/task1/light_frame')):
                 raise ValueError('传感器仍在发布或 ROS 状态未知，请稍后重试')
 
+    def _power(self, name, q):
+        # The Web service only manages the stop lock. Only the SSH process can
+        # ask systemd to power off, after checking this same instance locally.
+        if name == 'power_hold':
+            if self.power_token or self.pending or self.transition:
+                raise ValueError('已有操作正在执行，请稍后重试')
+            if self.mode == 'saving' or self.mapping():
+                raise ValueError('请先完成存图并结束建图')
+            self.power_token = uuid.uuid4().hex
+            self.power_until = time.monotonic() + 120
+            self.power_committed = False
+            self.power_error = ''
+            self.stop('准备关机或重启，已请求停车，请现场确认')
+            return {'token': self.power_token, 'recording': bool(self.web.REC and self.web.REC.running)}
+        if not self.power_token or q.get('token') != self.power_token or self.power_committed:
+            raise ValueError('停车锁已失效或已提交')
+        if name == 'power_cancel':
+            self.power_token = ''
+            return
+        if name not in ('power_ready', 'power_commit') or self.mode != 'stopped':
+            raise ValueError('未处于停车状态')
+        self._check_clear()
+        w = self.web
+        if self.power_error:
+            raise ValueError(self.power_error)
+        if self.mapping() or w.RUNNER.running() or self.transition or not self.latch.is_file():
+            raise ValueError('建图、命令或切换未结束，或停车锁写入失败')
+        if not self.bridge or not self.bridge.available or self.bridge.stop_cmd(times=2) != 2:
+            raise ValueError('无法确认 ROS 零速指令已发出，请检查底盘和硬件急停')
+        if w.REC and (w.REC.running or w.REC.need_autosave()):
+            raise ValueError('录制尚未保存，请先结束录制')
+        if time.monotonic() >= self.power_until:
+            raise ValueError('停车锁已过期')
+        if name == 'power_commit':
+            self.power_committed = True
+            self.power_until = time.monotonic() + 120
+        return {'power_ready': True, 'committed': self.power_committed}
+
     def action(self, name, q, owner):
         if name == 'stop':
             self.stop('已请求停车，实际停车未确认；请检查车辆并在必要时使用硬件急停')
@@ -394,6 +448,10 @@ class VehicleManager:
             self._expire()
             if q.get('instance') != self.instance:
                 raise ValueError('车端已切换或重启，请刷新状态')
+            if name.startswith('power_'):
+                return self._power(name, q)
+            if self.power_token:
+                raise ValueError('正在准备关机或重启，操作已锁定')
             if name == 'pin_run':
                 if self.task.alive() or q.get('keep') not in ('0', '1'):
                     raise ValueError('请在任务结束后设置记录保护')
@@ -473,6 +531,8 @@ class VehicleManager:
                 self.latch.write_text('stop', encoding='ascii')
             except OSError as exc:
                 self.message += f'；锁定状态写入失败：{exc}'
+                if self.power_token:
+                    self.power_error = '停车锁写入失败'
             if not self.stopping:
                 self.stopping = True
                 threading.Thread(target=self._stop_sources, daemon=True).start()
@@ -485,6 +545,8 @@ class VehicleManager:
             except Exception as exc:
                 with self.lock:
                     self.message += '；停止未确认：' + str(exc)
+                    if self.power_token:
+                        self.power_error = '停止未确认：' + str(exc)
         try:
             self.zero()
             if self.bridge and hasattr(self.bridge, 'cancel_nav_goal'):
