@@ -135,6 +135,8 @@ class LiveFinalsWorkflowTests(unittest.TestCase):
         command = car_exec.call_args.args[1]
         self.assertIn('/home/test/racecar/field_20261031_1612.yaml', command)
         self.assertIn('/home/test/racecar/field_20261031_1612.pgm', command)
+        self.assertIn('/home/test/racecar/yolo_traffic_light_node.py', command)
+        self.assertNotIn('ros2 run racecar yolo_traffic_light_node.py', command)
 
     @patch('task1_live.car_console_request')
     @patch('car_ssh.load_car_cfg')
@@ -161,6 +163,27 @@ class LiveFinalsWorkflowTests(unittest.TestCase):
         self.assertIn('Run_car.launch.py', command)
         self.assertIn('[r]acecar_driver_node', command)
         self.assertNotIn('8088', command)
+
+    @patch('car_ssh.car_upload')
+    @patch('car_ssh.car_remote_ws', return_value='/home/test/racecar')
+    @patch('car_ssh.load_car_cfg', return_value=({'host': 'test'}, None))
+    def test_push_includes_task1_runtime_modules_and_camera_scripts(self, load_cfg, remote_ws, upload):
+        from task1_live import push_live_to_car
+        upload.return_value = (0, 'ok')
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            (td / 'field.pgm').write_bytes(b'pgm')
+            (td / 'field.yaml').write_text('map', encoding='utf-8')
+            (td / 'plan_safe.json').write_text('{}', encoding='utf-8')
+            (td / 'plan_fast.json').write_text('{}', encoding='utf-8')
+            result = push_live_to_car(td / 'field.yaml', td)
+
+        self.assertTrue(result['ok'], result)
+        remote_names = {call.args[2].rsplit('/', 1)[-1] for call in upload.call_args_list}
+        self.assertTrue({
+            'ackermann.py', 'car_params.json', 'scan_match.py', 'task1_race.py', 'task1_ros.py',
+            'yolo_traffic_light_node.py', 'task1_crosswalk.py', 'task1_signal.py',
+        }.issubset(remote_names))
 
 
 if __name__ == '__main__':

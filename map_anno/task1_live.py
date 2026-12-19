@@ -573,8 +573,14 @@ def push_live_to_car(field_yaml: Path, out_dir: Path):
         Path(field_yaml).with_suffix('.yaml'),
         Path(out_dir) / 'plan_safe.json',
         Path(out_dir) / 'plan_fast.json',
+        HERE / 'ackermann.py',
+        HERE / 'car_params.json',
+        HERE / 'scan_match.py',
         HERE / 'task1_race.py',
         HERE / 'task1_ros.py',
+        HERE.parent / 'car' / 'yolo_traffic_light_node.py',
+        HERE.parent / 'car' / 'task1_crosswalk.py',
+        HERE.parent / 'car' / 'task1_signal.py',
     ]
     uploaded = []
     for f in files:
@@ -708,7 +714,7 @@ def start_task1_on_car(speed: str, field_name: str = 'field_live'):
         f"nohup bash -c 'trap \"kill $task $cam 2>/dev/null || true\" EXIT TERM INT; "
         f"source /opt/ros/humble/setup.bash 2>/dev/null; "
         f"source {shlex.quote(ws + '/install/setup.bash')} 2>/dev/null; "
-        f"ros2 run racecar yolo_traffic_light_node.py --ros-args -p light_backend:=horizontal & cam=$!; "
+        f"python3 -u {shlex.quote(ws + '/yolo_traffic_light_node.py')} --ros-args -p light_backend:=horizontal & cam=$!; "
         f"python3 {shlex.quote(ws + '/task1_ros.py')} {shlex.quote(plan)} --field {shlex.quote(field)} & task=$!; wait $task' "
         f'>{shlex.quote(logfile)} 2>&1 </dev/null & echo $! > {shlex.quote(pidfile)}; '
         f'sleep 1; kill -0 "$(cat {shlex.quote(pidfile)})" 2>/dev/null || '
