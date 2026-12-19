@@ -280,9 +280,76 @@ def main():
             html = resp.read().decode("utf-8", "replace")
         ok('id="bbCard"' in html and 'id="bbTop"' in html,
            "UI 应包含黑匣子卡片/角标")
+        ok('id="simZebra"' in html and 'id="camHud"' in html and 'id="percHud"' in html,
+           "UI 应包含模拟识别按钮/摄像头 HUD")
+        ok('id="ptBtns"' in html and 'data-pt="6"' in html,
+           "UI 应包含路径点 1-6 容器")
         st, r = call("/api/status")
         ok(st == 200 and "blackbox" in r and "replay" in r,
            "status 应包含 blackbox/replay")
+        ok(st == 200 and isinstance(r.get("sim"), dict),
+           "status 应包含 sim")
+        st, r = call("/api/sim")
+        ok(st == 200 and r.get("kind") is None, "模拟状态初始应为空：%s %s" % (st, r))
+        st, r = call("/api/sim?kind=red", "POST")
+        ok(st == 200 and r.get("kind") == "red", "模拟红灯：%s %s" % (st, r))
+        st, r = call("/api/sim?kind=zebra", "POST")
+        ok(st == 200 and r.get("kind") == "zebra" and r.get("light") == "red",
+           "斑马线应临时覆盖红灯：%s %s" % (st, r))
+        st, r = call("/api/sim?kind=green", "POST")
+        ok(st == 200 and r.get("kind") == "green" and r.get("zebra") is False,
+           "手动切绿灯应取消斑马线：%s %s" % (st, r))
+        st, r = call("/api/sim?kind=green", "POST")
+        ok(st == 200 and r.get("kind") is None, "再点绿灯应取消：%s %s" % (st, r))
+        st, r = call("/api/sim?kind=red", "POST")
+        st, r = call("/api/sim?kind=zebra", "POST")
+        W.SIM["zebra_until"] = time.time() - 0.1
+        st, r = call("/api/sim")
+        ok(st == 200 and r.get("kind") == "red" and r.get("zebra") is False,
+           "斑马线到期应恢复红灯：%s %s" % (st, r))
+        st, r = call("/api/sim?kind=clear", "POST")
+        ok(st == 200 and r.get("kind") is None, "清空模拟状态：%s %s" % (st, r))
+        st, r = call("/api/sim?kind=flash", "POST")
+        ok(st == 200 and r.get("flash_seq", 0) >= 1,
+           "摄像头页空格闪光事件：%s %s" % (st, r))
+        st, r = call("/api/sim?kind=point&n=3", "POST")
+        ok(st == 200 and r.get("point") == 3, "显示路径点 3：%s %s" % (st, r))
+        st, r = call("/api/sim?kind=point&n=4", "POST")
+        ok(st == 200 and r.get("point") == 4, "切换路径点 4：%s %s" % (st, r))
+        st, r = call("/api/sim?kind=point&n=4", "POST")
+        ok(st == 200 and r.get("point") is None, "再按路径点 4 取消：%s %s" % (st, r))
+        st, r = call("/api/sim/stage?kind=point&n=5", "POST")
+        ok(st == 200 and r.get("point") == 5 and r.get("light") is None,
+           "全屏序列路径点独占：%s %s" % (st, r))
+        st, r = call("/api/sim/stage?kind=zebra&hold=1", "POST")
+        ok(st == 200 and r.get("zebra") and r.get("zebra_left", 0) > 60,
+           "全屏序列斑马线保持：%s %s" % (st, r))
+        st, r = call("/api/sim/stage?kind=clear", "POST")
+        ok(st == 200 and r.get("kind") is None and r.get("point") is None,
+           "全屏序列清空：%s %s" % (st, r))
+
+        # 路径点 1-6：用假定位位姿标记/读取/清空
+        old_loc = W.read_loc_status
+        W.read_loc_status = lambda: {"x": 1.25, "y": -2.5, "yaw": 0.5,
+                                     "stale": False}
+        try:
+            call("/api/points/clear?all=1", "POST")
+            st, r = call("/api/points/mark?n=2", "POST")
+            ok(st == 200 and r.get("ok") and r["point"]["x"] == 1.25,
+               "标记路径点 2：%s %s" % (st, r))
+            st, r = call("/api/points")
+            ok(st == 200 and "2" in r.get("points", {}),
+               "读取路径点：%s %s" % (st, r))
+            st, r = call("/api/status")
+            ok(st == 200 and "2" in (r.get("points") or {}).get("points", {}),
+               "status 应包含路径点")
+            st, r = call("/api/points/mark?n=7", "POST")
+            ok(st == 400, "路径点编号越界应拒绝：%s %s" % (st, r))
+            st, r = call("/api/points/clear?all=1", "POST")
+            ok(st == 200 and not r.get("points"), "清空路径点：%s %s" % (st, r))
+        finally:
+            W.read_loc_status = old_loc
+
         st, r = call("/api/replay/status")
         ok(st == 200 and r.get("online") is True, "回放状态应在线：%s %s" % (st, r))
 

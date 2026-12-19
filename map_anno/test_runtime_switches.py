@@ -252,6 +252,22 @@ def test_http_switches(root):
         ok(stt == 200 and r["on"] is False, "POST /api/guard：%s %s" % (stt, r))
         ok(st.snapshot()["guard"]["on"] is False, "/api/guard 应写入统一开关表")
 
+        # sec=0 = 直到手动：到期看门狗不能把它自动打开
+        stt, r = call("/api/guard?on=0&sec=0", "POST")
+        ok(stt == 200 and r["on"] is False, "POST /api/guard sec=0：%s %s" % (stt, r))
+        ok(st.snapshot()["guard"]["manual"] is True,
+           "sec=0 应记为直到手动：%s" % st.snapshot()["guard"])
+        st.expire()
+        ok(st.snapshot()["guard"]["on"] is False,
+           "「直到手动」不应被到期看门狗自动打开")
+
+        # 只改距离/角度不带 sec：不能把「直到手动」变成计时，也不能重置倒计时
+        stt, r = call("/api/guard?on=0&dist=0.7", "POST")
+        ok(stt == 200 and r["on"] is False and abs(r["dist"] - 0.7) < 1e-6,
+           "只改避障距离：%s %s" % (stt, r))
+        ok(st.snapshot()["guard"]["manual"] is True,
+           "改距离不应改动时长：%s" % st.snapshot()["guard"])
+
         stt, r = call("/api/safety?on=0&lease=60", "POST")
         ok(stt == 200 and r["safety"] is False, "POST /api/safety：%s %s" % (stt, r))
         ok(st.snapshot()["safety"]["on"] is False

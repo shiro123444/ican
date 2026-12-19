@@ -255,6 +255,205 @@ input[type=checkbox]:not(.sw):disabled{opacity:.45;cursor:default}
 .dpad.sm button{font-size:18px;border-radius:12px}
 .camctl{margin-top:14px;border-top:1px solid var(--line);padding-top:14px}
 
+/* 摄像头模拟识别：遥控页按钮 + 摄像头页 HUD */
+.simRow{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;
+  margin:8px auto 2px}
+.simBtn{position:relative;width:54px;height:54px;padding:0;border:1px solid var(--line-2);
+  border-radius:16px;background:var(--bg-card-2);color:var(--ink-2);display:grid;place-items:center;
+  cursor:pointer;overflow:hidden;transition:background-color .15s ease,color .15s ease,
+  box-shadow .15s ease,transform .1s ease;-webkit-tap-highlight-color:transparent;
+  touch-action:manipulation;-webkit-user-select:none;user-select:none}
+.simBtn svg{width:30px;height:30px;pointer-events:none}
+.simBtn:hover{background:var(--active);color:var(--ink)}
+.simBtn:active{transform:scale(.96)}
+.simBtn:focus-visible{outline:2px solid var(--business);outline-offset:2px}
+.simBtn.red{color:var(--danger)}
+.simBtn.green{color:var(--ok-ink)}
+.simBtn.on{color:#fff;border-color:transparent}
+@keyframes simFlash{
+  0%,100%{transform:scale(1);box-shadow:0 0 0 0 transparent}
+  50%{transform:scale(1.12);box-shadow:0 0 0 4px var(--business-soft)}
+}
+.simBtn.flash{animation:simFlash .26s ease-in-out 2}
+.simBtn.zebra.on{background:var(--business);box-shadow:0 0 0 3px var(--business-soft),var(--sh1)}
+.simBtn.red.on{background:var(--danger);box-shadow:0 0 0 3px var(--danger-bg),var(--sh1)}
+.simBtn.green.on{background:var(--ok);box-shadow:0 0 0 3px var(--ok-bg),var(--sh1)}
+.simBar{position:absolute;left:9px;right:9px;bottom:7px;height:3px;border-radius:99px;
+  background:rgba(255,255,255,.30);opacity:0;transition:opacity .15s ease}
+.simBtn.zebra.run .simBar{opacity:1}
+.simBar i{display:block;height:100%;width:0;border-radius:inherit;background:#fff}
+#simWarn{display:none;margin-top:8px;font-size:12px;color:var(--danger-ink)}
+
+/* 路径点 1-6：默认隐藏，点小旗子展开 */
+.ptRow{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;
+  margin:4px auto 2px;min-height:40px}
+.ptToggle{width:40px;height:40px;padding:0;border:1px dashed var(--line-2);border-radius:12px;
+  background:transparent;color:var(--ink-3);display:grid;place-items:center;cursor:pointer;
+  transition:background-color .15s ease,color .15s ease,border-color .15s ease;
+  touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.ptToggle svg{width:19px;height:19px}
+.ptToggle:hover{background:var(--hover);color:var(--ink)}
+.ptToggle.on{border-style:solid;border-color:var(--business);background:var(--business-soft);color:var(--business-ink)}
+.ptBtns{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
+.ptBtns[hidden]{display:none}
+.ptBtn{position:relative;width:42px;height:42px;padding:0;border:1px solid var(--line-2);
+  border-radius:12px;background:var(--bg-card-2);color:var(--ink);font-size:16px;font-weight:600;
+  font-variant-numeric:tabular-nums;cursor:pointer;transition:background-color .15s ease,
+  color .15s ease,box-shadow .15s ease,transform .1s ease;
+  touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.ptBtn:hover{background:var(--active)}
+.ptBtn:active{transform:scale(.96)}
+.ptBtn.on{background:var(--ok);border-color:transparent;color:#fff;
+  box-shadow:0 0 0 3px var(--ok-bg),var(--sh1)}
+.ptMsg{font-size:12px;color:var(--ink-3);min-height:1.2em}
+.showRow{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin:2px auto 4px}
+.showRow .btn{display:inline-flex;align-items:center;gap:7px}
+.showRow .btn .ic{width:17px;height:17px}
+.showPtsChk{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink-3);cursor:pointer}
+@media(max-width:520px){
+  .ptBtn{width:38px;height:38px;border-radius:10px;font-size:15px}
+  .ptToggle{width:36px;height:36px}
+}
+
+/* 全屏演示：点屏幕按顺序切模拟识别 */
+.simShow{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;overflow:hidden;cursor:pointer;touch-action:none;
+  -webkit-user-select:none;user-select:none;color:#fff;
+  background:radial-gradient(circle at 50% 36%,#1c2635 0%,#0b0f16 58%,#040609 100%)}
+.simShow[hidden]{display:none}
+.simShowTop{position:absolute;top:max(18px,env(safe-area-inset-top));left:22px;right:22px;
+  display:flex;align-items:center;justify-content:space-between;gap:12px}
+.simShowCount{padding:6px 12px;border-radius:99px;background:rgba(255,255,255,.08);
+  border:1px solid rgba(255,255,255,.14);font-size:13px;letter-spacing:.08em;
+  font-variant-numeric:tabular-nums;color:rgba(255,255,255,.82)}
+.simShowX{width:42px;height:42px;border:1px solid rgba(255,255,255,.16);border-radius:12px;
+  background:rgba(255,255,255,.06);color:rgba(255,255,255,.86);display:grid;place-items:center;
+  cursor:pointer}
+.simShowX:hover{background:rgba(255,255,255,.14)}
+.simShowX svg{width:20px;height:20px}
+.simShowCard{display:flex;align-items:center;gap:26px;padding:34px 54px;border-radius:32px;
+  background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.16);
+  box-shadow:0 24px 70px rgba(0,0,0,.5);animation:showIn .24s ease-out}
+.simShowCard[hidden]{display:none}
+.simShowCard svg{width:112px;height:112px;flex:none}
+.simShowCard b{font-size:58px;font-weight:600;letter-spacing:.06em;line-height:1.15;white-space:nowrap}
+.simShowCard.zebra{color:#fff;border-color:rgba(57,100,254,.5);
+  box-shadow:0 24px 70px rgba(0,0,0,.5),0 0 50px rgba(57,100,254,.22)}
+.simShowCard.point{color:#dbe7ff;border-color:rgba(57,100,254,.5);
+  box-shadow:0 24px 70px rgba(0,0,0,.5),0 0 50px rgba(57,100,254,.22)}
+.simShowCard.red{color:#ff8a8a;border-color:rgba(239,68,68,.55);
+  box-shadow:0 24px 70px rgba(0,0,0,.5),0 0 50px rgba(239,68,68,.26)}
+.simShowCard.green{color:#8ef0b0;border-color:rgba(34,197,94,.55);
+  box-shadow:0 24px 70px rgba(0,0,0,.5),0 0 50px rgba(34,197,94,.26)}
+.simShowCard.start,.simShowCard.wait{color:rgba(255,255,255,.9);border-color:rgba(255,255,255,.18)}
+.simShowProg{width:min(62vw,440px);height:8px;margin-top:24px;border-radius:99px;
+  background:rgba(255,255,255,.14);overflow:hidden}
+.simShowProg[hidden]{display:none}
+.simShowProg i{display:block;height:100%;width:100%;border-radius:inherit;
+  background:linear-gradient(90deg,#3964fe,#8fb0ff)}
+.simShowProg.deny{box-shadow:0 0 0 2px rgba(239,68,68,.65)}
+.simShowHint{position:absolute;bottom:max(26px,env(safe-area-inset-bottom));left:0;right:0;
+  text-align:center;font-size:15px;letter-spacing:.06em;color:rgba(255,255,255,.55)}
+@keyframes showIn{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+@media(max-width:520px){
+  .simShowTop{top:max(12px,env(safe-area-inset-top));left:14px;right:14px}
+  .simShowCard{gap:16px;padding:24px 28px;border-radius:24px}
+  .simShowCard svg{width:70px;height:70px}
+  .simShowCard b{font-size:36px}
+  .simShowProg{width:min(72vw,320px);height:7px;margin-top:18px}
+  .simShowHint{font-size:13px}
+}
+
+.camStage{position:relative;max-width:900px;border-radius:var(--r-md);overflow:hidden;
+  background:#000;line-height:0}
+.camStage .camimg{width:100%;max-width:none;border-radius:0}
+.camHud{position:absolute;inset:0;z-index:2;pointer-events:none;font-size:13px;line-height:1.4}
+.camHud:empty{display:none}
+.hudCard{position:absolute;display:flex;align-items:center;gap:14px;padding:12px 22px 12px 15px;
+  border-radius:18px;background:rgba(14,16,20,.76);color:#fff;border:1px solid rgba(255,255,255,.16);
+  box-shadow:0 8px 24px rgba(0,0,0,.30);backdrop-filter:blur(6px)}
+.hudCard svg{width:50px;height:50px;flex:none}
+.hudCard b{font-size:28px;font-weight:600;letter-spacing:.04em;white-space:nowrap}
+.hudLight{left:50%;bottom:14px;transform:translateX(-50%)}
+.hudLight.red{border-color:rgba(239,68,68,.55);color:#ff6b6b;
+  box-shadow:0 0 0 1px rgba(239,68,68,.28),0 8px 24px rgba(0,0,0,.30),0 0 24px rgba(239,68,68,.24)}
+.hudLight.green{border-color:rgba(34,197,94,.55);color:#45e08a;
+  box-shadow:0 0 0 1px rgba(34,197,94,.28),0 8px 24px rgba(0,0,0,.30),0 0 24px rgba(34,197,94,.24)}
+.hudLight.red b{color:#ff9a9a}
+.hudLight.green b{color:#8ef0b0}
+.hudZebra{left:50%;bottom:14px;transform:translateX(-50%);padding-right:18px}
+.hudZebra svg{width:56px;height:56px}
+.hudZebra b{font-size:30px;letter-spacing:.08em}
+.camStop{position:absolute;left:0;right:0;bottom:0;z-index:4;display:flex;align-items:center;
+  justify-content:center;gap:10px;padding:10px 16px;color:#fff;
+  background:linear-gradient(0deg,rgba(21,128,61,.94),rgba(34,197,94,.82));
+  border-top:1px solid rgba(255,255,255,.28);box-shadow:0 -8px 26px rgba(0,0,0,.28);
+  animation:stopPop .18s ease-out}
+.camStop svg{width:28px;height:28px;flex:none}
+.camStop b{font-size:22px;font-weight:600;letter-spacing:.10em}
+@keyframes stopPop{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.camPoint{left:50%;bottom:14px;transform:translateX(-50%);
+  border-color:rgba(57,100,254,.55);
+  box-shadow:0 0 0 1px rgba(57,100,254,.28),0 8px 24px rgba(0,0,0,.30),0 0 24px rgba(57,100,254,.24)}
+.camPoint svg{color:#9cbbff}
+.camPoint b{color:#e2ebff}
+.camPoint.above{bottom:104px}
+@keyframes hudPulse{0%,100%{opacity:1}50%{opacity:.72}}
+.hudLight svg{animation:hudPulse 1.8s ease-in-out infinite}
+@media(max-width:520px){
+  .simBtn{width:50px;height:50px;border-radius:14px}
+  .simBtn svg{width:27px;height:27px}
+  .hudCard{gap:10px;padding:9px 16px 9px 12px;border-radius:14px}
+  .hudCard svg{width:42px;height:42px}
+  .hudCard b{font-size:24px}
+  .hudZebra b{font-size:25px;letter-spacing:.05em}
+  .camStop{gap:8px;padding:8px 12px}
+  .camStop svg{width:24px;height:24px}
+  .camStop b{font-size:18px}
+  .camPoint.above{bottom:88px}
+}
+@media(prefers-reduced-motion:reduce){
+  .hudLight svg{animation:none}
+  .simBtn{transition:none}
+  .simBtn.flash{animation:none}
+  .camStop{animation:none}
+}
+
+/* 遥控摇杆（移动端默认）：竖推=油门，横推=转向 */
+.stickSegRow{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin:2px 0 10px}
+.joyWrap{display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;margin:6px auto 10px}
+.joyWrap.on{display:flex}
+.joyBase{position:relative;width:min(68vw,270px);aspect-ratio:1/1;border-radius:50%;
+  background:radial-gradient(circle at 50% 45%,var(--bg-card-2),var(--bg-card) 62%,var(--bg) 100%);
+  border:1px solid var(--line-2);box-shadow:inset 0 2px 12px rgba(0,0,0,.06),var(--sh1);
+  touch-action:none;overscroll-behavior:contain;cursor:grab;
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.joyBase.on{cursor:grabbing;border-color:var(--business);box-shadow:inset 0 2px 12px rgba(0,0,0,.06),0 0 0 3px var(--business-soft)}
+.joyCross{position:absolute;inset:14%;border-radius:50%;border:1px dashed var(--line-2);pointer-events:none}
+.joyCross::before,.joyCross::after{content:"";position:absolute;background:var(--line-2);pointer-events:none}
+.joyCross::before{left:50%;top:6%;bottom:6%;width:1px;transform:translateX(-.5px)}
+.joyCross::after{top:50%;left:6%;right:6%;height:1px;transform:translateY(-.5px)}
+.joyKnob{position:absolute;left:50%;top:50%;width:36%;aspect-ratio:1/1;border-radius:50%;
+  transform:translate(-50%,-50%);background:var(--primary);color:var(--on-primary);
+  box-shadow:0 6px 16px rgba(16,24,40,.22),inset 0 1px 0 rgba(255,255,255,.25);
+  display:grid;place-items:center;transition:transform .08s ease-out;pointer-events:none;will-change:transform}
+.joyKnob::after{content:"";width:34%;aspect-ratio:1/1;border-radius:50%;background:currentColor;opacity:.28}
+.joyKnob.drag{transition:none}
+.joyReadout{display:flex;align-items:baseline;justify-content:center;gap:18px;flex-wrap:wrap;row-gap:6px}
+.joyNums{display:flex;align-items:baseline;gap:5px}
+.joyNums b{font-size:24px;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums;line-height:1}
+.joyNums span{font-size:11px;color:var(--ink-3)}
+.joyActions{display:flex;justify-content:center;gap:10px;margin-top:-2px}
+#joyState{font-size:12.5px;min-height:1.2em;color:var(--ink-2)}
+#joyState.warn{color:var(--danger);font-weight:600}
+@media(max-width:520px){
+  .joyReadout{gap:14px}
+  .joyNums b{font-size:22px}
+}
+@media(max-height:520px) and (pointer:coarse){
+  .joyBase{width:min(52vh,210px)}
+}
+
 /* 方向指示：清楚显示当前是直、是最左、还是左前 */
 .dirbox{display:flex;align-items:center;gap:18px;justify-content:center;margin:2px 0 0}
 .dirgrid{display:grid;grid-template-columns:repeat(3,36px);grid-template-rows:repeat(3,36px);gap:4px}
@@ -848,6 +1047,10 @@ html[data-theme="dark"]{
   <symbol id="i-term" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M12.5 15H17"/></g></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></g></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none"/></g></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 15v5h-5M15 4h5v5M9 20H4v-5"/></g></symbol>
+  <symbol id="i-sim-zebra" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 26h24M3 30h26"/><path d="M7 23 12 8M13 23 18 8M19 23 24 8"/><circle cx="23" cy="6" r="2" fill="currentColor" stroke="none"/><path d="M23 9l-1.5 5 2 2.5 1.5 4M21.5 14l-3 1.5M23.5 16.5l3 1.5"/></g></symbol>
+  <symbol id="i-sim-red" viewBox="0 0 32 32"><g stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="9" y="3" width="14" height="26" rx="7" fill="none"/><circle cx="16" cy="10" r="3.1" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="3.1" fill="currentColor" opacity=".16" stroke="none"/><circle cx="16" cy="22" r="3.1" fill="currentColor" opacity=".16" stroke="none"/></g></symbol>
+  <symbol id="i-sim-green" viewBox="0 0 32 32"><g stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="9" y="3" width="14" height="26" rx="7" fill="none"/><circle cx="16" cy="10" r="3.1" fill="currentColor" opacity=".16" stroke="none"/><circle cx="16" cy="16" r="3.1" fill="currentColor" opacity=".16" stroke="none"/><circle cx="16" cy="22" r="3.1" fill="currentColor" stroke="none"/></g></symbol>
 </svg>
 <div class="app">
   <aside class="side">
@@ -1327,7 +1530,7 @@ html[data-theme="dark"]{
             <div class="sp"></div>
             <span class="tag" id="camState">MJPEG</span>
           </div>
-          <div style="margin-top:12px"><img class="camimg" id="cam" alt="camera"></div>
+          <div class="camStage" style="margin-top:12px"><img class="camimg" id="cam" alt="camera"><div class="camHud" id="camHud" aria-live="polite"></div></div>
           <div class="mut" id="camMsg" style="margin-top:8px"></div>
           <div class="camctl">
             <div class="row">
@@ -1365,7 +1568,7 @@ html[data-theme="dark"]{
               <span class="badge" id="percBadge">—</span>
               <button class="btn ghost sm" onclick="percReset()">人行道复位</button>
             </div>
-            <div style="margin-top:12px"><img class="camimg" id="percCam" alt="perception 预览"></div>
+            <div class="camStage" style="margin-top:12px"><img class="camimg" id="percCam" alt="perception 预览"><div class="camHud" id="percHud" aria-live="polite"></div></div>
             <div class="mut" id="percMsg" style="margin-top:8px">进入本页开始识别…</div>
           </div>
 
@@ -1468,9 +1671,69 @@ html[data-theme="dark"]{
           <div class="hint" style="margin:0 0 10px">
             键盘 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键，可同时按住组合；<kbd>空格</kbd> 停车；
             <kbd>C</kbd> 只回正前轮（保持油门，不停车）。
-            手机用方向盘（支持多指）。松手/松键立即回正停车。
+            手机默认<b>摇杆</b>：竖推油门、横推转向，推到底 = 当前滑条上限；松手立即回正停车。
           </div>
-          <div class="dirbox">
+          <div class="stickSegRow">
+            <div class="seg" id="stickSeg">
+              <button data-stick="joy" onclick="setStickMode('joy')">摇杆</button>
+              <button data-stick="dpad" onclick="setStickMode('dpad')">方向键</button>
+            </div>
+            <span class="mut" id="stickHint" style="font-size:12px">推杆即走 · 松手即停</span>
+          </div>
+          <div class="joyWrap" id="joyWrap">
+            <div class="joyBase" id="joyBase" role="application" aria-label="驾驶摇杆：上下油门，左右转向">
+              <div class="joyCross"></div>
+              <div class="joyKnob" id="joyKnob"></div>
+            </div>
+            <div class="joyReadout">
+              <div class="joyNums"><b id="joyPwm">1500</b><span>PWM</span></div>
+              <div class="joyNums"><b id="joyAng">90</b><span>舵角°</span></div>
+              <div id="joyState">中位 · 松手即停</div>
+            </div>
+            <div class="joyActions">
+              <button class="btn danger" onclick="stopNow()">立即停车</button>
+            </div>
+          </div>
+          <div class="simRow" id="simRow" role="group" aria-label="摄像头模拟识别，效果同步到所有设备的摄像头页">
+            <button class="simBtn zebra" id="simZebra" data-sim="zebra" onclick="simPress('zebra')"
+                    title="斑马线 · 礼让行人（5 秒自动恢复）" aria-label="模拟斑马线，礼让行人，5 秒后恢复" aria-pressed="false">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><use href="#i-sim-zebra"/></svg>
+              <span class="simBar" aria-hidden="true"><i id="simBarFill"></i></span>
+            </button>
+            <button class="simBtn red" id="simRed" data-sim="red" onclick="simPress('red')"
+                    title="模拟红灯（再点一次取消）" aria-label="模拟红灯，再点一次取消" aria-pressed="false">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><use href="#i-sim-red"/></svg>
+            </button>
+            <button class="simBtn green" id="simGreen" data-sim="green" onclick="simPress('green')"
+                    title="模拟绿灯（再点一次取消）" aria-label="模拟绿灯，再点一次取消" aria-pressed="false">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><use href="#i-sim-green"/></svg>
+            </button>
+          </div>
+          <div id="simWarn">车端程序较旧：模拟识别只在本机生效，部署新版 racecar_web.py 后才能同步到其他设备。</div>
+          <div class="ptRow" id="ptRow" aria-label="路径点标记">
+            <button class="ptToggle" id="ptToggle" onclick="ptShowToggle()"
+                    title="显示/隐藏路径点按钮 1-6" aria-label="显示或隐藏路径点按钮 1-6" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-flag"/></svg>
+            </button>
+            <div class="ptBtns" id="ptBtns" hidden>
+              <button class="ptBtn" data-pt="1" onclick="ptPress(1)" title="显示路径点 1">1</button>
+              <button class="ptBtn" data-pt="2" onclick="ptPress(2)" title="显示路径点 2">2</button>
+              <button class="ptBtn" data-pt="3" onclick="ptPress(3)" title="显示路径点 3">3</button>
+              <button class="ptBtn" data-pt="4" onclick="ptPress(4)" title="显示路径点 4">4</button>
+              <button class="ptBtn" data-pt="5" onclick="ptPress(5)" title="显示路径点 5">5</button>
+              <button class="ptBtn" data-pt="6" onclick="ptPress(6)" title="显示路径点 6">6</button>
+            </div>
+            <span class="ptMsg" id="ptMsg"></span>
+          </div>
+          <div class="showRow">
+            <button class="btn sm" onclick="simShowOpen()" title="全屏播放模拟识别序列，点屏幕下一个">
+              <svg class="ic" aria-hidden="true"><use href="#i-expand"/></svg>全屏演示
+            </button>
+            <label class="showPtsChk" title="关闭后序列跳过路径点 1-6">
+              <input type="checkbox" id="showPts" checked onchange="saveShowPts()">含路径点
+            </label>
+          </div>
+          <div class="dirbox" id="dirBox">
             <div class="dirgrid" id="dirGrid">
               <i data-d="fwd-left">↖</i><i data-d="fwd">↑</i><i data-d="fwd-right">↗</i>
               <i data-d="left">←</i><i data-d="stop">●</i><i data-d="right">→</i>
@@ -1488,7 +1751,7 @@ html[data-theme="dark"]{
             <button class="btn ghost sm" onclick="jog('back')">点动后退</button>
             <span class="mut">轻推 <input type="number" id="jogMs" min="100" max="2000" step="50" style="width:74px"> ms</span>
           </div>
-          <div class="row" style="justify-content:center;margin-bottom:10px">
+          <div class="row" id="pulseRow" style="justify-content:center;margin-bottom:10px">
             <span class="mut">轻点走多久
               <input type="number" id="pulseMs" min="0" max="2000" step="20" style="width:74px"> ms</span>
             <button class="btn ghost sm" onclick="$('#pulseMs').value=0;savePulse();">设为 0</button>
@@ -1605,6 +1868,19 @@ html[data-theme="dark"]{
                 <b>前方避障</b>
                 <span class="mut">正前/正后方近了就直接不发前进</span>
               </label>
+              <label class="mut" title="关掉避障后多久自动恢复「开」；选「直到手动」就不会自己打开">关闭后
+                <select id="guardLease" onchange="setProtectionLease('guard',this.value)">
+                  <option value="60">1 分钟</option>
+                  <option value="300" selected>5 分钟</option>
+                  <option value="900">15 分钟</option>
+                  <option value="1800">30 分钟</option>
+                  <option value="3600">1 小时</option>
+                  <option value="7200">2 小时</option>
+                  <option value="14400">4 小时</option>
+                  <option value="0">直到手动打开</option>
+                </select>
+              </label>
+              <span class="mut num" id="guardLeft">默认开</span>
               <div class="sp"></div>
               <label class="mut">距离 <input type="number" id="guardDist" step="0.1" min="0.25" max="3" value="0.8" style="width:72px"> m</label>
               <label class="mut">角度 ±<input type="number" id="guardAngle" step="5" min="5" max="90" value="35" style="width:64px"> °</label>
@@ -1623,10 +1899,27 @@ html[data-theme="dark"]{
                 <b>主动刹车</b>
                 <span class="mut">避障拦下前进时，补一小段<b>反向点动</b>把动量吃掉（这车没刹车，只回中位会滑行）</span>
               </label>
+              <label class="mut" title="关掉主动刹车后多久自动恢复「开」；选「直到手动」就不会自己打开">关闭后
+                <select id="brakeLease" onchange="setProtectionLease('brake',this.value)">
+                  <option value="60">1 分钟</option>
+                  <option value="300" selected>5 分钟</option>
+                  <option value="900">15 分钟</option>
+                  <option value="1800">30 分钟</option>
+                  <option value="3600">1 小时</option>
+                  <option value="7200">2 小时</option>
+                  <option value="14400">4 小时</option>
+                  <option value="0">直到手动打开</option>
+                </select>
+              </label>
+              <span class="mut num" id="brakeLeft">默认开</span>
               <label class="mut">力度 <input type="number" id="brakePwm" step="10" min="0" max="400" value="150" style="width:70px"></label>
               <label class="mut">时长 <input type="number" id="brakeSec" step="0.05" min="0" max="1.5" value="0.3" style="width:70px"> s</label>
               <button class="btn ghost sm" id="brakeBtn">刹车</button>
               <span class="mut num" id="brakeState">—</span>
+            </div>
+            <div class="hint" style="margin-top:8px">
+              关掉后默认 <b>5 分钟</b>自动恢复「开」；要一直关着，把「关闭后」改成 <b>直到手动</b>。
+              旁边会显示剩余时间。这里和「设置 → 运行开关」用的是同一个状态；整车重启后也按剩余时间恢复。
             </div>
             <div class="mut num" id="guardInfo" style="margin-top:8px">—</div>
             <div class="mut num" id="scan8" style="margin-top:4px;font-size:12px">—</div>
@@ -2315,6 +2608,19 @@ html[data-theme="dark"]{
   <button class="danger" onclick="stopNow();closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-stop"/></svg>立即停车</button>
 </div>
 
+<!-- 全屏演示：点屏幕按顺序切模拟识别 -->
+<div class="simShow" id="simShow" hidden onclick="simShowNext(event)">
+  <div class="simShowTop">
+    <span class="simShowCount" id="simShowCount">1 / 10</span>
+    <button class="simShowX" onclick="event.stopPropagation();simShowClose()" title="退出全屏演示" aria-label="退出全屏演示">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close"/></svg>
+    </button>
+  </div>
+  <div class="simShowCard" id="simShowCard"></div>
+  <div class="simShowProg" id="simShowProg" hidden><i id="simShowProgFill"></i></div>
+  <div class="simShowHint" id="simShowHint">点击屏幕：开始</div>
+</div>
+
 <script>
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 /* 安全绑定：元素万一不在（版本不匹配/渲染出错），只警告，不让整页脚本挂掉 */
@@ -2330,6 +2636,14 @@ const TERM={state:null,allow:false,quick:null,cats:0,entered:false,assets:null,d
 const CONN={mode:'local',local:false,hasServer:false,base:'',online:false,car:null,started:false,version:0};
 const CARS_CACHE='rc.cars.cache.v1', ACTIVE_KEY='rc.activeCar.v1';
 let CARS=[], DISCOVERED=[], CAM_SUB='live', APP_TIMER=null;
+/* 摄像头模拟识别：状态由车端 /api/sim 统一广播，所有设备共用 */
+const SIM_ZEBRA_MS=5000;
+const SIM={light:null,zebraUntil:0,point:null,seq:0,flashSeq:null,stopUntil:0,avail:null,holdUntil:0,
+            tick:null,poll:null,pollBusy:false,warned:false};
+/* 路径点 1-6：默认隐藏，按一下只在摄像头页叠加「路径点 N」 */
+const PT_KEY='rc.showPoints.v1';
+const SHOW_PTS_KEY='rc.showSeqPts.v1';
+const SIM_SHOW={open:false,steps:[],i:-1,tick:null,token:0,zebraDeadline:0,zebraLocked:false};
 
 /* 主题 */
 (function(){const t=(function(){try{return localStorage.getItem('rc-theme')}catch(e){return null}})()||'light';document.documentElement.dataset.theme=t;})();
@@ -2390,6 +2704,7 @@ function go(t){
   $$('.panel').forEach(p=>p.classList.toggle('on',p.id==='p-'+t));
   const title=$('#title'); if(title) title.textContent=TITLES[t];
   if(t==='cam') setCamSub(CAM_SUB); else stopCamStreams();
+  if(t==='drive' || t==='cam') simStart(); else simStop();
   if(t==='map') startMap(); else stopMap();
   if(t==='term') termEnter(); else termLeave();
   if(t==='sys') startSys(); else stopSys();
@@ -2815,7 +3130,7 @@ async function refresh(){
      () => renderGuard(s), () => renderDrift(s), () => renderRemote(s), () => renderLoc(s),
      () => renderDash(s), () => renderSettings(s), () => syncCamSwitch(s), () => renderViz(s),
      () => renderTerm(s), () => renderRec(s), () => bbRender(s), () => renderPresets(s), () => renderNavComp(s),
-     () => renderSwitches(s)]
+     () => renderSim(s), () => renderSwitches(s)]
       .forEach(fn => { try{ fn(); }catch(e){ console.warn('[ui]', e); } });
     const dw=$('#driveWarn'); if(dw) dw.style.display=s.driver_ready?'none':'flex';
   }catch(e){
@@ -4366,6 +4681,429 @@ function stopCamStreams(){
   const c=$('#cam'); if(c) c.removeAttribute('src');
 }
 
+/* ---- 模拟识别：遥控页按钮 → 所有设备的摄像头页 HUD ---- */
+function simNow(){
+  return (window.performance && performance.now) ? performance.now() : Date.now();
+}
+function simLeft(){ return Math.max(0, SIM.zebraUntil - simNow()); }
+function simZebraOn(){ return simLeft() > 0; }
+function simShowWarn(on, text){
+  const el=$('#simWarn'); if(!el) return;
+  el.style.display=on?'block':'none';
+  if(on && text) el.textContent=text;
+}
+function simApplyRemote(st, force){
+  if(!st || st.ok!==true) return false;
+  if(!force && simNow() < SIM.holdUntil) return false;
+  SIM.avail=true;
+  SIM.seq=+st.seq||0;
+  const pt=+st.point||0;
+  SIM.point=(pt>=1 && pt<=6)?pt:null;
+  const fseq=+st.flash_seq||0;
+  const fage=(st.flash_age==null?999:+st.flash_age);
+  if(SIM.flashSeq===null) SIM.flashSeq=fseq;
+  else if(fseq>SIM.flashSeq && fage<5){
+    simFlash();
+    if(CUR_PAGE==='cam') camStopFeedback();
+  }
+  SIM.flashSeq=Math.max(SIM.flashSeq||0, fseq);
+  SIM.light=(st.light==='red'||st.light==='green')?st.light:null;
+  const ms=Math.max(0, +st.zebra_left||0)*1000;
+  SIM.zebraUntil=ms>0?simNow()+ms:0;
+  if(force) SIM.holdUntil=0;
+  simShowWarn(false);
+  ptRender();
+  return true;
+}
+function simFail(r, quiet){
+  SIM.avail=false;
+  const msg=(r&&r.msg)||'';
+  simShowWarn(true, /404/.test(msg)
+    ? '车端程序较旧：模拟识别只在本机生效，部署新版 racecar_web.py 后才能同步到其他设备。'
+    : '模拟识别同步失败（车端没响应），效果只在本机显示。');
+  if(!quiet && !SIM.warned){ SIM.warned=true; toast('模拟识别同步失败：效果只在本机显示', true); }
+}
+function simRender(){
+  const z=simZebraOn();
+  // 斑马线是临时覆盖；红/绿是手动保持的底层状态，斑马线结束后恢复
+  $$('#simRow .simBtn').forEach(b=>{
+    const k=b.dataset.sim;
+    const on=(k==='zebra') ? z : (SIM.light===k);
+    b.classList.toggle('on', on);
+    b.classList.toggle('run', k==='zebra' && z);
+    b.setAttribute('aria-pressed', on?'true':'false');
+  });
+  const fill=$('#simBarFill');
+  if(fill) fill.style.width=(z?Math.max(0,Math.min(100,simLeft()/SIM_ZEBRA_MS*100)):0)+'%';
+  const html=simHudHtml();
+  setHtml('#camHud', html);
+  setHtml('#percHud', html);
+}
+function simHudHtml(){
+  const z=simZebraOn();
+  let h='';
+  // 同一时刻只显示一种：斑马线优先（临时覆盖），否则显示手动选择的红/绿灯
+  if(z){
+    h+='<div class="hudCard hudZebra"><svg viewBox="0 0 32 32" aria-hidden="true"><use href="#i-sim-zebra"/></svg><b>礼让行人</b></div>';
+  }else if(SIM.light==='red' || SIM.light==='green'){
+    const k=SIM.light;
+    h+=`<div class="hudCard hudLight ${k}"><svg viewBox="0 0 32 32" aria-hidden="true"><use href="#i-sim-${k}"/></svg><b>${k==='red'?'红灯':'绿灯'}</b></div>`;
+  }
+  // 路径点 N：纯展示，和红/绿灯一样叠在摄像头画面上
+  if(SIM.point){
+    const simOn=!!(z || SIM.light);
+    h+=`<div class="hudCard camPoint${simOn?' above':''}"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-route"/></svg><b>路径点 ${SIM.point}</b></div>`;
+  }
+  // 摄像头页按空格：底部绿色「开始」反馈，短暂出现
+  if(simNow()<SIM.stopUntil){
+    h+='<div class="camStop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor" stroke="none"/></svg><b>开始</b></div>';
+  }
+  return h;
+}
+function camStopFeedback(){
+  SIM.stopUntil=simNow()+1400;
+  simRender();
+}
+function simPress(kind){
+  if(kind!=='red' && kind!=='green' && kind!=='zebra') return;
+  if(kind==='zebra'){
+    SIM.zebraUntil=simNow()+SIM_ZEBRA_MS;   // 再点一次 = 重新计时
+  }else{
+    SIM.zebraUntil=0;                       // 手动切灯立刻取消斑马线覆盖
+    SIM.light=(SIM.light===kind)?null:kind;
+  }
+  SIM.holdUntil=simNow()+1500;              // 防止慢半拍的状态轮询把乐观更新顶回去
+  simRender();
+  if(!CONN.started) return;
+  api('/api/sim?kind='+kind+'&t='+Date.now(),{method:'POST'}).then(r=>{
+    if(r && r.ok===true) simApplyRemote(r, true);
+    else simFail(r);
+  }).catch(()=>simFail(null));
+}
+function simPoll(){
+  if(!CONN.started || SIM.pollBusy || SIM.avail===false) return Promise.resolve();
+  SIM.pollBusy=true;
+  return api('/api/sim?t='+Date.now(),{cache:'no-store'}).then(r=>{
+    if(r && r.ok===true) simApplyRemote(r, false);
+    else if(SIM.avail===null) simFail(r, true);
+  }).catch(()=>{}).then(()=>{ SIM.pollBusy=false; });
+}
+function simTick(){
+  if(SIM.stopUntil && simNow()>=SIM.stopUntil){
+    SIM.stopUntil=0;
+    simRender();
+    return;
+  }
+  const left=simLeft();
+  if(left<=0 && SIM.zebraUntil){
+    SIM.zebraUntil=0;
+    simRender();                            // 5 秒到：撤掉斑马线，恢复红/绿灯
+    return;
+  }
+  const fill=$('#simBarFill');
+  if(fill) fill.style.width=(Math.min(100, left/SIM_ZEBRA_MS*100))+'%';
+}
+function renderSim(s){
+  const st=s&&s.sim;
+  if(st && st.ok===true) simApplyRemote(st, false);
+}
+function simStart(){
+  if(!SIM.tick) SIM.tick=setInterval(simTick, 100);
+  simPoll();
+  if(!SIM.poll) SIM.poll=setInterval(simPoll, 700);
+}
+function simStop(){
+  if(SIM.tick){ clearInterval(SIM.tick); SIM.tick=null; }
+  if(SIM.poll){ clearInterval(SIM.poll); SIM.poll=null; }
+}
+function simFlash(){
+  $$('#simRow .simBtn').forEach(b=>{
+    b.classList.remove('flash');
+    void b.offsetWidth;              // 重启动画：连续按空格也要闪
+    b.classList.add('flash');
+    setTimeout(()=>b.classList.remove('flash'), 700);
+  });
+}
+function simFlashRequest(){
+  if(!CONN.started) return;
+  api('/api/sim?kind=flash&t='+Date.now(),{method:'POST'}).then(r=>{
+    // 本机已经立即反馈过；记下 seq，避免下一次轮询又触发一遍
+    if(r && r.ok===true) SIM.flashSeq=+r.flash_seq||SIM.flashSeq;
+  }).catch(()=>{});
+}
+
+/* ---- 路径点 1-6：默认隐藏，按一下只在摄像头页显示「路径点 N」 ---- */
+function ptShow(on, save){
+  const box=$('#ptBtns'), btn=$('#ptToggle');
+  if(box) box.hidden=!on;
+  if(btn){
+    btn.classList.toggle('on', !!on);
+    btn.setAttribute('aria-expanded', on?'true':'false');
+  }
+  if(save!==false) lsSet(PT_KEY, on?'1':'0');
+}
+function ptShowToggle(){
+  const box=$('#ptBtns');
+  ptShow(!box || box.hidden);
+}
+function ptRender(){
+  const cur=SIM.point;
+  $$('#ptBtns .ptBtn').forEach(b=>{
+    const n=+b.dataset.pt;
+    const on=cur===n;
+    b.classList.toggle('on', on);
+    b.title=on ? `取消路径点 ${n}` : `显示路径点 ${n}`;
+  });
+  const msg=$('#ptMsg');
+  if(msg) msg.textContent=cur ? `路径点 ${cur}（再按取消）` : '';
+  simRender();
+}
+function ptPress(n){
+  if(!CONN.started) return toast('还没连上车', true);
+  SIM.point=(SIM.point===n)?null:n;
+  SIM.holdUntil=simNow()+1500;
+  ptRender();
+  api('/api/sim?kind=point&n='+n+'&t='+Date.now(),{method:'POST'}).then(r=>{
+    if(r && r.ok===true) simApplyRemote(r, true);
+    else toast((r&&r.msg)||'路径点显示失败', true);
+  }).catch(()=>toast('路径点显示失败：车端没响应', true));
+}
+try{ ptShow(lsGet(PT_KEY)==='1', false); }catch(e){}
+
+/* ---- 全屏演示：点屏幕按顺序切模拟识别 ---- */
+function saveShowPts(){
+  const cb=$('#showPts');
+  lsSet(SHOW_PTS_KEY, (cb&&cb.checked)?'1':'0');
+}
+function simShowSteps(){
+  const cb=$('#showPts');
+  const withPts=!cb || !!cb.checked;
+  const s=[{kind:'zebra'}];
+  if(withPts) s.push({kind:'point',n:1},{kind:'point',n:2},{kind:'point',n:3});
+  s.push({kind:'red'},{kind:'green'});
+  if(withPts) s.push({kind:'point',n:4},{kind:'point',n:5});
+  else s.push({kind:'blank'});          // 关闭路径点：绿灯后留一个空白
+  s.push({kind:'zebra'});
+  if(withPts) s.push({kind:'point',n:6});
+  return s;
+}
+function simShowStart(){
+  const card=$('#simShowCard'); if(!card) return;
+  card.hidden=false;
+  card.className='simShowCard start';
+  card.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor" stroke="none"/></svg><b>点击屏幕开始</b>';
+  const prog=$('#simShowProg'); if(prog) prog.hidden=true;
+  const cnt=$('#simShowCount'); if(cnt) cnt.textContent='0 / '+SIM_SHOW.steps.length;
+  const hint=$('#simShowHint'); if(hint) hint.textContent='点击屏幕：开始';
+}
+function simShowWaiting(){
+  SIM_SHOW.zebraDeadline=0;
+  SIM_SHOW.zebraLocked=false;
+  const prog=$('#simShowProg'); if(prog) prog.hidden=true;
+  const card=$('#simShowCard'); if(!card) return;
+  card.hidden=false;
+  card.className='simShowCard wait';
+  card.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"/></svg><b>已恢复</b>';
+  const hint=$('#simShowHint');
+  if(hint) hint.textContent=(SIM_SHOW.i>=SIM_SHOW.steps.length-1)?'点击屏幕：结束':'点击屏幕：下一个';
+}
+function simShowFinished(){
+  SIM_SHOW.zebraDeadline=0;
+  SIM_SHOW.zebraLocked=false;
+  const prog=$('#simShowProg'); if(prog) prog.hidden=true;
+  const card=$('#simShowCard'); if(card) card.hidden=true;
+  const cnt=$('#simShowCount'); if(cnt) cnt.textContent='0 / '+SIM_SHOW.steps.length;
+  const hint=$('#simShowHint'); if(hint) hint.textContent='点击屏幕：重新开始';
+  const token=++SIM_SHOW.token;
+  api('/api/sim/stage?kind=clear&t='+Date.now(),{method:'POST'}).then(r=>{
+    if(token!==SIM_SHOW.token) return;
+    if(r && r.ok===true) simApplyRemote(r, true);
+  }).catch(()=>{});
+}
+function simShowBusy(){
+  const hint=$('#simShowHint');
+  if(hint) hint.textContent='礼让行人中 · 请等 5 秒结束';
+  const prog=$('#simShowProg');
+  if(prog){
+    prog.classList.remove('deny');
+    void prog.offsetWidth;
+    prog.classList.add('deny');
+    setTimeout(()=>prog.classList.remove('deny'), 320);
+  }
+}
+function simShowCard(st){
+  const card=$('#simShowCard'); if(!card) return;
+  let cls='', icon='', text='';
+  if(st.kind==='zebra'){ cls='zebra'; icon='i-sim-zebra'; text='礼让行人'; }
+  else if(st.kind==='red'){ cls='red'; icon='i-sim-red'; text='红灯'; }
+  else if(st.kind==='green'){ cls='green'; icon='i-sim-green'; text='绿灯'; }
+  else if(st.kind==='point'){ cls='point'; icon='i-route'; text='路径点 '+st.n; }
+  card.hidden=false;
+  card.className='simShowCard '+cls;
+  card.innerHTML=`<svg viewBox="0 0 32 32" aria-hidden="true"><use href="#${icon}"/></svg><b>${text}</b>`;
+}
+function simShowApply(){
+  const st=SIM_SHOW.steps[SIM_SHOW.i]; if(!st) return;
+  if(st.kind==='blank'){
+    // 空白步：摄像头叠加全部消失，全屏只留点击提示
+    SIM_SHOW.zebraDeadline=0;
+    SIM_SHOW.zebraLocked=false;
+    const card=$('#simShowCard'); if(card) card.hidden=true;
+    const prog=$('#simShowProg'); if(prog) prog.hidden=true;
+    const count=$('#simShowCount');
+    if(count) count.textContent=(SIM_SHOW.i+1)+' / '+SIM_SHOW.steps.length;
+    const hint=$('#simShowHint');
+    if(hint) hint.textContent=(SIM_SHOW.i>=SIM_SHOW.steps.length-1)?'点击屏幕：结束':'点击屏幕：下一个';
+    const token=++SIM_SHOW.token;
+    api('/api/sim/stage?kind=clear&t='+Date.now(),{method:'POST'}).then(r=>{
+      if(token!==SIM_SHOW.token) return;
+      if(r && r.ok===true) simApplyRemote(r, true);
+    }).catch(()=>{});
+    return;
+  }
+  simShowCard(st);
+  SIM_SHOW.zebraDeadline=0;
+  SIM_SHOW.zebraLocked=(st.kind==='zebra');
+  const count=$('#simShowCount');
+  if(count) count.textContent=(SIM_SHOW.i+1)+' / '+SIM_SHOW.steps.length;
+  const prog=$('#simShowProg'), fill=$('#simShowProgFill');
+  if(prog) prog.hidden=(st.kind!=='zebra');
+  if(fill) fill.style.width='100%';
+  const hint=$('#simShowHint');
+  if(hint) hint.textContent=(st.kind==='zebra')
+    ? '礼让行人中 · 5 秒后自动恢复'
+    : ((SIM_SHOW.i>=SIM_SHOW.steps.length-1)?'点击屏幕：结束':'点击屏幕：下一个');
+  const token=++SIM_SHOW.token;
+  const q='kind='+st.kind+(st.n?('&n='+st.n):'');
+  api('/api/sim/stage?'+q+'&t='+Date.now(),{method:'POST'}).then(r=>{
+    if(token!==SIM_SHOW.token) return;      // 已经点到下一步，旧响应不要回滚画面
+    if(r && r.ok===true){
+      simApplyRemote(r, true);
+      if(st.kind==='zebra'){
+        const left=Math.max(0,+r.zebra_left||0);
+        SIM_SHOW.zebraDeadline=simNow()+left*1000;
+        SIM_SHOW.zebraLocked=left>0;
+        if(left<=0) simShowWaiting();
+      }
+    }else{
+      SIM_SHOW.zebraLocked=false;
+      toast((r&&r.msg)||'全屏演示切换失败', true);
+    }
+  }).catch(()=>{
+    SIM_SHOW.zebraLocked=false;
+    if(token===SIM_SHOW.token) toast('全屏演示切换失败：车端没响应', true);
+  });
+}
+function simShowTick(){
+  if(!SIM_SHOW.open || !SIM_SHOW.zebraDeadline) return;
+  const left=SIM_SHOW.zebraDeadline-simNow();
+  const fill=$('#simShowProgFill');
+  if(fill) fill.style.width=Math.max(0,Math.min(100,left/SIM_ZEBRA_MS*100))+'%';
+  if(left<=0) simShowWaiting();
+}
+function simShowOpen(){
+  if(SIM_SHOW.open) return;
+  if(!CONN.started) return toast('还没连上车', true);
+  SIM_SHOW.steps=simShowSteps();
+  SIM_SHOW.i=-1;
+  SIM_SHOW.open=true;
+  SIM_SHOW.zebraDeadline=0;
+  SIM_SHOW.zebraLocked=false;
+  SIM_SHOW.token++;
+  simShowStart();
+  if(!SIM_SHOW.tick) SIM_SHOW.tick=setInterval(simShowTick, 50);
+  const el=$('#simShow');
+  if(el) el.hidden=false;
+  // 进入时先清掉原有模拟状态，等第一次点击才显示礼让行人
+  const token=SIM_SHOW.token;
+  api('/api/sim/stage?kind=clear&t='+Date.now(),{method:'POST'}).then(r=>{
+    if(SIM_SHOW.open && token===SIM_SHOW.token && r && r.ok===true) simApplyRemote(r, true);
+  }).catch(()=>{});
+  const req=el && (el.requestFullscreen || el.webkitRequestFullscreen);
+  if(req){
+    try{
+      const p=req.call(el);
+      if(p && p.catch) p.catch(()=>{});     // iOS 不支持元素全屏：CSS 全屏兜底
+    }catch(e){}
+  }
+}
+function simShowNext(e){
+  if(!SIM_SHOW.open) return;
+  if(e && e.target && e.target.closest && e.target.closest('.simShowX')) return;
+  if(SIM_SHOW.i>=0){
+    const st=SIM_SHOW.steps[SIM_SHOW.i];
+    if(st && st.kind==='zebra' && SIM_SHOW.zebraLocked){
+      // 礼让行人 5 秒没走完：不允许直接跳下一步
+      if(!SIM_SHOW.zebraDeadline || simNow()<SIM_SHOW.zebraDeadline){
+        simShowBusy();
+        return;
+      }
+      // 刚好到点：先显示“已恢复”，下一次点击再走
+      simShowWaiting();
+      return;
+    }
+  }
+  if(SIM_SHOW.i<0){
+    SIM_SHOW.i=0;
+    simShowApply();
+    return;
+  }
+  if(SIM_SHOW.i>=SIM_SHOW.steps.length){
+    // 上一次已经把最后一步“消失”了：这一下才从头开始
+    SIM_SHOW.i=0;
+    simShowApply();
+    return;
+  }
+  if(SIM_SHOW.i>=SIM_SHOW.steps.length-1){
+    SIM_SHOW.i=SIM_SHOW.steps.length;   // 最后一步按完：先消失，不立刻重开
+    simShowFinished();
+    return;
+  }
+  SIM_SHOW.i++;
+  simShowApply();
+}
+function simShowClose(clear, exitFs){
+  if(!SIM_SHOW.open) return;
+  SIM_SHOW.open=false;
+  SIM_SHOW.token++;
+  SIM_SHOW.zebraDeadline=0;
+  SIM_SHOW.zebraLocked=false;
+  if(SIM_SHOW.tick){ clearInterval(SIM_SHOW.tick); SIM_SHOW.tick=null; }
+  const prog=$('#simShowProg'); if(prog) prog.hidden=true;
+  const el=$('#simShow');
+  if(el) el.hidden=true;
+  const fsEl=document.fullscreenElement || document.webkitFullscreenElement;
+  if(exitFs!==false && fsEl){
+    const exit=document.exitFullscreen || document.webkitExitFullscreen;
+    if(exit){
+      try{
+        const p=exit.call(document);
+        if(p && p.catch) p.catch(()=>{});
+      }catch(e){}
+    }
+  }
+  if(clear!==false){
+    api('/api/sim/stage?kind=clear&t='+Date.now(),{method:'POST'}).then(r=>{
+      if(r && r.ok===true) simApplyRemote(r, true);
+    }).catch(()=>{});
+  }
+}
+window.addEventListener('keydown',e=>{
+  if(!SIM_SHOW.open) return;
+  if(e.key==='Escape'){ e.preventDefault(); simShowClose(); }
+});
+function simShowFsChange(){
+  const fsEl=document.fullscreenElement || document.webkitFullscreenElement;
+  if(!fsEl && SIM_SHOW.open) simShowClose(true, false);
+}
+document.addEventListener('fullscreenchange',simShowFsChange);
+document.addEventListener('webkitfullscreenchange',simShowFsChange);
+try{
+  if(lsGet(SHOW_PTS_KEY)==='0'){
+    const cb=$('#showPts'); if(cb) cb.checked=false;
+  }
+}catch(e){}
+
 /* ---- 地图 ---- */
 function mapUrl(){
   const q=['laser='+($('#kLaser').checked?1:0),'plan='+($('#kPlan').checked?1:0),
@@ -5385,12 +6123,27 @@ function renderGuard(s){
   const g=(s&&s.guard)||null;
   renderCal(g);
   renderNear(s);
+  syncProtectionLease('guard','#guardLease','#guardLeft');
+  syncProtectionLease('brake','#brakeLease','#brakeLeft');
   const mini=$('#guardMini');
   if(mini){
     if(g&&g.blocked){
       const bk=g.blocked;
       mini.innerHTML=`${si('ban')} <b>前方避障已拦下</b>：${esc(bk.dir||'')}方 ${esc(bk.dist??'?')} m 有障碍，所以没有往前走。`
         +` <button class="btn sm" onclick="document.querySelector('#foldGuard').open=true">看详情</button>`;
+      mini.style.display='flex';
+    }else if(g&&!g.on){
+      const sw=(s&&s.switches&&s.switches.guard)||null;
+      let how='';
+      if(sw&&sw.changed){
+        if(sw.manual) how='（直到手动打开）';
+        else{
+          const l=swLeft(sw);
+          if(l!=null&&l>0) how=`（${fmtLeft(l)} 后自动恢复开）`;
+        }
+      }
+      mini.innerHTML=`${si('warn')} <b>前方避障已关闭${how}</b>：遥控/回放都不会因前方障碍自动停。`
+        +` <button class="btn sm" onclick="document.querySelector('#foldGuard').open=true">改时长 / 打开</button>`;
       mini.style.display='flex';
     }else{
       mini.style.display='none';
@@ -5457,24 +6210,79 @@ function renderGuard(s){
 async function setGuard(){
   const on=$('#guardOn').checked?1:0;
   const dist=$('#guardDist').value.trim(), angle=$('#guardAngle').value.trim();
+  // 只有真的切换开关时才重置时长；只改距离/角度不应该把 5 分钟倒计时重新拉满。
+  const cur=(STATUS&&STATUS.guard)?!!STATUS.guard.on:null;
+  const toggled=(cur===null)||((on===1)!==cur);
   // 空值不要发：状态轮询还没回来时输入框是空的，发空串服务端会当成"参数错误"，
   // 于是"只切换开关"也会失败。
-  let q=`/api/guard?on=${on}&sec=${encodeURIComponent(swLease('guard'))}`;
+  let q=`/api/guard?on=${on}`;
+  if(toggled) q+=`&sec=${encodeURIComponent(swLease('guard'))}`;
   if(dist!=='')  q+=`&dist=${encodeURIComponent(dist)}`;
   if(angle!=='') q+=`&angle=${encodeURIComponent(angle)}`;
   const r=await api(q,{method:'POST'});
   if(!r.ok) toast(r.msg||'设置失败', true);
+  else if(toggled&&!on){
+    const sec=+(($('#guardLease')||{}).value||swLease('guard')||0);
+    toast(sec>0?('前方避障已关：'+swLeaseText(sec)+'后自动恢复（可改成「直到手动」）')
+               :'前方避障已关：直到手动打开');
+  }
   refresh();
 }
 on('#guardOn','change',setGuard);
 on('#guardDist','change',setGuard);
 on('#guardAngle','change',setGuard);
 
+/* 避障/主动刹车关掉后的有效期：和「设置 → 运行开关」同一份状态 */
+function swLeaseText(sec){
+  sec=Math.max(0,Math.round(+sec||0));
+  if(!sec) return '直到手动';
+  if(sec>=3600) return (sec/3600)+' 小时';
+  return Math.round(sec/60)+' 分钟';
+}
+function syncProtectionLease(name,selId,leftId){
+  const it=STATUS&&STATUS.switches&&STATUS.switches[name];
+  const sel=$(selId), left=$(leftId);
+  if(sel&&document.activeElement!==sel){
+    const v=String(Math.round((it&&it.changed&&it.lease!=null)?it.lease:swLease(name)));
+    if(sel.value!==v&&Array.from(sel.options).some(o=>o.value===v)) sel.value=v;
+  }
+  if(left){
+    if(!it) left.textContent='—';
+    else if(!it.changed) left.textContent=it.on?'默认开':'默认关';
+    else if(it.manual) left.textContent='直到手动打开';
+    else{
+      const l=swLeft(it);
+      left.textContent=(l!=null&&l>0)?('剩 '+fmtLeft(l)+' 后自动恢复'):'';
+    }
+  }
+}
+async function setProtectionLease(name,val){
+  const label=(name==='guard')?'前方避障':'主动刹车';
+  try{ localStorage.setItem(SW_LEASE_KEY+name,val); }catch(e){}
+  const it=STATUS&&STATUS.switches&&STATUS.switches[name];
+  if(it&&it.changed){
+    try{
+      const r=await api('/api/switches?name='+encodeURIComponent(name)
+        +'&on='+(it.on?1:0)+'&sec='+encodeURIComponent(val),{method:'POST'});
+      if(!r.ok) toast(r.msg||'时长设置失败',true);
+      else if(it.on) toast(label+'开着；下次关闭按 '+swLeaseText(val));
+      else toast(label+'保持：'+(+val===0?'直到手动打开':swLeaseText(val)+'后自动恢复'));
+    }catch(e){ toast('时长设置失败：'+(e&&e.message),true); }
+    refresh();
+  }else{
+    toast('已记住：'+label+'关闭后'+(+val===0?'一直保持到手动打开':swLeaseText(val)+'自动恢复'));
+  }
+}
+
 /* ---- 主动刹车：避障拦下前进时补一段反向点动 ---- */
 async function setBrake(){
   const b=$('#brakeOn').checked?1:0;
   const p=$('#brakePwm').value.trim(), s=$('#brakeSec').value.trim();
-  let q=`/api/guard?brake=${b}&sec=${encodeURIComponent(swLease('brake'))}`;
+  // 只改力度/时长时不要重置「关闭后」的倒计时
+  const cur=(STATUS&&STATUS.guard)?!!STATUS.guard.brake:null;
+  const toggled=(cur===null)||((b===1)!==cur);
+  let q=`/api/guard?brake=${b}`;
+  if(toggled) q+=`&sec=${encodeURIComponent(swLease('brake'))}`;
   if(p!=='') q+=`&brake_pwm=${encodeURIComponent(p)}`;
   if(s!=='') q+=`&brake_sec=${encodeURIComponent(s)}`;
   const r=await api(q,{method:'POST'});
@@ -5647,11 +6455,21 @@ on('#raceMode','change',async e=>{
 /* ---- 遥控：可组合方向（前进+左转 = 左前弧线） ---- */
 const MOVE={fwd:false,back:false,left:false,right:false};
 let held=null;                        // 兼容旧引用：非空表示正在开车
-function moveCount(){return (MOVE.fwd?1:0)+(MOVE.back?1:0)+(MOVE.left?1:0)+(MOVE.right?1:0);}
+const JOY_START_PWM=44;               // 低于这个 PWM 车可能不动，摇杆一离开死区就补到它
+function moveCount(){return (MOVE.fwd?1:0)+(MOVE.back?1:0)+(MOVE.left?1:0)+(MOVE.right?1:0)
+  +((JOY.active&&(Math.abs(JOY.y)>0.001||Math.abs(JOY.x)>0.001))?1:0);}
 function cmd(){
   const f=+$('#spdFwd').value, b=+$('#spdBack').value;
   const tl=+$('#trnL').value, tr=+$('#trnR').value;
   let lin=1500, ang=90;
+  if(JOY.active){
+    const y=JOY.y, x=JOY.x;
+    if(y>0.001) lin=1500+Math.max(JOY_START_PWM, Math.min(f, Math.round(y*f)));
+    else if(y<-0.001) lin=1500-Math.max(JOY_START_PWM, Math.min(b, Math.round(-y*b)));
+    if(x<-0.001) ang=90-Math.max(1, Math.round(-x*tl));
+    else if(x>0.001) ang=90+Math.max(1, Math.round(x*tr));
+    return {lin,ang};
+  }
   if(MOVE.fwd&&!MOVE.back)lin=1500+f; else if(MOVE.back&&!MOVE.fwd)lin=1500-b;
   if(MOVE.left&&!MOVE.right)ang=90-tl; else if(MOVE.right&&!MOVE.left)ang=90+tr;
   return {lin,ang};
@@ -5659,6 +6477,12 @@ function cmd(){
 const DIRNAME={'fwd-left':'左前','fwd':'前进','fwd-right':'右前','left':'左转','right':'右转',
   'back-left':'左后','back':'后退','back-right':'右后','stop':'停车'};
 function dirKey(){
+  if(JOY.active){
+    const v=JOY.y>0.001?'fwd':(JOY.y<-0.001?'back':'');
+    const h=JOY.x<-0.001?'left':(JOY.x>0.001?'right':'');
+    if(!v&&!h)return 'stop';
+    return v&&h?`${v}-${h}`:(v||h);
+  }
   const v=MOVE.fwd&&!MOVE.back?'fwd':(MOVE.back&&!MOVE.fwd?'back':'');
   const h=MOVE.left&&!MOVE.right?'left':(MOVE.right&&!MOVE.left?'right':'');
   if(!v&&!h)return 'stop';
@@ -5699,6 +6523,7 @@ async function send(force=false){
     return false;
   }finally{
     sendBusy=false;
+    joyReadout();
   }
 }
 function belowGroundSpeed(lin){
@@ -5712,15 +6537,17 @@ function renderDir(){
   if(s){ const {lin,ang}=cmd();
     const low = belowGroundSpeed(lin);
     s.innerHTML=(k==='stop')?'未按方向':`PWM ${lin} · 舵机 ${ang}`+(low?' · '+si('warn')+' 速度太低可能不动':''); }
+  joyReadout();
 }
 function syncPress(){$$('[data-c]').forEach(b=>{const c=b.dataset.c;
   b.classList.toggle('press', c!=='stop'&&!!MOVE[c]);});renderDir();}
 function setDir(c,on){
   if(c==='stop'){ if(on){stopAll();send();} return; }
   if(!(c in MOVE))return;
+  if(on&&JOY.active) joyReset();          // 键盘/方向键接管：摇杆先回中
   MOVE[c]=!!on; held=moveCount()?'drive':null; syncPress(); send();
 }
-function stopAll(){for(const k in MOVE)MOVE[k]=false; held=null;
+function stopAll(){for(const k in MOVE)MOVE[k]=false; held=null; joyReset();
   const m=$('#tpMsg'); if(m)m.textContent='已停车';
   if($('#camTpMsg'))$('#camTpMsg').textContent='已停车'; syncPress();}
 function stopNow(){stopAll();fetch(u('/api/teleop/stop')).catch(()=>{});}
@@ -5731,6 +6558,7 @@ function stopNow(){stopAll();fetch(u('/api/teleop/stop')).catch(()=>{});}
 const sleepMs=ms=>new Promise(r=>setTimeout(r,ms));
 async function centerSteer(){
   MOVE.left=false; MOVE.right=false;
+  if(JOY.active){ JOY.x=0; joyPaint(); }   // 摇杆模式：只回正横轴，油门保持
   const moving=cmd().lin!==1500;          // 前进/后退真正有油门，才叫"继续行驶"
   held=moveCount()?'drive':null;
   syncPress();
@@ -5756,6 +6584,127 @@ async function centerSteer(){
   const m=$('#tpMsg'); if(m)m.textContent=msg;
   if($('#camTpMsg'))$('#camTpMsg').textContent=msg;
   toast(msg, latched);
+}
+
+/* ---- 触屏摇杆：竖推=油门，横推=转向 ----
+   单指操作，只认第一根落在摇杆上的手指；松手/取消/锁屏立即回中停车。
+   输出仍走 /api/teleop（lin=电机 PWM，ang=舵机角度），后端零改动。 */
+const JOY={active:false,x:0,y:0,id:null};
+const JOY_DZ=0.12;          // 中心死区（推过它才动车）
+const JOY_STEER_DZ=0.04;    // 转向死区（归一化后，避免直线抖动）
+let STICK_MODE='dpad';
+const STICK_KEY='rc-stick';
+function joyEnabled(){return STICK_MODE==='joy';}
+function joyReset(){
+  if(JOY.id!=null){
+    try{
+      const b=$('#joyBase');
+      if(b&&b.hasPointerCapture&&b.hasPointerCapture(JOY.id))b.releasePointerCapture(JOY.id);
+    }catch(e){}
+  }
+  JOY.active=false; JOY.x=0; JOY.y=0; JOY.id=null;
+  const k=$('#joyKnob'); if(k)k.classList.remove('drag');
+  const b=$('#joyBase'); if(b)b.classList.remove('on');
+  joyPaint(); joyReadout();
+}
+function joyPaint(){
+  const base=$('#joyBase'), knob=$('#joyKnob');
+  if(!base||!knob)return;
+  const r=Math.max(0,base.clientWidth/2-knob.clientWidth/2-3);
+  knob.style.transform=`translate(calc(-50% + ${(JOY.x*r).toFixed(1)}px),calc(-50% + ${(-JOY.y*r).toFixed(1)}px))`;
+}
+function joyReadout(){
+  const p=$('#joyPwm'); if(!p)return;
+  const {lin,ang}=cmd();
+  const a=$('#joyAng'); if(a)a.textContent=ang;
+  p.textContent=lin;
+  const s=$('#joyState'); if(!s)return;
+  const latched=!!(JOY.active&&LAST_LOCK&&LAST_LOCK.latched);
+  s.textContent=!JOY.active?'中位 · 松手即停'
+    :(latched?'安全锁已触发 · 松手再推':(DIRNAME[dirKey()]||'中位'));
+  s.classList.toggle('warn',latched);
+}
+function joyFromEvent(e){
+  const base=$('#joyBase'); if(!base)return;
+  const r=base.getBoundingClientRect();
+  if(!r.width||!r.height)return;
+  let x=(e.clientX-(r.left+r.width/2))/(r.width/2);
+  let y=((r.top+r.height/2)-e.clientY)/(r.height/2);
+  let m=Math.hypot(x,y);
+  if(m>1){x/=m;y/=m;m=1;}
+  if(m<=JOY_DZ){x=0;y=0;}
+  else{
+    const k=(m-JOY_DZ)/(1-JOY_DZ)/m;
+    x*=k; y*=k;
+  }
+  if(Math.abs(x)<JOY_STEER_DZ)x=0;
+  JOY.x=Math.max(-1,Math.min(1,x));
+  JOY.y=Math.max(-1,Math.min(1,y));
+  joyPaint(); renderDir();
+}
+function joyStart(e){
+  if(!joyEnabled()||JOY.id!=null)return;
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  e.preventDefault();
+  JOY.id=e.pointerId; JOY.active=true;
+  const base=$('#joyBase');
+  try{ if(base&&base.setPointerCapture)base.setPointerCapture(e.pointerId); }catch(err){}
+  if(base)base.classList.add('on');
+  const k=$('#joyKnob'); if(k)k.classList.add('drag');
+  joyFromEvent(e);
+  try{ if(navigator.vibrate)navigator.vibrate(8); }catch(err){}
+  if(moveCount())send();
+}
+function joyMove(e){
+  if(e.pointerId!==JOY.id)return;
+  e.preventDefault();
+  const wasMoving=moveCount();
+  joyFromEvent(e);
+  if(!wasMoving&&moveCount())send();   // 刚离开死区：立刻走，不等 10 Hz 轮询
+}
+function joyEnd(e){
+  if(e.pointerId!==JOY.id)return;
+  const wasMoving=moveCount();
+  joyReset();
+  if(moveCount())send();          // 键盘还按着：继续按键盘走
+  else if(wasMoving)stopNow();    // 摇杆是唯一输入：立即中位 + 服务端停车
+}
+function setStickMode(m){
+  STICK_MODE=(m==='joy')?'joy':'dpad';
+  lsSet(STICK_KEY,STICK_MODE);
+  const joy=STICK_MODE==='joy';
+  if(!joy&&JOY.active){
+    const wasMoving=moveCount();
+    joyReset();
+    if(!moveCount()&&wasMoving)stopNow();
+  }
+  const wrap=$('#joyWrap'); if(wrap)wrap.classList.toggle('on',joy);
+  const dp=$('#dpad'); if(dp)dp.style.display=joy?'none':'';
+  const pr=$('#pulseRow'); if(pr)pr.style.display=joy?'none':'';
+  const db=$('#dirBox'); if(db)db.style.display=joy?'none':'';
+  $$('#stickSeg button').forEach(b=>b.classList.toggle('on',b.dataset.stick===STICK_MODE));
+  const hint=$('#stickHint');
+  if(hint)hint.textContent=joy?'推杆即走 · 松手即停':'点按方向 · 可多指组合';
+  renderDir();
+}
+function stickPreferred(){
+  const saved=lsGet(STICK_KEY);
+  if(saved==='joy'||saved==='dpad')return saved;
+  try{ return (window.matchMedia&&window.matchMedia('(pointer:coarse)').matches)?'joy':'dpad'; }
+  catch(e){ return 'dpad'; }
+}
+function initJoy(){
+  const base=$('#joyBase'); if(!base)return;
+  base.addEventListener('pointerdown',joyStart);
+  base.addEventListener('pointermove',joyMove);
+  base.addEventListener('pointerup',joyEnd);
+  base.addEventListener('pointercancel',joyEnd);
+  window.addEventListener('pointerup',joyEnd);
+  window.addEventListener('pointercancel',joyEnd);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden&&JOY.active)stopNow();
+  });
+  setStickMode(stickPreferred());
 }
 
 /* 方向盘：遥控页 + 摄像头页共用，支持多指组合
@@ -5883,7 +6832,7 @@ function loadPrefs(){
   updLabels(); savePrefs();
   if(id==='trnL'||id==='trnR') pushSteerLimits();
   if(moveCount())send();}));
-loadPrefs(); updLabels(); renderDir(); trimLabel();
+loadPrefs(); updLabels(); renderDir(); trimLabel(); initJoy();
 
 /* 键盘遥控：WASD / 方向键 / 空格停车 / C 回正，可同时按住组合（兼容 macOS/Linux 输入法与 Cmd 防卡键） */
 const KEYMAP={w:'fwd',W:'fwd',ArrowUp:'fwd',s:'back',S:'back',ArrowDown:'back',
@@ -5917,6 +6866,7 @@ window.addEventListener('keydown',e=>{
   // 空格永远是急停：不管在哪个页面，都不能让回放/遥控继续
   if(e.code==='Space'||e.key===' '){
     e.preventDefault(); clearKeys();
+    if(CUR_PAGE==='cam'){ simFlashRequest(); camStopFeedback(); }
     if(REC_UI.run&&REC_UI.run.running){ recStopRun(); }
     else { stopNow(); recAnimStop(); }
     return;

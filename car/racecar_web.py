@@ -95,7 +95,7 @@ except ImportError:      # pragma: no cover - Windows 上跑不到
 # ---------------------------------------------------------------------------
 # 全局配置（main 里填充）
 # ---------------------------------------------------------------------------
-UI_VERSION = 8          # 8=黑匣子/常驻回放；7=运行开关持久化/有效期；6=动作库/草稿时间线；5=地图页建图/存图；4=遥控动作录制/回放；3=/api/sys /api/top
+UI_VERSION = 9          # 9=摄像头模拟识别叠加；8=黑匣子/常驻回放；7=运行开关持久化/有效期；6=动作库/草稿时间线；5=地图页建图/存图；4=遥控动作录制/回放；3=/api/sys /api/top
 
 CONFIG = {
     "workspace": os.path.expanduser("~/racecar"),
@@ -6030,6 +6030,251 @@ RACE = {
     "log": deque(maxlen=300),
 }
 
+# ---------------------------------------------------------------------------
+# 摄像头「模拟识别」：遥控页按一下，所有设备的摄像头页叠加对应 HUD。
+#   纯展示状态，不写 ROS、不碰真实感知；红灯/绿灯手动互斥，斑马线 5 秒自动过期。
+#   kind: red / green / zebra / clear
+# ---------------------------------------------------------------------------
+SIM = {
+    "light": None,          # None | red | green
+    "zebra_until": 0.0,     # 礼让行人到期时间（time.time()）
+    "point": None,          # 1..6：摄像头页叠加「路径点 N」，纯展示
+    "seq": 0,
+    "flash_seq": 0,         # 摄像头页按空格 → 遥控页三按钮闪两下
+    "flash_at": 0.0,
+    "src": None,
+    "lock": threading.Lock(),
+}
+SIM_ZEBRA_SEC = 5.0
+
+
+def sim_stage(kind, n=None, src=None, hold=False):
+    """全屏演示用：把状态设成“只有这一个”，不做 toggle。kind: red/green/zebra/point/clear。"""
+    kind = (kind or "").strip().lower()
+    if kind not in ("red", "green", "zebra", "point", "clear"):
+        return None
+    now = time.time()
+    with SIM["lock"]:
+        SIM["light"] = None
+        SIM["zebra_until"] = 0.0
+        SIM["point"] = None
+        if kind in ("red", "green"):
+            SIM["light"] = kind
+        elif kind == "zebra":
+            # 全屏序列里的斑马线一直保持到下一次点击；普通按钮仍是 5 秒
+            SIM["zebra_until"] = now + (3600.0 if hold else SIM_ZEBRA_SEC)
+        elif kind == "point":
+            try:
+                num = int(n or 0)
+            except (TypeError, ValueError):
+                num = 0
+            if num not in (1, 2, 3, 4, 5, 6):
+                return None
+            SIM["point"] = num
+        SIM["seq"] += 1
+        SIM["src"] = src
+    st = sim_state()
+    print("[sim] stage %s%s -> light=%s point=%s zebra=%s"
+          % (kind, (" %s" % n if kind == "point" else ""),
+             st.get("light"), st.get("point"), st.get("zebra")), flush=True)
+    return st
+
+
+# ---------------------------------------------------------------------------
+# 路径点 1-6：遥控页隐藏按钮，按一下把「当前位置」记到对应槽位。
+#   纯记录，不控车；落在 <workspace>/path_points.json，Web 重启不丢。
+# ---------------------------------------------------------------------------
+PATH_POINTS = {
+    "items": {},
+    "saved_at": 0.0,
+    "path": None,
+    "loaded": False,
+    "lock": threading.Lock(),
+}
+
+
+def _path_points_file():
+    ws = CONFIG.get("workspace") or os.path.expanduser("~/racecar")
+    return os.path.join(ws, "path_points.json")
+
+
+def _path_points_load():
+    path = _path_points_file()
+    with PATH_POINTS["lock"]:
+        if PATH_POINTS["loaded"] and PATH_POINTS["path"] == path:
+            return
+        items = {}
+        saved_at = 0.0
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                doc = json.load(fh)
+            if isinstance(doc, dict):
+                try:
+                    saved_at = float(doc.get("saved_at") or 0.0)
+                except (TypeError, ValueError):
+                    saved_at = 0.0
+                raw = doc.get("points") if isinstance(doc.get("points"), dict) else {}
+                for k, v in raw.items():
+                    k = str(k)
+                    if k not in ("1", "2", "3", "4", "5", "6") or not isinstance(v, dict):
+                        continue
+                    try:
+                        items[k] = {
+                            "x": round(float(v["x"]), 4),
+                            "y": round(float(v["y"]), 4),
+                            "yaw": round(float(v.get("yaw") or 0.0), 5),
+                            "yaw_deg": round(float(v.get("yaw_deg") or 0.0), 2),
+                            "t": float(v.get("t") or 0.0),
+                        }
+                    except (KeyError, TypeError, ValueError):
+                        continue
+        except FileNotFoundError:
+            pass
+        except Exception as exc:  # noqa: BLE001
+            print("[points] 读取 %s 失败：%s" % (path, exc), flush=True)
+        PATH_POINTS["items"] = items
+        PATH_POINTS["saved_at"] = saved_at
+        PATH_POINTS["path"] = path
+        PATH_POINTS["loaded"] = True
+
+
+def _path_points_save_locked():
+    path = _path_points_file()
+    doc = {"version": 1, "saved_at": PATH_POINTS["saved_at"],
+           "points": PATH_POINTS["items"]}
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=False, indent=2, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except OSError as exc:
+        print("[points] 保存 %s 失败：%s" % (path, exc), flush=True)
+
+
+def points_state():
+    _path_points_load()
+    with PATH_POINTS["lock"]:
+        return {"ok": True,
+                "points": {k: dict(v) for k, v in PATH_POINTS["items"].items()},
+                "saved_at": PATH_POINTS["saved_at"]}
+
+
+def current_point_pose(bridge_obj=None):
+    """优先 TF 的 map→base_footprint，其次自带定位的 /tmp/loc_status.json。"""
+    b = bridge_obj if bridge_obj is not None else BRIDGE
+    if b is not None and getattr(b, "available", False):
+        try:
+            p = b.lookup_2d("map", "base_footprint")
+            if p and len(p) >= 3:
+                x, y, yaw = float(p[0]), float(p[1]), float(p[2])
+                if all(math.isfinite(v) for v in (x, y, yaw)):
+                    return x, y, yaw
+        except Exception:  # noqa: BLE001
+            pass
+    ls = read_loc_status()
+    try:
+        if ls.get("x") is not None and not ls.get("stale"):
+            return float(ls["x"]), float(ls["y"]), float(ls.get("yaw") or 0.0)
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def mark_path_point(n, bridge_obj=None):
+    pose = current_point_pose(bridge_obj)
+    if pose is None:
+        return None
+    x, y, yaw = pose
+    _path_points_load()
+    with PATH_POINTS["lock"]:
+        item = {"x": round(x, 4), "y": round(y, 4),
+                "yaw": round(yaw, 5),
+                "yaw_deg": round(math.degrees(yaw), 2),
+                "t": round(time.time(), 1)}
+        PATH_POINTS["items"][str(n)] = item
+        PATH_POINTS["saved_at"] = time.time()
+        _path_points_save_locked()
+        points = {k: dict(v) for k, v in PATH_POINTS["items"].items()}
+    print("[points] 标记 %s -> (%.3f, %.3f, %.1f°)"
+          % (n, x, y, math.degrees(yaw)), flush=True)
+    return {"ok": True, "n": int(n), "point": item, "points": points,
+            "saved_at": PATH_POINTS["saved_at"]}
+
+
+def clear_path_points(n=None):
+    _path_points_load()
+    with PATH_POINTS["lock"]:
+        if n is None:
+            PATH_POINTS["items"].clear()
+        else:
+            PATH_POINTS["items"].pop(str(n), None)
+        PATH_POINTS["saved_at"] = time.time()
+        _path_points_save_locked()
+        points = {k: dict(v) for k, v in PATH_POINTS["items"].items()}
+    return {"ok": True, "points": points, "saved_at": PATH_POINTS["saved_at"]}
+
+
+def sim_state():
+    now = time.time()
+    with SIM["lock"]:
+        left = max(0.0, float(SIM["zebra_until"]) - now)
+        if SIM["zebra_until"] and left <= 0:
+            SIM["zebra_until"] = 0.0
+        return {
+            "ok": True,
+            "light": SIM["light"],
+            "kind": ("zebra" if left > 0 else SIM["light"]),
+            "point": SIM["point"],
+            "zebra": left > 0,
+            "zebra_left": round(left, 2),
+            "zebra_sec": SIM_ZEBRA_SEC,
+            "seq": SIM["seq"],
+            "flash_seq": SIM["flash_seq"],
+            "flash_at": SIM["flash_at"],
+            "flash_age": (round(now - SIM["flash_at"], 2)
+                          if SIM["flash_at"] else None),
+        }
+
+
+def sim_apply(kind, src=None, n=None):
+    """切换模拟识别状态；返回最新状态。未知 kind 返回 None。"""
+    kind = (kind or "").strip().lower()
+    if kind not in ("red", "green", "zebra", "clear", "flash", "point"):
+        return None
+    now = time.time()
+    with SIM["lock"]:
+        if kind in ("red", "green"):
+            # 手动切灯会取消正在倒计时的斑马线，避免两个效果叠在一起
+            SIM["zebra_until"] = 0.0
+            # 同一盏灯再点一次 = 取消；换另一盏 = 直接替换
+            SIM["light"] = None if SIM["light"] == kind else kind
+        elif kind == "zebra":
+            # 临时覆盖红/绿灯，5 秒后自动恢复原来的灯
+            SIM["zebra_until"] = now + SIM_ZEBRA_SEC
+        elif kind == "point":
+            # 纯展示：同一编号再按一次取消，按别的编号直接切换
+            try:
+                num = int(n or 0)
+            except (TypeError, ValueError):
+                num = 0
+            SIM["point"] = None if (num == 0 or SIM["point"] == num) else num
+        elif kind == "flash":
+            # 只发一个“闪一下”事件，不改灯/斑马线状态
+            SIM["flash_seq"] += 1
+            SIM["flash_at"] = now
+        else:
+            SIM["light"] = None
+            SIM["zebra_until"] = 0.0
+            SIM["point"] = None
+        SIM["seq"] += 1
+        SIM["src"] = src
+    st = sim_state()
+    print("[sim] %s -> light=%s point=%s zebra=%s"
+          % (kind, st.get("light"), st.get("point"), st.get("zebra")), flush=True)
+    return st
+
 # 服务端最近一次收到的遥控指令（排查"点了没反应"用：能立刻看出到底有没有发到服务端）
 LAST_TELEOP = {"t": 0.0, "lin": None, "ang": None, "src": None, "kind": None}
 TELEOP_LOG = deque(maxlen=40)      # 最近若干条遥控记录（带时间，方便看序列）
@@ -7640,6 +7885,8 @@ def make_handler(camera, bridge):
                 },
                 "viz": viz_state(),
                 "term": term_state(),
+                "sim": sim_state(),
+                "points": points_state(),
                 "switches": switch_snapshot(),
                 "switches_startup": list(SWITCHES_STARTUP_RESTORED),
             }
@@ -7705,6 +7952,10 @@ def make_handler(camera, bridge):
                 if self._q().get("scope") == "training":
                     return self._json(self._training_state())
                 return self._json(self._status_obj())
+            if path == "/api/sim":
+                return self._json(sim_state())
+            if path == "/api/points":
+                return self._json(points_state())
             if path == "/api/nav/state":
                 return self._json(self._nav_state_obj())
             if path == "/api/switches":
@@ -8130,6 +8381,59 @@ def make_handler(camera, bridge):
 
         def do_POST(self):
             path = self.path.split("?", 1)[0]
+            if path == "/api/sim":
+                # 纯展示状态：不控车，但也不要让随便一个网页跨站改它
+                if not self._origin_ok():
+                    return self._json({"ok": False, "msg": "来源不被信任"}, 403)
+                kind = (self._q().get("kind") or "").strip().lower()
+                n = self._q().get("n")
+                if kind == "point":
+                    try:
+                        pn = int(n or 0)
+                    except ValueError:
+                        pn = -1
+                    if pn not in (0, 1, 2, 3, 4, 5, 6):
+                        return self._json({"ok": False, "msg": "n 只能是 1~6"}, 400)
+                st = sim_apply(kind, src=self.client_address[0], n=n)
+                if st is None:
+                    return self._json({"ok": False, "msg": "kind 只能是 red / green / zebra / clear / flash / point"}, 400)
+                return self._json(st)
+            if path == "/api/sim/stage":
+                if not self._origin_ok():
+                    return self._json({"ok": False, "msg": "来源不被信任"}, 403)
+                q = self._q()
+                kind = (q.get("kind") or "").strip().lower()
+                st = sim_stage(kind, n=q.get("n"), src=self.client_address[0],
+                               hold=(q.get("hold") in ("1", "true", "on")))
+                if st is None:
+                    return self._json({"ok": False, "msg": "stage 参数不对"}, 400)
+                return self._json(st)
+            if path in ("/api/points/mark", "/api/points/clear"):
+                if not self._origin_ok():
+                    return self._json({"ok": False, "msg": "来源不被信任"}, 403)
+                q = self._q()
+                if path == "/api/points/clear":
+                    all_pts = q.get("all") in ("1", "true", "on")
+                    n = None
+                    if not all_pts:
+                        try:
+                            n = int(q.get("n") or 0)
+                        except ValueError:
+                            n = 0
+                        if n not in (1, 2, 3, 4, 5, 6):
+                            return self._json({"ok": False, "msg": "n 只能是 1~6，或传 all=1"}, 400)
+                    return self._json(clear_path_points(n))
+                try:
+                    n = int(q.get("n") or 0)
+                except ValueError:
+                    n = 0
+                if n not in (1, 2, 3, 4, 5, 6):
+                    return self._json({"ok": False, "msg": "n 只能是 1~6"}, 400)
+                st = mark_path_point(n, bridge)
+                if st is None:
+                    return self._json({"ok": False,
+                                       "msg": "没有可用位姿：先启动定位（或 Nav2/地图）"}, 409)
+                return self._json(st)
             # 比赛模式：发车后遥控=人为干预（每次 +100s），服务端直接锁死
             if RACE["mode"] and path in ("/api/teleop", "/api/jog"):
                 return self._json(
