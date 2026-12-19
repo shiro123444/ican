@@ -57,6 +57,9 @@ LOC_WAIT_S = 90.0
 CAR_WAIT_S = 120.0
 M3_TIMEOUT_S = 90.0
 FULL_TIMEOUT_S = 240.0
+# 0.60 指令实测 ~1.2 m/s，刹停要 ~1.9 m；发车前必须留出这段
+BRAKE_MARGIN_M = 2.0
+FULL_START_CLEAR_M = 3.0
 
 # 只同步「循迹」要用的文件；绝不包含 map_localizer.py / scan_match.py（定位正在修）
 FOLLOW_FILES = (
@@ -595,8 +598,38 @@ def print_summary(summary):
         % (fmt(summary.get("s"), 1), fmt(summary.get("total"), 1)))
 
 
+def clearance_gate(car, vcruise, max_travel):
+    """发车前用网页同一套 preflight 看前方净空。
+
+    0.60 指令实测约 1.2 m/s，刹停要 ~1.9 m（2026-10-30 撞车实测），
+    所以目标距离之外必须再留 BRAKE_MARGIN_M。
+    """
+    q = "/api/follow/preflight?vcruise=%.2f" % vcruise
+    if max_travel:
+        q += "&max_travel=%.1f" % max_travel
+    try:
+        p = car.get(q)
+    except RuntimeError as exc:
+        die("发车前预检失败：%s" % exc)
+    info = p.get("preflight") or {}
+    if not p.get("ok"):
+        die("发车前预检不过：%s" % (p.get("msg") or p))
+    front = info.get("front")
+    need = (float(max_travel) + BRAKE_MARGIN_M) if max_travel else FULL_START_CLEAR_M
+    if front is None:
+        die("读不到前方净空（/scan），不发车。")
+    if float(front) < need:
+        die("前方净空 %.2f m < 需要 %.1f m"
+            "（目标 %.1f m + 刹停余量 %.1f m）。\n"
+            "  先把车挪到更长的直道/把挡板移开；0.60 指令实际约 1.2 m/s，"
+            "刹停要 ~1.9 m。"
+            % (float(front), need, float(max_travel or 0), BRAKE_MARGIN_M))
+    log("  ✔ 净空 %.2f m ≥ 需要 %.1f m" % (float(front), need))
+
+
 def phase_run(car, vcruise, max_travel, phase, timeout):
     label = "3 m" if phase == "3m" else "全程"
+    clearance_gate(car, vcruise, max_travel)
     extra = "--vcruise %.2f" % vcruise
     if max_travel:
         extra += " --max-travel %.1f" % max_travel
@@ -701,6 +734,19 @@ def prep_only(car, cfg):
     phase_map(car)
     phase_loc(car)
     phase_manual(car)
+
+    try:
+        p = car.get("/api/follow/preflight?vcruise=0.60&max_travel=1.0")
+        info = p.get("preflight") or {}
+        front = info.get("front")
+        if front is not None:
+            log("")
+            log("  当前前方净空：%.2f m" % float(front))
+            log("  跑 1 m 至少 3.0 m；跑 3 m 至少 5.0 m（0.60 实测 ~1.2 m/s，刹停 ~1.9 m）")
+            if float(front) < 3.0:
+                log("  ⚠ 不够：先在页面把挡板移开/把车挪到更长的直道，不要发车")
+    except RuntimeError:
+        pass
 
     hr("准备完成：去地图页发车")
     log("  打开 http://%s:%d → 地图页 →「跑车（循迹，不用 nav2）」"
