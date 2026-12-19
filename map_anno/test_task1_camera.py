@@ -72,6 +72,26 @@ class CameraTest(unittest.TestCase):
         im[:,200:] = 0
         self.assertEqual(signal(im),'UNKNOWN')
 
+    def test_top_clipped_lamps_resolve_red_and_green_without_false_release(self):
+        def top_fixture(red=False, green=False, cut_px=15):
+            full = np.full((288, 384, 3), 42, np.uint8)
+            for x, bgr, on in ((92, (24, 26, 138), red),
+                               (156, (25, 110, 185), False),
+                               (220, (42, 118, 28), green)):
+                if on:
+                    bgr = (24, 24, 248) if x == 92 else (130, 248, 35)
+                cv2.circle(full, (x, 22), 16, bgr, -1)
+                if on:
+                    cv2.circle(full, (x, 22), 10, (248, 248, 248), -1)
+            out = np.full_like(full, 42)
+            out[:-cut_px] = full[cut_px:]
+            return out
+        for cut in (12, 16, 20):
+            self.assertEqual(signal(top_fixture(red=True, cut_px=cut)), 'RED')
+            self.assertEqual(signal(top_fixture(green=True, cut_px=cut)), 'GREEN')
+            self.assertEqual(signal(top_fixture(red=True, green=True, cut_px=cut)), 'UNKNOWN')
+            self.assertEqual(signal(top_fixture(cut_px=cut)), 'UNKNOWN')
+
     def test_bounded_diagnostics_wait_for_light_approach(self):
         modules={'rclpy':SimpleNamespace(), 'rclpy.node':SimpleNamespace(Node=object),
                  'std_msgs':SimpleNamespace(), 'std_msgs.msg':SimpleNamespace(String=SimpleNamespace)}
@@ -297,6 +317,53 @@ class WalkTest(unittest.TestCase):
             self.assertAlmostEqual(info['shift_m'],delta)
             self.assertTrue(.18 <= info['gap_m'] <= .32)
             self.assertGreater(result[key],.18)
+
+    def test_signal_blocks_pre_trigger_unknown_timeout_and_allows_six_creeps(self):
+        driver = Race(self.plan)
+        driver._started_proj = True
+        driver.index = 2  # signal
+        driver.s = self.plan['events'][2][1] - .45
+        driver.phase = 'COAST'
+        # Simulate stopping short of trigger_x (12.194 < 12.23) with light == UNKNOWN
+        # and verify up to 6 creeps are issued before HOLD, and 10.5 s does NOT release pre-trigger.
+        t = 20.0
+        x_cur = 12.19
+        for k in range(6):
+            for _ in range(4):
+                t += .05
+                cmd = driver.update(Sample(t, x_cur, -.60, 0., 0., 'UNKNOWN'))
+            self.assertEqual(driver.phase, 'CREEP')
+            self.assertEqual(driver.creeps, k + 1)
+            self.assertGreater(cmd.v, 0.)
+            # Step through CREEP -> trim_done -> COAST -> stationary check
+            x_cur += .012
+            while driver.phase == 'CREEP':
+                t += .05
+                driver.update(Sample(t, x_cur, -.60, 0., .05, 'UNKNOWN'))
+            t = max(t, driver.creep_until + .46)
+            driver.update(Sample(t, x_cur, -.60, 0., 0., 'UNKNOWN'))
+        # After 6 creeps still outside box & pre-trigger: enters HOLD, must NOT release at 10.5 s!
+        for _ in range(230):  # +11.5 s (held > 10.5 s)
+            t += .05
+            driver.update(Sample(t, 12.21, -.60, 0., 0., 'UNKNOWN'))
+        self.assertEqual(driver.index, 2)
+        self.assertEqual(driver.phase, 'HOLD')
+        # Conversely, when stopped INSIDE box beyond trigger_x, GREEN releases promptly
+        in_driver = Race(self.plan)
+        in_driver._started_proj = True
+        in_driver.index = 2
+        in_driver.s = self.plan['events'][2][1]
+        in_driver.phase = 'COAST'
+        t2 = 30.0
+        in_driver.update(Sample(t2, 12.62, -.62, 0., 0., 'RED', frame=10))
+        self.assertTrue(in_driver.red)
+        self.assertIsNotNone(in_driver.trigger_time)
+        for f in range(11, 18):
+            t2 += .10
+            in_driver.update(Sample(t2, 12.62, -.62, 0., 0., 'GREEN', frame=f))
+        self.assertEqual(in_driver.index, 3)
+        self.assertEqual(in_driver.stops['signal']['release'], 'green')
+        self.assertTrue(in_driver.stops['signal']['inside'])
 
 
 if __name__=='__main__':

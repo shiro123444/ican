@@ -85,4 +85,46 @@ def signal(frame):
             if green and not red and r_lens and rv<185 and gaps[0]<145 and gv-rv>60:
                 candidates.add('GREEN')
         states.extend(candidates)
-    return states[0] if len(states)==1 else 'UNKNOWN'
+    if len(states) == 1:
+        return states[0]
+    if states:
+        return 'UNKNOWN'
+    return _top_clipped_signal(hsv, amber, w)
+
+
+def _top_clipped_signal(hsv, amber, width):
+    """Fallback when the lamp housing touches the top image border (y == 0)."""
+    states = []
+    for contour in cv2.findContours(amber, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]:
+        area = cv2.contourArea(contour)
+        if area <= 10:
+            continue
+        x, y, d, bh = cv2.boundingRect(contour)
+        if y != 0 or not .05*width <= d <= .19*width or not .25 <= bh/d <= .88 or area < .48*d*bh:
+            continue
+        cx = x + d/2
+        if cx < 2.47*d or cx + 2.47*d >= width:
+            continue
+
+        def patch(k, rad=.45):
+            u = cx + k*d
+            return hsv[:round(.48*d), round(u - rad*d):round(u + rad*d)]
+
+        def metrics(k):
+            hu, sa, va = cv2.split(patch(k))
+            hue = ((hu <= 10) | (hu >= 166)) if k < 0 else ((hu >= 42) & (hu <= 103))
+            support = np.mean(hue & (sa >= 42) & (va > 45))
+            halo = np.mean(hue & (sa >= 42) & (va > 125))
+            bright = np.mean(va > 190)
+            return support, halo, bright, np.median(va)
+
+        red, green = metrics(-2), metrics(2)
+        for state, lit, off, k in (('RED', red, green, 1), ('GREEN', green, red, -1)):
+            if (lit[1] < .065 or lit[2] < .38 or lit[3] < 177
+                    or off[0] < .25 or off[2] > .03 or lit[3] - off[3] < 60):
+                continue
+            if np.median(patch(k, .23)[:, :, 2]) > 130:
+                continue
+            states.append(state)
+    return states[0] if len(states) == 1 else 'UNKNOWN'
+

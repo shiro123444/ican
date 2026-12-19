@@ -124,7 +124,7 @@ def simulate(data, red_s=5.43, dy=0., da=0., gain=1., lag=.10, coast_bias=0., dt
     """
     plan,walls,cell,car = data
     driver = Race(plan)
-    governor = SpeedGovernor()
+    governor = SpeedGovernor(decel_rate=plan.get('gov_decel_rate'))
     pwm_history = []
     pulse_until = -1.
     neutral_since = -1.
