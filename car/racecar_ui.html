@@ -1106,7 +1106,7 @@ html[data-theme="dark"]{
       <div class="sp"></div>
       <button class="btn ghost sm" id="replayBannerPause" onclick="recPause()">暂停</button>
       <button class="btn ghost sm" id="replayBannerResume" onclick="recResume()" style="display:none">继续</button>
-      <button class="btn danger sm" onclick="recStopRun()">停车</button>
+      <button class="btn danger sm" onclick="stopNow(true)">停车</button>
       <button class="btn ghost sm" onclick="go('macro')">动作库</button>
     </div>
 
@@ -1671,7 +1671,7 @@ html[data-theme="dark"]{
           <div class="hint" style="margin:0 0 10px">
             键盘 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键，可同时按住组合；<kbd>空格</kbd> 停车；
             <kbd>C</kbd> 只回正前轮（保持油门，不停车）。
-            手机默认<b>摇杆</b>：竖推油门、横推转向，推到底 = 当前滑条上限；松手立即回正停车。
+            手机默认<b>摇杆</b>：竖推油门、横推转向，回中或松手停车。起步用前进 53、后退 105，指令不超过速度滑条。
           </div>
           <div class="stickSegRow">
             <div class="seg" id="stickSeg">
@@ -2695,6 +2695,7 @@ function go(t){
   if(t==='perc'){ CAM_SUB='perc'; t='cam'; }
   if(t==='stat') t='set';
   if(!TITLES[t]) t='dash';
+  if(t!==CUR_PAGE) cancelDriveInput();
   CUR_PAGE=t;
   $$('#nav button,#bnav button').forEach(b=>{
     let on=(b.dataset.t===t);
@@ -2714,13 +2715,9 @@ function go(t){
   if(t==='set') renderSettings(STATUS);
   if(t==='viz') renderViz(STATUS);
   if(t==='term') renderTerm(STATUS);
-  if(!(t==='drive'||(t==='cam'&&CAM_SUB==='live'))){
-    for(const k in kDown)kDown[k]=false;
-    if(moveCount())stopNow();
-  }
   window.scrollTo({top:0});
 }
-function drivingKeysActive(){ return CUR_PAGE==='drive' || (CUR_PAGE==='cam'&&CAM_SUB==='live'); }
+function drivingKeysActive(){ return !SIM_SHOW.open && (CUR_PAGE==='drive' || (CUR_PAGE==='cam'&&CAM_SUB==='live')); }
 function anyModalOpen(){ return !!document.querySelector('.modal.on'); }
 $$('#nav button').forEach(b=>b.onclick=()=>go(b.dataset.t));
 (function(){
@@ -2927,6 +2924,7 @@ async function connectCar(car, opts){
   }
   const info=(res.car)||{};
   const [host]=splitHostPort(car.host, car.port);
+  if(CONN.started)cancelDriveInput();  // 换车前，停车请求仍应发给原来的车
   CONN.base=carHttp({host:host,port:+car.port||8088});
   CONN.mode='local'; CONN.local=true;
   CONN.car=Object.assign({},info,{id:car.id,name:car.name||info.hostname||car.host,host:host,port:+car.port||8088});
@@ -2966,7 +2964,7 @@ function disconnectCar(){
   try{ stopNow(); }catch(e){}
   CONN.started=false;
   if(APP_TIMER){ clearInterval(APP_TIMER); APP_TIMER=null; }
-  stopMap(); stopCamStreams();
+  stopMap(); stopCamStreams(); simStop();
   CONN.online=false; CONN.base=''; CONN.car=null;
   lsSet(ACTIVE_KEY,'__none__');
   $('#connBanner').style.display='none';
@@ -4661,6 +4659,7 @@ function reloadCam(){
   img.onload=()=>{$('#camMsg').textContent=''; if(st){st.className='tag ok';st.textContent='实时';}};
 }
 function setCamSub(sub){
+  if(sub==='perc') cancelDriveInput();
   CAM_SUB=(sub==='perc')?'perc':'live';
   $$('#camSeg button').forEach(b=>b.classList.toggle('on',b.dataset.sub===CAM_SUB));
   const live=$('#camLive'), perc=$('#camPerc');
@@ -5004,6 +5003,7 @@ function simShowTick(){
 function simShowOpen(){
   if(SIM_SHOW.open) return;
   if(!CONN.started) return toast('还没连上车', true);
+  cancelDriveInput();
   SIM_SHOW.steps=simShowSteps();
   SIM_SHOW.i=-1;
   SIM_SHOW.open=true;
@@ -6455,7 +6455,11 @@ on('#raceMode','change',async e=>{
 /* ---- 遥控：可组合方向（前进+左转 = 左前弧线） ---- */
 const MOVE={fwd:false,back:false,left:false,right:false};
 let held=null;                        // 兼容旧引用：非空表示正在开车
-const JOY_START_PWM=44;               // 低于这个 PWM 车可能不动，摇杆一离开死区就补到它
+const GROUND_FWD=53, GROUND_BACK=105;  // 后退 105 对应车端换向辅助档 1395
+function joyThrottle(amount,limit,start){
+  // 旧浏览器可能保留较低速度；不得为了起步突破用户设置的指令上限。
+  return Math.min(limit,Math.max(start,Math.round(amount*limit)));
+}
 function moveCount(){return (MOVE.fwd?1:0)+(MOVE.back?1:0)+(MOVE.left?1:0)+(MOVE.right?1:0)
   +((JOY.active&&(Math.abs(JOY.y)>0.001||Math.abs(JOY.x)>0.001))?1:0);}
 function cmd(){
@@ -6464,8 +6468,8 @@ function cmd(){
   let lin=1500, ang=90;
   if(JOY.active){
     const y=JOY.y, x=JOY.x;
-    if(y>0.001) lin=1500+Math.max(JOY_START_PWM, Math.min(f, Math.round(y*f)));
-    else if(y<-0.001) lin=1500-Math.max(JOY_START_PWM, Math.min(b, Math.round(-y*b)));
+    if(y>0.001) lin=1500+joyThrottle(y,f,GROUND_FWD);
+    else if(y<-0.001) lin=1500-joyThrottle(-y,b,GROUND_BACK);
     if(x<-0.001) ang=90-Math.max(1, Math.round(-x*tl));
     else if(x>0.001) ang=90+Math.max(1, Math.round(x*tr));
     return {lin,ang};
@@ -6490,19 +6494,37 @@ function dirKey(){
 }
 let sendBusy=false;   // 防止请求堆积：堆积会让"松手"迟到，看起来就是"多走一下"
 let LAST_LOCK=null;   // 最近一次遥控响应里的安全锁状态（回正时用来提示"已锁存"）
+let jogUntil=0, lastDrive=null;
+function jogActive(){ return performance.now()<jogUntil; }
+function manualActive(){ return !!(moveCount()||JOY.active||jogActive()); }
+function beginDriveRequest(stop=false){
+  jogUntil=0; // 新的遥控指令或停车都会取消车端点动
+  lastDrive={stop,base:CONN.base};
+  return lastDrive;
+}
+function recheckStop(req){
+  // 旧油门/点动可能比停车更晚抵达车端。仅当最后的操作仍是停车时补发中位。
+  if(lastDrive.stop && req.base===CONN.base && !moveCount() && !recRunActive() && !REC_UI.starting)send();
+}
 async function send(force=false){
   if(moveCount()===0){
+    const req=beginDriveRequest(true);
     sendBusy=false;
+    for(const el of [$('#tpMsg'),$('#camTpMsg')])if(el)el.textContent='已请求停车';
     try{
-      const r=await fetch(u('/api/teleop/stop'),{method:'POST'});
+      const r=await fetch(u('/api/teleop/stop'),{method:'POST',keepalive:true});
       let j={}; try{ j=await r.json(); }catch(e){}
-      if(j&&j.lock)LAST_LOCK=j.lock;
+      if(req===lastDrive&&j&&j.lock)LAST_LOCK=j.lock;
+      if(!r.ok||j.ok===false)throw new Error('HTTP '+r.status);
+      if(!moveCount())joyReadout();
       return r.ok;
     }catch(e){
+      toast('停车请求未确认，请检查车辆和连接',true);
       return false;
     }
   }
   if(sendBusy&&!force) return false;
+  const req=beginDriveRequest();
   sendBusy=true;
   const {lin,ang}=cmd();
   const low = belowGroundSpeed(lin);
@@ -6512,6 +6534,7 @@ async function send(force=false){
   try{
     const r=await fetch(u('/api/teleop?lin='+lin+'&ang='+ang),{method:'POST'});
     let j={}; try{ j=await r.json(); }catch(e){}
+    if(req!==lastDrive)return false;
     if(j&&j.lock)LAST_LOCK=j.lock;
     if(!r.ok){
       toast('遥控被服务端拒绝：'+(j.msg||('HTTP '+r.status)), true);
@@ -6519,15 +6542,15 @@ async function send(force=false){
     }
     return true;
   }catch(e){
-    toast('遥控请求发不出去：'+(e && e.message), true);
+    if(req===lastDrive)toast('遥控请求发不出去：'+(e && e.message), true);
     return false;
   }finally{
-    sendBusy=false;
-    joyReadout();
+    if(req===lastDrive){ sendBusy=false; joyReadout(); }
+    else recheckStop(req);
   }
 }
 function belowGroundSpeed(lin){
-  return (lin>1500 && lin<1553) || (lin<1500 && lin>1400);
+  return (lin>1500 && lin<1500+GROUND_FWD) || (lin<1500 && lin>1500-GROUND_BACK);
 }
 function renderDir(){
   const k=dirKey();
@@ -6542,15 +6565,32 @@ function renderDir(){
 function syncPress(){$$('[data-c]').forEach(b=>{const c=b.dataset.c;
   b.classList.toggle('press', c!=='stop'&&!!MOVE[c]);});renderDir();}
 function setDir(c,on){
-  if(c==='stop'){ if(on){stopAll();send();} return; }
-  if(!(c in MOVE))return;
+  if(c==='stop'){ if(on)stopNow(); return; }
+  if(!(c in MOVE)||(!on&&!MOVE[c]))return;
   if(on&&JOY.active) joyReset();          // 键盘/方向键接管：摇杆先回中
   MOVE[c]=!!on; held=moveCount()?'drive':null; syncPress(); send();
 }
-function stopAll(){for(const k in MOVE)MOVE[k]=false; held=null; joyReset();
-  const m=$('#tpMsg'); if(m)m.textContent='已停车';
-  if($('#camTpMsg'))$('#camTpMsg').textContent='已停车'; syncPress();}
-function stopNow(){stopAll();fetch(u('/api/teleop/stop')).catch(()=>{});}
+function clearDirections(){
+  for(const k in MOVE)MOVE[k]=false;
+  for(const k in POINTER_DIR)delete POINTER_DIR[k];
+  for(const k in PRESS_T0)delete PRESS_T0[k];
+  clearKeys(); held=null;
+}
+function stopNow(stopReplay=false){
+  // 回放状态可能落后于手动接管。先同步清掉输入和 10 Hz 续发，再分别请求停车。
+  clearDirections(); joyReset(); syncPress();
+  send();
+  const ctx=REC_UI.startCtx;
+  if(ctx){
+    if(REC_UI.starting)ctx.cancelled=true;
+    else recCloseStart(); // 同时取消长按启动的定时器
+  }
+  if(stopReplay||recRunActive()||ctx?.cancelled)requestReplayStop();
+}
+function cancelDriveInput(){
+  if(manualActive())stopNow();
+  else clearDirections();
+}
 /* 只回正前轮：清掉左右转向，保留当前前进/后退油门。
    没踩油门时 send() 会走 /api/teleop/stop，下发中位 1500/90。
    注意：如果已经有遥控请求在飞（弱网下很常见），先等它落地再发回正，
@@ -6562,20 +6602,11 @@ async function centerSteer(){
   const moving=cmd().lin!==1500;          // 前进/后退真正有油门，才叫"继续行驶"
   held=moveCount()?'drive':null;
   syncPress();
-  for(let i=0;i<60&&sendBusy;i++) await sleepMs(20);
-  let ok=false;
-  if(moveCount()===0){
-    // 没油门：直接发中位；服务端会顺便清掉安全锁锁存
-    try{
-      const r=await fetch(u('/api/teleop/stop'),{method:'POST'});
-      let j={}; try{ j=await r.json(); }catch(e){}
-      if(j&&j.lock)LAST_LOCK=j.lock;
-      ok=r.ok;
-    }catch(e){ ok=false; }
-  }else{
-    ok=await send(true);
-    if(!ok&&sendBusy){ await sleepMs(40); ok=await send(true); }
-  }
+  const pending=lastDrive;
+  for(let i=0;i<60&&sendBusy&&moving;i++) await sleepMs(20);
+  if(pending!==lastDrive)return;
+  const ok=await send(true);
+  if(moving!==(cmd().lin!==1500))return;
   if(!ok){ toast('回正请求没发出去（检查网络/页面连接）', true); return; }
   const latched=!!(LAST_LOCK&&LAST_LOCK.latched);
   const msg=latched
@@ -6620,9 +6651,10 @@ function joyReadout(){
   p.textContent=lin;
   const s=$('#joyState'); if(!s)return;
   const latched=!!(JOY.active&&LAST_LOCK&&LAST_LOCK.latched);
-  s.textContent=!JOY.active?'中位 · 松手即停'
-    :(latched?'安全锁已触发 · 松手再推':(DIRNAME[dirKey()]||'中位'));
-  s.classList.toggle('warn',latched);
+  const low=belowGroundSpeed(lin);
+  s.textContent=latched?'安全锁已触发 · 松手再推'
+    :low?'低于实测档，可能无法起步':(moveCount()?DIRNAME[dirKey()]:'中位 · 松手即停');
+  s.classList.toggle('warn',latched||low);
 }
 function joyFromEvent(e){
   const base=$('#joyBase'); if(!base)return;
@@ -6632,11 +6664,9 @@ function joyFromEvent(e){
   let y=((r.top+r.height/2)-e.clientY)/(r.height/2);
   let m=Math.hypot(x,y);
   if(m>1){x/=m;y/=m;m=1;}
-  if(m<=JOY_DZ){x=0;y=0;}
-  else{
-    const k=(m-JOY_DZ)/(1-JOY_DZ)/m;
-    x*=k; y*=k;
-  }
+  // 横推时也保留独立的油门死区，防止轻微纵向抖动直接给出起步油门。
+  x=m<=JOY_DZ?0:x*(m-JOY_DZ)/(1-JOY_DZ)/m;
+  y=Math.sign(y)*Math.max(0,Math.abs(y)-JOY_DZ)/(1-JOY_DZ);
   if(Math.abs(x)<JOY_STEER_DZ)x=0;
   JOY.x=Math.max(-1,Math.min(1,x));
   JOY.y=Math.max(-1,Math.min(1,y));
@@ -6646,6 +6676,8 @@ function joyStart(e){
   if(!joyEnabled()||JOY.id!=null)return;
   if(e.pointerType==='mouse'&&e.button!==0)return;
   e.preventDefault();
+  const takeover=manualActive();
+  clearDirections();
   JOY.id=e.pointerId; JOY.active=true;
   const base=$('#joyBase');
   try{ if(base&&base.setPointerCapture)base.setPointerCapture(e.pointerId); }catch(err){}
@@ -6653,31 +6685,29 @@ function joyStart(e){
   const k=$('#joyKnob'); if(k)k.classList.add('drag');
   joyFromEvent(e);
   try{ if(navigator.vibrate)navigator.vibrate(8); }catch(err){}
-  if(moveCount())send();
+  if(takeover)syncPress();
+  if(takeover||moveCount())send();
 }
 function joyMove(e){
   if(e.pointerId!==JOY.id)return;
   e.preventDefault();
-  const wasMoving=moveCount();
+  const wasMoving=moveCount()>0;
+  const hadThrottle=Math.abs(JOY.y)>0.001;
   joyFromEvent(e);
-  if(!wasMoving&&moveCount())send();   // 刚离开死区：立刻走，不等 10 Hz 轮询
+  // 回中后心跳会停止，必须主动发停车；保留指针捕获，允许继续推杆。
+  if(hadThrottle&&Math.abs(JOY.y)<=0.001)send(true);
+  else if(wasMoving!==(moveCount()>0))send();
 }
 function joyEnd(e){
   if(e.pointerId!==JOY.id)return;
-  const wasMoving=moveCount();
-  joyReset();
-  if(moveCount())send();          // 键盘还按着：继续按键盘走
-  else if(wasMoving)stopNow();    // 摇杆是唯一输入：立即中位 + 服务端停车
+  if(moveCount())stopNow();
+  else joyReset();
 }
 function setStickMode(m){
+  if(m!==STICK_MODE)cancelDriveInput();
   STICK_MODE=(m==='joy')?'joy':'dpad';
   lsSet(STICK_KEY,STICK_MODE);
   const joy=STICK_MODE==='joy';
-  if(!joy&&JOY.active){
-    const wasMoving=moveCount();
-    joyReset();
-    if(!moveCount()&&wasMoving)stopNow();
-  }
   const wrap=$('#joyWrap'); if(wrap)wrap.classList.toggle('on',joy);
   const dp=$('#dpad'); if(dp)dp.style.display=joy?'none':'';
   const pr=$('#pulseRow'); if(pr)pr.style.display=joy?'none':'';
@@ -6699,11 +6729,9 @@ function initJoy(){
   base.addEventListener('pointermove',joyMove);
   base.addEventListener('pointerup',joyEnd);
   base.addEventListener('pointercancel',joyEnd);
+  base.addEventListener('lostpointercapture',joyEnd);
   window.addEventListener('pointerup',joyEnd);
   window.addEventListener('pointercancel',joyEnd);
-  document.addEventListener('visibilitychange',()=>{
-    if(document.hidden&&JOY.active)stopNow();
-  });
   setStickMode(stickPreferred());
 }
 
@@ -6741,11 +6769,12 @@ function releasePointer(e){
   if(!c) return;
   delete POINTER_DIR[e.pointerId];
   if(Object.values(POINTER_DIR).includes(c)) return;
-  const held=(performance.now()-(PRESS_T0[c]||0));
+  const started=PRESS_T0[c];
+  const held=performance.now()-started;
   const need=pulseNow();
-  if(held < need){
+  if(e.type!=='pointercancel' && held < need){
     // 轻点：补足到"轻点时长"再松（默认 150ms）
-    setTimeout(()=>{ if(!Object.values(POINTER_DIR).includes(c)) setDir(c,false); }, need-held);
+    setTimeout(()=>{ if(PRESS_T0[c]===started&&!Object.values(POINTER_DIR).includes(c)) setDir(c,false); }, need-held);
   }else{
     // 按住后松手：立刻发停车，不等看门狗
     setDir(c,false);
@@ -6753,7 +6782,6 @@ function releasePointer(e){
 }
 window.addEventListener('pointerup',releasePointer);
 window.addEventListener('pointercancel',releasePointer);
-window.addEventListener('blur',()=>{for(const k in POINTER_DIR)delete POINTER_DIR[k];});
 function updLabels(){
   $('#spdFwdV').textContent=$('#spdFwd').value;
   $('#spdBackV').textContent=$('#spdBack').value;
@@ -6807,9 +6835,9 @@ function savePrefs(){
   lsSet('rc-trnR',$('#trnR').value);
 }
 function useGroundSpeeds(){
-  if(moveCount() || sendBusy){ toast('请先松开方向键再切换速度',true); return; }
-  $('#spdFwd').value=53;
-  $('#spdBack').value=105;
+  if(manualActive() || sendBusy){ toast('请先停车再切换速度',true); return; }
+  $('#spdFwd').value=GROUND_FWD;
+  $('#spdBack').value=GROUND_BACK;
   $('#jogMs').value=1000;
   updLabels(); savePrefs(); saveJogMs();
   toast('已保存前进 53、后退 105 和点动 1 秒');
@@ -6818,10 +6846,10 @@ function loadPrefs(){
   const g=(k,d)=>{const v=lsGet(k);return v===null?d:+v;};
   const legacy=g('rc-trn',26);                 // 旧的单边滑条 → 两边都继承
   const c=v=>Math.max(10,Math.min(36,v));
-  $('#spdFwd').value=Math.min(180,g('rc-spdFwd',53));
+  $('#spdFwd').value=Math.min(180,g('rc-spdFwd',GROUND_FWD));
   // 已保存的用户速度不自动提高，旧浏览器可点“使用实测档”。
   const oldBack=lsGet('rc-spdBack');
-  const defBack=(oldBack!==null && +oldBack>=10)? (+oldBack) : 105;
+  const defBack=(oldBack!==null && +oldBack>=10)? (+oldBack) : GROUND_BACK;
   $('#spdBack').value=Math.min(170,g('rc-spdBack2',defBack));
   $('#trnL').value=c(g('rc-trnL',legacy));
   $('#trnR').value=c(g('rc-trnR',legacy));
@@ -6832,7 +6860,6 @@ function loadPrefs(){
   updLabels(); savePrefs();
   if(id==='trnL'||id==='trnR') pushSteerLimits();
   if(moveCount())send();}));
-loadPrefs(); updLabels(); renderDir(); trimLabel(); initJoy();
 
 /* 键盘遥控：WASD / 方向键 / 空格停车 / C 回正，可同时按住组合（兼容 macOS/Linux 输入法与 Cmd 防卡键） */
 const KEYMAP={w:'fwd',W:'fwd',ArrowUp:'fwd',s:'back',S:'back',ArrowDown:'back',
@@ -6858,17 +6885,19 @@ function isTyping(el){
   return false;
 }
 window.addEventListener('keydown',e=>{
-  if(isTyping(e.target)||anyModalOpen())return;
-  if(e.ctrlKey||e.metaKey||e.altKey){
-    if(e.metaKey&&moveCount()){ clearKeys(); stopNow(); } // macOS Cmd+Tab / Cmd+Space 切走时立即安全停车
+  const space=e.code==='Space'||e.key===' ';
+  const urgent=space&&(manualActive()||recRunActive()||REC_UI.holdTimer||(REC_UI.starting&&REC_UI.startCtx));
+  if(!urgent&&(isTyping(e.target)||anyModalOpen()))return;
+  if(!urgent&&(e.ctrlKey||e.metaKey||e.altKey)){
+    if(e.metaKey)cancelDriveInput(); // macOS Cmd+Tab 切走时立即安全停车
     return;   // 别抢 Ctrl+C / Cmd+C 之类的浏览器快捷键
   }
   // 空格永远是急停：不管在哪个页面，都不能让回放/遥控继续
-  if(e.code==='Space'||e.key===' '){
-    e.preventDefault(); clearKeys();
+  if(space){
+    e.preventDefault();
+    stopNow();
+    recAnimStop();
     if(CUR_PAGE==='cam'){ simFlashRequest(); camStopFeedback(); }
-    if(REC_UI.run&&REC_UI.run.running){ recStopRun(); }
-    else { stopNow(); recAnimStop(); }
     return;
   }
   const c=keyDir(e); if(!c)return;
@@ -6878,7 +6907,7 @@ window.addEventListener('keydown',e=>{
     return;
   }
   const kid=keyId(e);
-  e.preventDefault(); if(kDown[kid])return; kDown[kid]=c;
+  e.preventDefault(); if(e.repeat||kDown[kid])return; kDown[kid]=c;
   if(c==='center'){ centerSteer(); return; }
   setDir(c,true);
 });
@@ -6887,11 +6916,13 @@ window.addEventListener('keyup',e=>{
     clearKeys(); if(moveCount())stopNow(); return;
   }
   const c=keyDir(e); if(!c)return;
+  if(!kDown[keyId(e)])return;
   e.preventDefault(); delete kDown[keyId(e)];
   if(c!=='stop'&&c!=='center'&&!Object.values(kDown).includes(c))setDir(c,false);
 });
-window.addEventListener('blur',()=>{ clearKeys(); if(moveCount())stopNow(); });
-document.addEventListener('visibilitychange',()=>{ if(document.hidden){ clearKeys(); if(moveCount())stopNow(); } });
+window.addEventListener('blur',cancelDriveInput);
+window.addEventListener('pagehide',cancelDriveInput);
+document.addEventListener('visibilitychange',()=>{ if(document.hidden)cancelDriveInput(); });
 /* 遥控页或摄像头页都持续下发，避免组合指令被看门狗回中（0.1s 一次，比看门狗 0.3s 密 3 倍）*/
 setInterval(()=>{
   if(!moveCount())return;
@@ -7254,7 +7285,7 @@ on('#reverseServo','input',()=>{ REVERSE_SERVO_DIRTY=true; });
 async function saveReverseServo(){
   const el=$('#reverseServo');
   if(!el.value || !el.checkValidity()){ toast('请输入 1465 至 1535 的整数',true); return; }
-  if(moveCount() || sendBusy){ toast('请先停车回正',true); return; }
+  if(manualActive() || sendBusy){ toast('请先停车回正',true); return; }
   try{
     const r=await api('/api/return_comp?reverse_servo_pwm='+el.valueAsNumber,{method:'POST'});
     if(!r.ok || r.steer_return?.reverse_servo_pwm!==el.valueAsNumber){
@@ -7462,13 +7493,25 @@ function syncLock(s){
   if(s.max_move_seconds!==undefined)$('#capS').textContent=(+s.max_move_seconds).toFixed(1);
 }
 $('#safety').addEventListener('change',()=>{ setSafety($('#safety').checked); });
-function jog(d){
+async function jog(d){
+  if(manualActive()||sendBusy)return toast('请先停止遥控或等点动结束',true);
   const spd=+(d==='fwd'?$('#spdFwd').value:$('#spdBack').value);
   const ms=jogMsNow();
-  fetch(u(`/api/jog?dir=${d}&ms=${ms}&spd=${spd}`),{method:'POST'});
+  const req=beginDriveRequest();
+  jogUntil=Infinity; // 请求在途时也要响应切页、失焦和空格
   const pwm=1500+(d==='fwd'?spd:-spd);
   $('#tpMsg').textContent=`点动${d==='fwd'?'前进':'后退'} · PWM ${pwm} · ${(ms/1000).toFixed(2)}s`
     +(pwm===1395 && ms>=1000?' · 首次换向另需约 0.4 秒':'');
+  try{
+    const r=await api(`/api/jog?dir=${d}&ms=${ms}&spd=${spd}`,{method:'POST'});
+    if(req!==lastDrive)return recheckStop(req);
+    if(!r.ok)throw new Error(r.msg||'请求未确认');
+    // 从收到确认时保守计时；倒车可能另有 320 ms 中位 + 140/240 ms 换向辅助。
+    jogUntil=performance.now()+ms+(d==='back'?700:0);
+  }catch(e){
+    if(req!==lastDrive)return recheckStop(req);
+    stopNow(); toast('点动失败：'+e.message,true);
+  }
 }
 
 /* ---- 远程动作闸门 + 提醒弹窗 ---- */
@@ -7540,7 +7583,7 @@ const REC_UI={
   from:1, to:1, scale:1, includeGap:false, whole:true,
   dirty:false, listLoaded:false, available:false,
   liveTimer:null, runTimer:null, beatTimer:null, animRaf:0,
-  run:null, lastRun:null, autoRefreshed:false, polling:false,
+  run:null, lastRun:null, autoRefreshed:false, polling:false, stopRequested:false,
   starting:false, stopping:false, saving:false, jitterBusy:false,
   runBusy:false, loadSeq:0,
   history:[], future:[], tx:null, dragFrom:null,
@@ -8909,7 +8952,7 @@ function recTransportHTML(st){
         <div class="sp"></div>
         ${state==='playing'?`<button class="btn ghost sm" onclick="recPause()">暂停</button>`:''}
         ${(state==='paused_user'||state==='paused_obstacle')?`<button class="btn sm" onclick="recResume()">继续</button>`:''}
-        <button class="btn danger sm" onclick="recStopRun()">停止</button>
+        <button class="btn danger sm" onclick="stopNow(true)">停止</button>
       </div>
       <div class="recTbar"><i style="width:${pct}%"></i></div>
       ${reason?`<div class="recTrow"><span class="mut">${esc(reason)}</span></div>`:''}
@@ -9512,7 +9555,9 @@ function recHoldUp(e){
 async function recStartConfirmed(){
   const ctx=REC_UI.startCtx;
   if(!ctx||REC_UI.starting) return;
+  if(manualActive())return toast('请先停止遥控或点动',true);
   recAnimStop();
+  const base=CONN.base;
   REC_UI.starting=true; recUpdateHoldButton();
   const err=$('#recStartErr'); if(err) err.style.display='none';
   let r=null;
@@ -9527,11 +9572,17 @@ async function recStartConfirmed(){
     }
   }catch(e){ r={ok:false,msg:e&&e.message||'请求失败'}; }
   REC_UI.starting=false;
+  if(ctx.cancelled){
+    recCloseStart();
+    if(base===CONN.base)stopNow(true); // 启动请求可能比急停更晚完成，不再续发心跳
+    return;
+  }
   if(!r||!r.ok){
     if(err){ err.textContent=(r&&r.msg)||'启动失败'; err.style.display='block'; }
     recUpdateHoldButton();
     return;
   }
+  REC_UI.stopRequested=false;
   if(ctx.type==='resume'){
     REC_UI.run=Object.assign({},REC_UI.run,r,{running:true,state:r.state||'playing'});
     recCloseStart();
@@ -9582,18 +9633,21 @@ function recResume(){
   if(rem&&rem.allow===false) return toast((CONN.mode==='car'&&isLoopbackHost())?'请用车的局域网 IP 打开，或在设置里允许远程动作':'先在设置→安全允许远程动作再继续',true);
   recOpenResume();
 }
-async function recStopRun(){
+async function requestReplayStop(){
+  REC_UI.stopRequested=true;
   if(REC_UI.beatTimer){ clearInterval(REC_UI.beatTimer); REC_UI.beatTimer=null; }
   let r=null;
-  try{ r=await api('/api/replay/stop',{method:'POST'}); }catch(e){}
+  try{ r=await api('/api/replay/stop',{method:'POST',keepalive:true}); }catch(e){}
   if(r&&r.ok){
     REC_UI.run=r; REC_UI.lastRun=r;
     recRenderAll(); recSchedulePreflight();
-    toast('回放已停止');
+    toast(recRunActive()?'已请求停止回放':'回放已停止');
   }else toast((r&&r.msg)||'停止请求失败',true);
 }
 function recBeatStart(){
   if(REC_UI.beatTimer){ clearInterval(REC_UI.beatTimer); REC_UI.beatTimer=null; }
+  // 急停前发出的状态轮询可能仍返回 playing，不能因此重启续发。
+  if(REC_UI.stopRequested)return;
   const st=REC_UI.run;
   if(!st||!recRunActive()||!(+st.beat_timeout>0)) return;
   const beat=async()=>{
@@ -9632,6 +9686,7 @@ function recPollRun(now){
       REC_UI.runTimer=setTimeout(tick,300);
     }else{
       REC_UI.polling=false;
+      REC_UI.stopRequested=false;
       if(wasActive){
         REC_UI.lastRun=st;
         if(REC_UI.beatTimer){ clearInterval(REC_UI.beatTimer); REC_UI.beatTimer=null; }
@@ -10050,6 +10105,8 @@ window.addEventListener('keydown',e=>{
 
 
 /* ---- 启动 ---- */
+// updLabels 读取 TRIM_DIRTY，须等直行微调等模块的状态都初始化后再运行。
+loadPrefs(); trimLabel(); updLabels(); renderDir(); initJoy();
 boot();
 </script>
 <!-- 通用确认弹层（动作库） -->
