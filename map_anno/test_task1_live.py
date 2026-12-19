@@ -113,16 +113,18 @@ class LiveFinalsWorkflowTests(unittest.TestCase):
     @patch('car_ssh.car_exec')
     @patch('car_ssh.load_car_cfg')
     @patch('task1_live.car_console_request')
-    def test_start_task1_selects_requested_plan_and_starts_base(self, console, load_cfg, car_exec):
+    @patch('task1_live.ensure_car_stack_on_car')
+    def test_start_task1_selects_requested_plan_and_starts_base(self, ensure_stack, console, load_cfg, car_exec):
         from task1_live import start_task1_on_car
         load_cfg.return_value = ({'remote_ws': '/home/test/racecar'}, None)
-        console.return_value = {'ok': True}
+        ensure_stack.return_value = {'ok': True}
         car_exec.return_value = (0, '已启动')
 
         result = start_task1_on_car('fast')
 
         self.assertTrue(result['ok'], result)
-        console.assert_called_once_with('/api/start/car', post=True)
+        ensure_stack.assert_called_once()
+        console.assert_not_called()
         command = car_exec.call_args.args[1]
         self.assertIn('/home/test/racecar/plan_fast.json', command)
         self.assertIn('light_backend:=horizontal', command)
@@ -137,16 +139,28 @@ class LiveFinalsWorkflowTests(unittest.TestCase):
     @patch('task1_live.car_console_request')
     @patch('car_ssh.load_car_cfg')
     @patch('car_ssh.car_exec')
-    def test_start_task1_refuses_invalid_speed_and_base_failure(self, car_exec, load_cfg, console):
+    @patch('task1_live.ensure_car_stack_on_car')
+    def test_start_task1_refuses_invalid_speed_and_base_failure(self, ensure_stack, car_exec, load_cfg, console):
         from task1_live import start_task1_on_car
         self.assertFalse(start_task1_on_car('unsafe')['ok'])
         self.assertFalse(start_task1_on_car('safe', '../field')['ok'])
         load_cfg.return_value = ({'remote_ws': '/home/test/racecar'}, None)
         car_exec.return_value = (0, '')
-        console.return_value = {'ok': False, 'error': '底盘冲突'}
+        ensure_stack.return_value = {'ok': False, 'error': '底盘冲突'}
         result = start_task1_on_car('safe')
         self.assertFalse(result['ok'])
         self.assertIn('底盘冲突', result['error'])
+
+    @patch('car_ssh.car_exec')
+    def test_ensure_car_stack_uses_ros_without_web_console(self, car_exec):
+        from task1_live import ensure_car_stack_on_car
+        car_exec.return_value = (0, '底盘、雷达和 IMU 已运行')
+        result = ensure_car_stack_on_car({}, '/home/test/racecar')
+        self.assertTrue(result['ok'], result)
+        command = car_exec.call_args.args[1]
+        self.assertIn('Run_car.launch.py', command)
+        self.assertIn('[r]acecar_driver_node', command)
+        self.assertNotIn('8088', command)
 
 
 if __name__ == '__main__':

@@ -632,6 +632,45 @@ def car_console_request(path: str, *, post: bool = False):
     return payload
 
 
+def ensure_car_stack_on_car(cfg, ws: str):
+    """Reuse a complete driver/lidar/IMU stack, or start Run_car directly over SSH."""
+    import car_ssh
+    stack_pidfile = f'{ws}/.task1_car_stack.pid'
+    stack_log = f'{ws}/task1_car_stack.log'
+    qws = shlex.quote(ws)
+    qpid = shlex.quote(stack_pidfile)
+    qlog = shlex.quote(stack_log)
+    inner_start = (
+        f'. /opt/ros/humble/setup.bash 2>/dev/null || exit 8; '
+        f'cd {qws} || exit 7; '
+        '. install/setup.bash 2>/dev/null || . install/local_setup.bash 2>/dev/null || exit 9; '
+        'exec ros2 launch racecar Run_car.launch.py'
+    )
+    command = (
+        "driver=$(pgrep -f '[r]acecar_driver_node' | head -1 || true); "
+        "lidar=$(pgrep -f '[l]slidar_driver_node' | head -1 || true); "
+        "imu=$(pgrep -f '[p]ublisher_imu_node' | head -1 || true); "
+        'if [ -n "$driver" ] && [ -n "$lidar" ] && [ -n "$imu" ]; then '
+        'echo "底盘、雷达和 IMU 已运行"; '
+        'elif [ -n "$driver$lidar$imu" ]; then '
+        'echo "底盘节点不完整；为避免重复启动，请先在车端检查 Run_car"; exit 6; '
+        'else '
+        f"nohup bash -c {shlex.quote(inner_start)} "
+        f">{qlog} 2>&1 </dev/null & echo $! > {qpid}; "
+        'ready=0; for i in $(seq 1 20); do '
+        "if pgrep -f '[r]acecar_driver_node' >/dev/null && "
+        "pgrep -f '[l]slidar_driver_node' >/dev/null && "
+        "pgrep -f '[p]ublisher_imu_node' >/dev/null; then ready=1; break; fi; "
+        'sleep 1; done; '
+        f'if [ "$ready" != 1 ]; then tail -n 30 {qlog}; exit 10; fi; '
+        'echo "底盘、雷达和 IMU 已启动"; fi'
+    )
+    rc, output = car_ssh.car_exec(cfg, command, timeout=25)
+    if rc != 0:
+        return {'ok': False, 'error': output.strip() or '底盘与传感器准备失败'}
+    return {'ok': True, 'message': output.strip(), 'log': stack_log}
+
+
 def start_task1_on_car(speed: str, field_name: str = 'field_live'):
     """Start the selected, already-uploaded task plan and its horizontal-light camera node."""
     if speed not in ('safe', 'fast'):
@@ -656,9 +695,9 @@ def start_task1_on_car(speed: str, field_name: str = 'field_live'):
     rc, output = car_ssh.car_exec(cfg, preflight, timeout=10)
     if rc != 0:
         return {'ok': False, 'error': output.strip() or '发车预检失败'}
-    base = car_console_request('/api/start/car', post=True)
+    base = ensure_car_stack_on_car(cfg, ws)
     if not base.get('ok'):
-        return {'ok': False, 'error': '底盘与传感器启动失败：' + base.get('error', base.get('msg', '未知错误'))}
+        return {'ok': False, 'error': '底盘与传感器启动失败：' + base.get('error', '未知错误')}
     logfile = f'{ws}/task1_live.log'
     # Repeat checks immediately before launch to reduce the window for duplicate starts.
     script = (
