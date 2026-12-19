@@ -25,6 +25,8 @@ def load_keyboard(path):
 
     modules = {'rclpy': SimpleNamespace(), 'rclpy.node': SimpleNamespace(Node=Node),
                'geometry_msgs.msg': SimpleNamespace(Twist=twist)}
+    if sys.platform == 'win32':
+        modules.update(termios=SimpleNamespace(), tty=SimpleNamespace())
     spec = importlib.util.spec_from_file_location('keyboard', path)
     keyboard = importlib.util.module_from_spec(spec)
     with patch.dict(sys.modules, modules):

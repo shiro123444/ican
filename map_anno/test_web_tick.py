@@ -80,6 +80,24 @@ def tick(b):
     return b.pub.msgs[-1] if b.pub.msgs else None
 
 
+def test_vehicle_lock_output():
+    b = make_bridge()
+    b.cmd_pub, b.competition_stop = FakePub(), FakePub()
+    b.vehicle = types.SimpleNamespace(mode='idle')
+    for mode in ('saving', 'stopped', 'finished'):
+        b.set_command(1553, 110, jog_sec=.5)
+        b._brake_until = time.monotonic() + .5
+        b.vehicle.mode = mode
+        ok(tick(b) == (1500, 90), mode + ' 遥控回中')
+        ok(not b._brake_until and not b._jog_until, mode + ' 取消残余刹车和点动')
+    for mode in ('preparing', 'ready', 'starting', 'running', 'idle'):
+        b.vehicle.mode = mode
+        tick(b)
+    ok(b.pub.msgs == [(1500, 90)] * 3, '发车期间不应抢占遥控，解锁后不能恢复点动')
+    for pub in (b.cmd_pub, b.competition_stop):
+        ok(pub.msgs == [(0, 0)] * 3, '仅在停车锁定或保存地图时持续发零速')
+
+
 def test_script_publish_and_clamp():
     b = make_bridge()
     tok = b.begin_script()
@@ -394,6 +412,7 @@ def test_reverse_steering_scope():
 
 def main():
     tests = [
+        test_vehicle_lock_output,
         test_script_publish_and_clamp,
         test_manual_safety_cap,
         test_manual_unlock_not_rearmed,

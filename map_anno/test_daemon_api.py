@@ -196,8 +196,8 @@ def make_daemon(port, state, items=None, kind="replay"):
     return srv
 
 
-def call(path, method="GET", body=None):
-    url = "http://127.0.0.1:18090" + path
+def request(base, path, method="GET", body=None):
+    url = base + path
     data = None
     headers = {}
     if body is not None:
@@ -245,8 +245,8 @@ def main():
                 "session": None, "name": "", "note": "", "elapsed": 0.0,
                 "rows": 0, "bytes": 0, "drops": 0, "current": None,
                 "dir": bb_dir, "disk_free_mb": 1000.0}
-    rep = make_daemon(18791, rep_state)
-    bb = make_daemon(18792, bb_state, items=[
+    rep = make_daemon(0, rep_state)
+    bb = make_daemon(0, bb_state, items=[
         {"name": "bb_20260101_000000_t_p01.csv", "base": "bb_20260101_000000_t_p01",
          "size": 123, "time": "2026-01-01 00:00:00", "duration": 1.0,
          "rows": 10, "note": "t", "running": False, "incomplete": False}
@@ -265,18 +265,21 @@ def main():
 
     threading.Thread(target=lidar_heartbeat, daemon=True).start()
     W.REPLAY = W.ReplayProxy(
-        bridge, W.HttpDaemon("replayd", "http://127.0.0.1:18791"), 120.0, 60.0)
+        bridge, W.HttpDaemon("replayd", f"http://127.0.0.1:{rep.server_port}"), 120.0, 60.0)
     W.BLACKBOX = W.BlackboxProxy(
-        W.HttpDaemon("blackboxd", "http://127.0.0.1:18792"), bb_dir)
+        W.HttpDaemon("blackboxd", f"http://127.0.0.1:{bb.server_port}"), bb_dir)
     W.REC = W.TR.TeleopRecorder(max_sec=300)
     W.RACE.update({"mode": False, "running": False})
 
-    srv = ThreadingHTTPServer(("127.0.0.1", 18090), W.make_handler(None, bridge))
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), W.make_handler(None, bridge))
+    base = f'http://127.0.0.1:{srv.server_port}'
+    def call(path, method='GET', body=None):
+        return request(base, path, method, body)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         write_rec(rec_dir, "代理测试")
         time.sleep(0.7)   # 等代理首次轮询
-        with urllib.request.urlopen("http://127.0.0.1:18090/", timeout=10) as resp:
+        with urllib.request.urlopen(base + '/', timeout=10) as resp:
             html = resp.read().decode("utf-8", "replace")
         ok('id="bbCard"' in html and 'id="bbTop"' in html,
            "UI 应包含黑匣子卡片/角标")
@@ -383,7 +386,7 @@ def main():
            "黑匣子列表：%s" % r)
         # 下载是 CSV，不能走 JSON 解析
         req = urllib.request.Request(
-            "http://127.0.0.1:18090/api/blackbox/download?name=" +
+            base + "/api/blackbox/download?name=" +
             urllib.parse.quote("bb_20260101_000000_t_p01.csv"))
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = resp.read()

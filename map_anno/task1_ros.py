@@ -1,6 +1,6 @@
 """ROS 2 Task 1 autonomous race node.
 Direct 100Hz IMU-gyro + vectorized sub-cell distance-field Lidar localization
-(completely replaces broken rf2o_laser_odometry). No emergency-stop interlocks.
+(completely replaces broken rf2o_laser_odometry). Managed runs wait for explicit release.
 
 No ROS imports or side effects when imported in an offline test.
 """
@@ -205,7 +205,7 @@ class FastImuScanLocalizer:
         idx = int(np.argmin(sc))
         return float(FX[idx, 0]), float(FY[idx, 0]), ackermann.wrap(float(FH[idx, 0])), float(sc[idx])
 
-    def on_scan(self, ros_t: float, mono_t: float, angle_min: float, angle_inc: float, ranges, cmd_v: float = 0.0, scan_time=0.):
+    def on_scan(self, ros_t: float, mono_t: float, angle_min: float, angle_inc: float, ranges, cmd_v: float = 0.0, scan_time=0., preparing=False):
         if not self.imu_ready:
             return
         # run-v2 /scan: time_increment=0, header near publish, effective
@@ -238,7 +238,7 @@ class FastImuScanLocalizer:
         self.last_scan_mono_t = mono_t
 
         # Stationary lock: prevent along-corridor drift when parked at crosswalk or red light
-        if cmd_v <= 0.001 and self.v_forward < 0.025 and abs(dyaw) < 0.006 and self.last_score <= .08:
+        if not preparing and cmd_v <= 0.001 and self.v_forward < 0.025 and abs(dyaw) < 0.006 and self.last_score <= .08:
             self.pose_yaw = ackermann.wrap(self.pose_yaw + dyaw)
             self.v_forward = 0.0
             self.scan_pose_hist.append((ros_t, self.pose_x, self.pose_y, self.pose_yaw))
@@ -614,12 +614,60 @@ def stamp(msg):
     return msg.header.stamp.sec+msg.header.stamp.nanosec*1e-9
 
 
+def competition_graph_error(node):
+    """Verify actual DDS endpoints, never assume the installed launch accepted remaps."""
+    def subscribers(topic):
+        return [s.node_name for s in node.get_subscriptions_info_by_topic(topic)]
+
+    def publishers(topic):
+        return sorted(p.node_name for p in node.get_publishers_info_by_topic(topic))
+
+    if any(subscribers(t) != ['racecar_driver'] for t in ('/competition/drive', '/competition/disabled')):
+        return '等待独立底盘接入，检查 competition.launch.py 的话题重映射'
+    if any('racecar_driver' in subscribers(t) for t in ('/teleop_cmd_vel', '/car_cmd_vel')):
+        return '普通底盘仍在运行'
+    if publishers('/competition/disabled') or publishers('/competition/drive') != ['racecar_web', 'task1_race']:
+        return '比赛控制话题异常'
+    for topic in ('/scan', '/IMU_data', '/task1/light_frame'):
+        if node.count_publishers(topic) != 1:
+            return f'{topic} 发布者缺失或重复'
+    return ''
+
+
+def start_pose_ok(loc, start):
+    return (loc.last_score <= .08 and abs(loc.v_forward) < .04 and abs(loc._last_wz) < .10
+            and math.dist((loc.pose_x, loc.pose_y), start[:2]) <= .20
+            and abs(ackermann.wrap(loc.pose_yaw - start[2])) <= math.radians(12))
+
+
+def sensor_error(loc, now, capture, released):
+    if not loc.imu_hist or not 0 <= now - loc.imu_hist[-1][1] <= .3:
+        return '等待有效 IMU 数据'
+    if not loc.initialized or not 0 <= now - loc.last_scan_mono_t <= .5:
+        return '等待有效雷达数据与定位'
+    if not -.05 <= now - capture <= (.75 if released else .3):
+        return '等待有效比赛画面'
+    return ''
+
+
+def start_requested(released, fd=0):
+    """Only a single G on a still-open supervisor pipe authorizes launch."""
+    import os
+    import select
+    if not select.select([fd], [], [], 0)[0]:
+        return False
+    if os.read(fd, 2) != b'G' or released or select.select([fd], [], [], 0)[0]:
+        raise RuntimeError('车端控制服务已断开或取消')
+    return True
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('plan', type=Path)
     cli.add_argument('--field', type=Path, default=Path(__file__).parent/'training/field_20261031_1612.yaml')
     cli.add_argument('--arm', action='store_true', default=True, help='drive /car_cmd_vel (enabled by default)')
     cli.add_argument('--shadow', action='store_true', help='shadow mode without publishing /car_cmd_vel')
+    cli.add_argument('--managed', help='8088 run ID; isolated drive topic and stdin start gate')
     cli.add_argument('--skip-walk-back', action='store_true',
                      help='pass return crosswalk without stopping (when referee confirms outbound-only)')
     cli.add_argument('--walk-out-offset', type=float, default=0.0,
@@ -635,6 +683,8 @@ def main():
     cli.add_argument('--vmax-cap', type=float, default=None,
                      help='cap maximum track speed in m/s (e.g. 0.55 for safe Run 1)')
     args = cli.parse_args()
+    if args.managed and args.shadow:
+        cli.error('managed and shadow are mutually exclusive')
     armed = not args.shadow
     plan = json.loads(args.plan.read_text())
     validate_plan(plan, armed)
@@ -692,7 +742,11 @@ def main():
             self.last_log_t = 0.
             self._logged_lock = False
             self.status = self.create_publisher(String, '/task1/status', 10)
-            self.drive = self.create_publisher(Twist, '/car_cmd_vel', 10) if armed else None
+            self.drive_topic = '/competition/drive' if args.managed else '/car_cmd_vel'
+            self.drive = self.create_publisher(Twist, self.drive_topic, 1 if args.managed else 10) if armed else None
+            self.released = not args.managed
+            self.still_since = self.graph_checked = 0
+            self.graph_error = '等待 ROS'
             self.create_subscription(Imu, '/IMU_data', self.on_imu, qos_profile_sensor_data)
             # Do not replay an old steering sequence after a CPU stall.
             from copy import copy
@@ -704,14 +758,27 @@ def main():
             self.create_timer(.05, self.tick, clock=self.control_clock)
 
         def on_imu(self, msg):
-            self.loc.on_imu(stamp(msg), time.monotonic(), float(msg.angular_velocity.z))
+            age = self.get_clock().now().nanoseconds * 1e-9 - stamp(msg) if args.managed else 0.
+            if not -.1 <= age <= .25:
+                return
+            self.loc.on_imu(stamp(msg), time.monotonic() - max(0., age), float(msg.angular_velocity.z))
 
         def on_scan(self, msg):
             # Exclude executor queueing delay from the acquisition time.
             age = self.get_clock().now().nanoseconds*1e-9 - stamp(msg)
+            if args.managed:
+                if not -.1 <= age <= .5:
+                    return
+                # An empty scan must not renew the last valid pose while parked.
+                ranges = np.asarray(msg.ranges, dtype=np.float32)
+                if (not math.isfinite(msg.angle_min) or not math.isfinite(msg.angle_increment)
+                        or abs(abs(msg.angle_increment)*len(ranges)-2*math.pi) > .10
+                        or np.count_nonzero((ranges >= .16) & (ranges <= 6.5)) < 45):
+                    return
             self.loc.on_scan(stamp(msg), time.monotonic()-max(0., age),
                              float(msg.angle_min), float(msg.angle_increment),
-                             msg.ranges, cmd_v=0. if self.driver.phase == 'COAST' else self.last_cmd.v, scan_time=float(msg.scan_time))
+                             msg.ranges, cmd_v=0. if self.driver.phase == 'COAST' else self.last_cmd.v,
+                             scan_time=float(msg.scan_time), preparing=not self.released)
             if self.loc.initialized and not self._logged_lock:
                 self._logged_lock = True
                 self.get_logger().info(
@@ -744,22 +811,25 @@ def main():
         def broadcast_pose(self, x, y, h):
             now_msg = self.get_clock().now().to_msg()
             sz, cz = math.sin(h * 0.5), math.cos(h * 0.5)
-            # Publish map -> odom (identity) and odom -> base_footprint so TF & blackbox work seamlessly
-            t_mo = TransformStamped()
-            t_mo.header.stamp = now_msg
-            t_mo.header.frame_id = 'map'
-            t_mo.child_frame_id = 'odom'
-            t_mo.transform.rotation.w = 1.0
-
+            # The installed chassis stack already owns odom -> base_footprint.
+            # Keep the race pose in the map frame without competing with RF2O.
             t_ob = TransformStamped()
             t_ob.header.stamp = now_msg
-            t_ob.header.frame_id = 'odom'
-            t_ob.child_frame_id = 'base_footprint'
+            t_ob.header.frame_id = 'map' if args.managed else 'odom'
+            t_ob.child_frame_id = 'competition_base' if args.managed else 'base_footprint'
             t_ob.transform.translation.x = float(x)
             t_ob.transform.translation.y = float(y)
             t_ob.transform.rotation.z = float(sz)
             t_ob.transform.rotation.w = float(cz)
-            self.tf_br.sendTransform([t_mo, t_ob])
+            if args.managed:
+                self.tf_br.sendTransform(t_ob)
+            else:
+                t_mo = TransformStamped()
+                t_mo.header.stamp = now_msg
+                t_mo.header.frame_id = 'map'
+                t_mo.child_frame_id = 'odom'
+                t_mo.transform.rotation.w = 1.0
+                self.tf_br.sendTransform([t_mo, t_ob])
             self.loc_tf_pub.publish(t_ob)
 
         def send(self, cmd):
@@ -769,9 +839,43 @@ def main():
                 msg.linear.x, msg.angular.z = float(cmd.v), float(cmd.steer)
                 self.drive.publish(msg)
 
+        def managed_gate(self, now):
+            # EOF also stops a managed run if the car-side supervisor dies.
+            request = start_requested(self.released)
+            if now - self.graph_checked > .25 or request:
+                self.graph_error = competition_graph_error(self)
+                self.graph_checked = now
+            reason = self.graph_error or sensor_error(self.loc, time.monotonic(), self.capture, self.released)
+            if self.released:
+                if reason:
+                    raise RuntimeError(reason)
+                return True
+            if not reason and not start_pose_ok(self.loc, start_xyh):
+                reason = '检查起点位置、方向和静止状态'
+            if reason:
+                self.still_since = 0
+            else:
+                self.still_since = self.still_since or now
+                if now - self.still_since < 1:
+                    reason = '请保持静止 1 秒'
+            if request:
+                if reason:
+                    raise RuntimeError('发车条件失效：' + reason)
+                self.released = True
+                self.driver = Race(plan)
+                return True
+            self.status.publish(String(data=json.dumps(dict(
+                run_id=args.managed, phase='PREPARE', ready=not reason, reason=reason,
+                camera_seq=self.seq, score=self.loc.last_score if self.loc.initialized else None))))
+            return False
+
         def tick(self):
             now = time.monotonic()
-            if armed and self.count_subscribers('/car_cmd_vel') < 1:
+            if args.managed and not self.managed_gate(now):
+                return
+            if armed and self.count_subscribers(self.drive_topic) < 1:
+                if args.managed:
+                    raise RuntimeError('比赛底盘断开')
                 self.get_logger().info('waiting for racecar_driver on /car_cmd_vel', throttle_duration_sec=1.)
                 return
             if not self.loc.initialized:
@@ -803,6 +907,7 @@ def main():
                     f"sc={self.loc.last_score:.3f} light={light}"
                 )
             self.status.publish(String(data=json.dumps(dict(
+                run_id=args.managed, total=round(self.driver.ss[-1], 3),
                 phase=self.driver.phase, stops=self.driver.stops, s=round(self.driver.s, 3),
                 shadow=not armed, next_event=ev, x=round(x, 3), y=round(y, 3),
                 yaw=round(h, 4), speed=round(v, 3), v_target=round(target, 3), recoveries=self.loc.recoveries,

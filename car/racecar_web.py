@@ -45,6 +45,8 @@ import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from vehicle_manager import VehicleManager
+
 try:
     # 共享雷达/夹紧数学（纯标准库）。replayd.py 也用这一份，避免避障判据分叉。
     import motion_math as MM
@@ -95,7 +97,7 @@ except ImportError:      # pragma: no cover - Windows 上跑不到
 # ---------------------------------------------------------------------------
 # 全局配置（main 里填充）
 # ---------------------------------------------------------------------------
-UI_VERSION = 9          # 9=摄像头模拟识别叠加；8=黑匣子/常驻回放；7=运行开关持久化/有效期；6=动作库/草稿时间线；5=地图页建图/存图；4=遥控动作录制/回放；3=/api/sys /api/top
+UI_VERSION = 10         # 10=正式比赛、控制权和统一停车；9=摄像头模拟识别叠加
 
 CONFIG = {
     "workspace": os.path.expanduser("~/racecar"),
@@ -1091,6 +1093,7 @@ class CameraStream:
         self.enabled = self.cv2 is not None
         self.available = False
         self.cap = None
+        self._opening = False
         self.lock = threading.Lock()
         self.frame = None
         self.sequence = 0
@@ -1136,15 +1139,22 @@ class CameraStream:
 
     def pause(self):
         """让出摄像头（视觉脚本要自己开摄像头时用），等设备真的关掉再返回。"""
-        self.paused = True
-        for _ in range(24):
-            if self.cap is None:
-                break
+        with self.lock:
+            self.paused = True
+        deadline = time.monotonic() + 1.2
+        while True:
+            with self.lock:
+                if not self.paused:
+                    return False
+                if not self._opening and self.cap is None:
+                    return True
+            if time.monotonic() >= deadline:
+                return False
             time.sleep(0.05)
-        return self.cap is None
 
     def resume(self):
-        self.paused = False
+        with self.lock:
+            self.paused = False
         return True
 
     def _run(self):
@@ -1156,13 +1166,25 @@ class CameraStream:
                     try:
                         self.cap.release()
                     except Exception:  # noqa: BLE001
-                        pass
+                        time.sleep(0.1)
+                        continue
                     self.cap = None
                     self.available = False
                 time.sleep(0.3)
                 continue
             if self.cap is None:
-                self.cap = self._open()
+                # pause() must also wait for a USB open already in progress.
+                with self.lock:
+                    if self.paused:
+                        continue
+                    self._opening = True
+                try:
+                    self.cap = self._open()
+                finally:
+                    with self.lock:
+                        self._opening = False
+                if self.paused:
+                    continue
                 if self.cap is None:
                     self.available = False
                     time.sleep(2.0)
@@ -1686,6 +1708,9 @@ class RosBridge:
             self.pub = self.node.create_publisher(Twist, teleop_topic, 10)
             # 导航语义的零速（停车用；linear.x=0 → 底盘 PWM 1500）
             self.cmd_pub = self.node.create_publisher(Twist, "/car_cmd_vel", 10)
+            self.competition_stop = self.node.create_publisher(Twist, '/competition/drive', 1)
+            self.competition_status = (0, {})
+            self.node.create_subscription(String, '/task1/status', self._competition_status, 1)
             # 在地图上点位置/朝向 → /initialpose（自带定位在听；AMCL 已静音）
             self.pose_pub = self.node.create_publisher(
                 PoseWithCovarianceStamped, "/initialpose", 10)
@@ -2501,7 +2526,27 @@ class RosBridge:
                                  if self._last_script_cmd else 0.0),
             }
 
+    def _competition_status(self, msg):
+        try:
+            data = json.loads(msg.data)
+            if isinstance(data, dict) and data.get('run_id'):
+                self.competition_status = (time.monotonic(), data)
+        except (ValueError, TypeError):
+            pass
+
     def _tick(self):
+        vm = getattr(self, 'vehicle', None)
+        if vm and vm.mode in ('stopped', 'finished', 'saving'):
+            # Also cover a restarted supervisor, residual drivers and brake pulses.
+            self.quiet()
+            for publisher in (self.competition_stop, self.cmd_pub):
+                try:
+                    publisher.publish(self.Twist())
+                except Exception as exc:
+                    self.last_error = '停车输出未确认：' + str(exc)
+            return
+        if vm and vm.mode in ('preparing', 'ready', 'starting', 'running'):
+            return
         now = time.monotonic()
         script_timed_out = False
         safety_note = None
@@ -2810,6 +2855,8 @@ class RosBridge:
                         "capped": self._capped})
 
         # 舵机静态中位预览（优先且只在电机=1500、非回放、非刹车时直接发候选角，不叠旧 trim）
+        if vm and vm.mode != 'idle':
+            return
         if (preview_active and not self.script_mode and now >= self._brake_until
                 and abs(lin - 1500.0) <= 1.0):
             m = self.Twist()
@@ -2845,14 +2892,7 @@ class RosBridge:
 
     # ---- 外部接口 ----
     def set_command(self, lin, ang, *, jog_sec=None):
-        # 常驻回放中收到手动指令：先让 replayd 让出 /teleop_cmd_vel。
-        # 正常情况下 HTTP 层已经调过 /takeover；这里是兜底（缓存慢一拍也不会两路抢）。
-        if (REPLAY is not None and getattr(REPLAY, "is_daemon", False)
-                and REPLAY.running()):
-            try:
-                REPLAY.abort("手动接管", takeover=True)
-            except Exception:  # noqa: BLE001
-                pass
+        # VehicleManager verifies takeover before delivering a manual command.
         lin, ang = clamp_teleop(lin, ang)
         neutral = self._is_neutral(lin, ang)
         motor_neutral = abs(float(lin) - 1500.0) <= 1.0
@@ -2923,6 +2963,8 @@ class RosBridge:
         now = time.monotonic()
         with self._lock:
             self._jog_until = 0.0
+            self._brake_until = 0.0
+            self._rev_phase = ''
             self._preview_until = 0.0
             if self._return_comp is not None:
                 self._return_comp.reset()
@@ -3313,6 +3355,7 @@ class RosBridge:
             print("[nav] 目标被拒绝", flush=True)
             return
         with self._nav_lock:
+            cancelled = self.nav_goal['state'] == 'canceling'
             self.nav_goal["state"] = "accepted"
             self.nav_goal["message"] = "Nav2 已接受，等开始行驶"
             self.nav_goal["handle"] = handle
@@ -3320,6 +3363,8 @@ class RosBridge:
             handle.get_result_async().add_done_callback(self._nav_result)
         except Exception as exc:  # noqa: BLE001
             print("[nav] 订阅结果失败：%s" % exc, flush=True)
+        if cancelled:
+            self.cancel_nav_goal('目标接收前已要求停车')
 
     def _nav_feedback(self, fb):
         d = None
@@ -4973,6 +5018,7 @@ class ReplayProxy:
                              timeout=(1.2 if takeover else 6.0))
         except Exception as exc:  # noqa: BLE001
             print("[replay] 接管/中止失败：%s" % exc, flush=True)
+            return False
         with self._lock:
             self._status.update({"running": False, "state": "aborted",
                                  "reason": str(reason)})
@@ -5220,7 +5266,7 @@ class ManagedProcess:
                     cwd=CONFIG["workspace"],
                 )
                 if IS_POSIX:
-                    kwargs["preexec_fn"] = os.setsid
+                    kwargs["start_new_session"] = True
                 self.proc = subprocess.Popen(self.cmd, **kwargs)
             except Exception as exc:  # noqa: BLE001
                 return False, f"启动失败: {exc}"
@@ -6819,13 +6865,13 @@ def race_set_mode(on):
     return on
 
 
-def race_run(task, dry=False):
+def race_run(task, dry=False, vehicle=None):
     seq = RACE_SEQS.get(task)
     if not seq:
         race_log(f"未知任务 {task}")
         RACE["running"] = False
         return
-    RACE.update({"running": True, "task": task, "step": 0, "stop": False,
+    RACE.update({"running": True, "task": task, "step": 0,
                  "started_at": time.time()})
     race_log(f"开始{'（预演，不真的启动）' if dry else ''}：{seq['label']} —— {seq['note']}")
     steps = seq["steps"]
@@ -6844,7 +6890,7 @@ def race_run(task, dry=False):
                 elif proc.running():
                     race_log(f"  {key} 已在运行，跳过")
                 else:
-                    ok, msg = proc.start()
+                    ok, msg = vehicle.launch(proc.start) if vehicle else proc.start()
                     race_log(f"  {key}：{msg}")
             elif kind == "perc_pub":
                 if PERCEPTION is not None:
@@ -7401,13 +7447,27 @@ def spawn_imu_node():
         return False, f"启动失败: {exc}"
 
 
+def release_standalone_imu():
+    """Only release our own repair process. Never wait under the vehicle lock."""
+    proc = SENSOR_PROCS.get('imu')
+    if proc and proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGINT)
+        except ProcessLookupError:
+            return
+        raise ValueError('正在释放控制台单独启动的 IMU，请稍后重试')
+
+
 def sensor_watchdog(bridge, interval=15.0):
     time.sleep(8)
     last_spawn = 0.0
     while True:
         try:
             node = getattr(bridge, "node", None)
-            if node is not None and os.path.exists("/dev/imu"):
+            vm = getattr(bridge, 'vehicle', None)
+            # Every chassis launch owns its IMU. Only repair a running stack.
+            if (node is not None and vm and vm.mode == 'idle' and os.path.exists('/dev/imu')
+                    and proc_running('racecar_driver_node')):
                 if (node.count_publishers("/IMU_data") == 0
                         and not proc_running("publisher_imu_node")
                         and (time.time() - last_spawn) > 30):
@@ -7416,7 +7476,10 @@ def sensor_watchdog(bridge, interval=15.0):
                     time.sleep(10)
                     if (node.count_publishers("/IMU_data") == 0
                             and not proc_running("publisher_imu_node")):
-                        ok, msg = spawn_imu_node()
+                        with vm.lock:
+                            if vm.transition or vm.mode != 'idle' or not proc_running('racecar_driver_node'):
+                                continue
+                            ok, msg = spawn_imu_node()
                         last_spawn = time.time()
                         print(f"[watchdog] /dev/imu 在但 /IMU_data 没有发布者 → {msg}")
                         time.sleep(5)
@@ -7476,7 +7539,12 @@ FALLBACK_HTML = "<!doctype html><meta charset=utf-8><body style='font-family:sys
 
 
 def make_handler(camera, bridge):
+    vehicle = VehicleManager(sys.modules[__name__], camera, bridge)
+    if isinstance(bridge, RosBridge):
+        bridge.vehicle = vehicle
+
     class Handler(BaseHTTPRequestHandler):
+        manager = vehicle
         protocol_version = "HTTP/1.1"
 
         def log_message(self, *args):
@@ -7487,7 +7555,7 @@ def make_handler(camera, bridge):
             # 状态/地图/日志要能读，MJPEG 和 PNG 由 <img> 加载不受影响。
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Drive-Client, X-Drive-Seq")
             self.send_header("Access-Control-Max-Age", "600")
             if self.headers.get("Access-Control-Request-Private-Network") == "true":
                 self.send_header("Access-Control-Allow-Private-Network", "true")
@@ -7550,6 +7618,26 @@ def make_handler(camera, bridge):
                     # 否则会被当成 %E6%8E... 这种字符串存成文件名。
                     out[urllib.parse.unquote(k)] = urllib.parse.unquote(v)
             return out
+
+        def _driver(self):
+            client = self.headers.get('X-Drive-Client', '')
+            suffix = ':' + client if re.fullmatch(r'[a-zA-Z0-9_-]{1,40}', client) else ''
+            return self.client_address[0] + suffix
+
+        def _release_drive(self):
+            seq = self.headers.get('X-Drive-Seq')
+            if not seq and vehicle.mode in ('preparing', 'ready', 'starting', 'running'):
+                vehicle.stop('已收到旧版停车请求；请确认实车停车')
+            else:
+                try:
+                    if not vehicle.release(self._driver(), seq):
+                        return self._json({'ok': True, 'ignored': True})
+                except ValueError as exc:
+                    return self._json({'ok': False, 'msg': str(exc)}, 409)
+            note_teleop(1500.0, 90.0, self.client_address[0], 'stop')
+            if not seq and REPLAY is not None and REPLAY.running():
+                REPLAY.abort('手动停车', takeover=False)
+            return self._json({'ok': True, 'lock': bridge.lock_state() if hasattr(bridge, 'lock_state') else None})
 
         # ---- 浏览器终端 ----
         def _origin_ok(self):
@@ -7836,6 +7924,7 @@ def make_handler(camera, bridge):
             training = self._training_state()
             return {
                 **training,
+                'vehicle': vehicle.snapshot(),
                 "hostname": socket.gethostname(),
                 "version": UI_VERSION,
                 "ip": local_ip(),
@@ -7933,6 +8022,23 @@ def make_handler(camera, bridge):
                 except OSError:
                     return self._send(204, b"", "image/x-icon")
                 return self._send(200, data, "image/x-icon")
+            if path == '/api/vehicle':
+                return self._json(vehicle.snapshot())
+            if path == '/api/vehicle/course':
+                try:
+                    import cv2
+                    version = vehicle.store.versions()['current']
+                    folder, field = vehicle.store.verify(version)
+                    speed = 'fast' if self._q().get('speed') == 'fast' else 'safe'
+                    plan = json.loads((folder / f'plan_{speed}.json').read_text(encoding='utf-8'))
+                    meta = _parse_map_yaml((folder / (field + '.yaml')).read_text(encoding='utf-8'))
+                    img = cv2.imread(str(folder / (field + '.pgm')), cv2.IMREAD_GRAYSCALE)
+                    png = cv2.imencode('.png', img)[1]
+                    return self._json(dict(ok=True, version=version, meta=meta,
+                                           track=[p[1:3] for p in plan['track']],
+                                           png=base64.b64encode(png).decode('ascii')))
+                except Exception as exc:
+                    return self._json({'ok': False, 'msg': str(exc)}, 409)
             if path == "/api/ping":
                 # 轻量握手：本地控制台连接/切换车辆时只问这个，不拉整份 status
                 return self._json({
@@ -8177,16 +8283,7 @@ def make_handler(camera, bridge):
                                    "near": (NEARFIELD.status()
                                             if NEARFIELD is not None else None)})
             if path == "/api/teleop/stop":
-                note_teleop(1500.0, 90.0, self.client_address[0], "stop")
-                if REPLAY is not None:
-                    try:
-                        if REPLAY.running():
-                            REPLAY.abort("手动停车", takeover=False)
-                    except Exception:  # noqa: BLE001
-                        pass
-                if bridge:
-                    bridge.stop_command()
-                return self._json({"ok": True})
+                return self._release_drive()
             if path == "/api/map_meta":
                 return self._json(self._map_meta())
             if path == "/api/maps":
@@ -8381,6 +8478,32 @@ def make_handler(camera, bridge):
 
         def do_POST(self):
             path = self.path.split("?", 1)[0]
+            if path == '/api/teleop/stop':
+                return self._release_drive()
+            q = self._q()
+            try:
+                if path.startswith('/api/vehicle/'):
+                    action = path[len('/api/vehicle/'):]
+                    if action != 'stop' and not self._origin_ok():
+                        return self._json({'ok': False, 'msg': '来源不被信任'}, 403)
+                    if self._gate(action in ('prepare', 'start'), '正式比赛'):
+                        return
+                    if action in ('prepare', 'reset', 'hold_map'):
+                        self._refresh_replay()
+                    extra = vehicle.action(action, q, self._driver())
+                    return self._json({**vehicle.snapshot(), **(extra or {})})
+                if path in ('/api/race/stop', '/api/follow/stop', '/api/nav/cancel', '/api/replay/stop', '/api/brake') and vehicle.mode != 'idle':
+                    vehicle.stop('已请求停车，请确认实车停车')
+                    return self._json(vehicle.snapshot())
+                if path.startswith('/api/stop/') and vehicle.mode == 'stopped':
+                    return self._handle_post(path)
+                with vehicle.request(path, q):
+                    return self._handle_post(path)
+            except (ValueError, RuntimeError, OSError, KeyError) as exc:
+                self.close_connection = True
+                return self._json({'ok': False, 'msg': str(exc)}, 409)
+
+        def _handle_post(self, path):
             if path == "/api/sim":
                 # 纯展示状态：不控车，但也不要让随便一个网页跨站改它
                 if not self._origin_ok():
@@ -8467,8 +8590,11 @@ def make_handler(camera, bridge):
                     return self._json({"ok": False, "msg": "流程正在跑"}, 409)
                 if task not in RACE_SEQS:
                     return self._json({"ok": False, "msg": "未知任务"}, 404)
-                RACE["log"].clear()
-                threading.Thread(target=race_run, args=(task, dry), daemon=True).start()
+                def begin_race():
+                    RACE["log"].clear()
+                    RACE.update(running=True, stop=False)
+                    threading.Thread(target=race_run, args=(task, dry, vehicle), daemon=True).start()
+                vehicle.launch(begin_race)
                 return self._json({"ok": True, "task": task, "dry": dry})
             if path == "/api/race/stop":
                 RACE["stop"] = True
@@ -8504,7 +8630,7 @@ def make_handler(camera, bridge):
                             car.stop()
                             stopped.append("car")
                         time.sleep(1.0)
-                        ok, msg = proc.start()
+                        ok, msg = vehicle.launch(proc.start)
                         return self._json({
                             "ok": ok, "stopped": stopped,
                             "msg": ("nav.sh 已启动，约 40-45 s 后就绪" if ok else msg)})
@@ -8845,7 +8971,7 @@ def make_handler(camera, bridge):
                         raise ValueError(err)
                     if p.get("drop_jitter"):
                         blocks = TR.filter_jitter(blocks)
-                    summary = REPLAY.start(
+                    summary = vehicle.replay_launch(REPLAY.start,
                         blocks, p["from"], p["to"], p["scale"],
                         q.get("on_block", "pause"),
                         q.get("beat", "15" if getattr(REPLAY, "is_daemon", False) else "3"),
@@ -8881,7 +9007,7 @@ def make_handler(camera, bridge):
                     return r
                 if REPLAY is None:
                     return self._json({"ok": False, "msg": TR_ERROR or "回放模块不可用"}, 503)
-                ok, msg = REPLAY.resume()
+                ok, msg = vehicle.replay_launch(REPLAY.resume)
                 return self._json({"ok": ok, "msg": msg, **REPLAY.status(light=True)})
             if path == "/api/replay/beat":
                 if REPLAY is None:
@@ -9168,7 +9294,7 @@ def make_handler(camera, bridge):
                          "msg": "当前中位补偿 %+d µs 已超过 ±111 µs（有效转弯半径缩减），"
                                 "请先完成路线复核或带 confirm_extended=1 确认发车"
                                 % int(sc.get("offset_pwm") or 0)}, 409)
-                ok, msg = bridge.send_nav_goal(x, y, yaw)
+                ok, msg = vehicle.launch(bridge.send_nav_goal, x, y, yaw)
                 print("[nav] 网页目标 (%.2f, %.2f, %.0f°): %s"
                       % (x, y, math.degrees(yaw), msg), flush=True)
                 return self._json({"ok": ok, "msg": msg,
@@ -9206,7 +9332,7 @@ def make_handler(camera, bridge):
                 except OSError:
                     pass
                 FOLLOW.cmd = follow_cmd(q)
-                started, smsg = FOLLOW.start()
+                started, smsg = vehicle.launch(FOLLOW.start)
                 if started:
                     maybe_blackbox_autostart("nav")
                 return self._json({"ok": started, "msg": smsg, "preflight": info,
@@ -9238,6 +9364,8 @@ def make_handler(camera, bridge):
                 if bridge is None or not bridge.available:
                     return self._json({"ok": False, "msg": "ROS 不可用，存不了图"}, 503)
                 pubs = bridge.pub_count("/map")
+                if q.get('hold') and (vehicle.mode != 'saving' or pubs != 1 or not slam_running_keys()):
+                    return self._json({'ok': False, 'msg': '存图锁失效或 /map 发布者异常'}, 409)
                 if pubs < 0:
                     return self._json({"ok": False, "msg": "读不到 /map 状态"}, 503)
                 if pubs == 0:
@@ -9255,6 +9383,8 @@ def make_handler(camera, bridge):
                         {"ok": False, "exists": True,
                          "msg": "已经有一张「%s」了；要覆盖请勾「覆盖同名」" % name}, 409)
                 with _MAP_SAVE_LOCK:
+                    if map_exists(name) and not overwrite:
+                        return self._json({'ok': False, 'msg': '地图重名，请换一个名称'}, 409)
                     res = save_map_as(name)
                 if not res["ok"]:
                     return self._json(
@@ -9268,6 +9398,11 @@ def make_handler(camera, bridge):
                             {**res, "ok": False,
                              "msg": "图存好了，但写当前地图失败：%s" % exc}, 500)
                 live_slam = bool(slam_running_keys())
+                if q.get('hold'):
+                    res['checksums'] = {}
+                    for filename in map_files(name):
+                        with open(filename, 'rb') as saved:
+                            res['checksums'][filename.rsplit('.', 1)[-1]] = hashlib.sha256(saved.read()).hexdigest()
                 msg = "已保存 %s（%.1f KB）" % (name, (res["map"] or {}).get("pgm_bytes", 0) / 1024.0)
                 return self._json({
                     **res,
@@ -9319,7 +9454,7 @@ def make_handler(camera, bridge):
                                     os.path.join(CONFIG["workspace"], "map_static.sh"),
                                     map_files(name)[1]]
                     try:
-                        _ok, s_msg = p_static.start()
+                        _ok, s_msg = vehicle.launch(p_static.start)
                     finally:
                         p_static.cmd = old_cmd
                 else:
@@ -9328,7 +9463,7 @@ def make_handler(camera, bridge):
                     started.append("mapstatic")
                 loc_msg = ""
                 if loc_was:
-                    _ok, loc_msg = (PROCESSES["loc"].start()
+                    _ok, loc_msg = (vehicle.launch(PROCESSES["loc"].start)
                                     if PROCESSES.get("loc") else (False, "没这个动作"))
                     if _ok:
                         started.append("loc")
@@ -9358,15 +9493,18 @@ def make_handler(camera, bridge):
                      "maps": list_saved_maps()})
             if path == "/api/map/slam":
                 q = self._q()
+                if q.get('hold') and vehicle.mode != 'saving':
+                    return self._json({'ok': False, 'msg': '存图锁已失效，请检查地图'}, 409)
                 engine = (q.get("engine") or "gmapping").strip()
                 on = q.get("on", "1") not in ("0", "false", "off")
                 if engine not in SLAM_ACTION_KEYS:
                     return self._json({"ok": False, "msg": "未知建图引擎：%s" % engine}, 400)
                 if not on:
                     stopped, failed = [], []
-                    for key in SLAM_ACTION_KEYS:
+                    for key in vehicle.mapping() + ['explorer', 'explorer_save']:
                         if action_live(key):
                             _ok, _msg = stop_action(key)
+                            proc_snapshot(ttl=0)
                             if action_live(key):
                                 failed.append(key)
                             else:
@@ -9397,13 +9535,14 @@ def make_handler(camera, bridge):
                 for key in ("loc", "mapstatic"):
                     if action_live(key):
                         _ok, _msg = stop_action(key)
+                        proc_snapshot(ttl=0)
                         if action_live(key):
                             return self._json(
                                 {"ok": False,
                                  "msg": "停不掉「%s」（%s）—— 先手动停掉再建图" % (key, _msg)},
                                 409)
                         stopped.append(key)
-                ok, msg = p.start()
+                ok, msg = vehicle.launch(p.start)
                 return self._json({"ok": ok, "msg": msg, "engine": engine,
                                    "stopped": stopped})
             if path.startswith("/api/start/"):
@@ -9460,7 +9599,7 @@ def make_handler(camera, bridge):
                             return self._json({"ok": False,
                                                "msg": "start 要 x,y,yaw（度），例如 1.53,-1.21,-91.7"}, 400)
                     p.cmd = loc_action_cmd(CONFIG["workspace"], start or None)
-                ok, msg = p.start()
+                ok, msg = vehicle.launch(p.start)
                 if ok and key in ("nav", "nav_one", "go", "go_one",
                                   "line_follow", "explorer", "explorer_save"):
                     maybe_blackbox_autostart("nav")
@@ -9496,7 +9635,7 @@ def make_handler(camera, bridge):
                 name = self._q().get("name", "imu")
                 if name != "imu":
                     return self._json({"ok": False, "msg": "未知传感器"}, 404)
-                ok, msg = spawn_imu_node()
+                ok, msg = vehicle.launch(spawn_imu_node)
                 return self._json({"ok": ok, "msg": msg})
             if path == "/api/perception/params":
                 if PERCEPTION is None:
@@ -9592,14 +9731,15 @@ def make_handler(camera, bridge):
                     pwm = float(q["pwm"]) if "pwm" in q else None
                 except ValueError:
                     return self._json({"ok": False, "msg": "参数错误"}, 400)
-                # 人按刹车 = 不想让车继续动：正在回放就立刻交还控制权
-                if REPLAY is not None:
-                    try:
-                        if REPLAY.running():
-                            REPLAY.abort("手动刹车", takeover=False)
-                    except Exception:  # noqa: BLE001
-                        pass
-                return self._json({"ok": True, **bridge.brake_now(sec, pwm)})
+                if ((sec is not None and not 0 <= sec <= 1.5) or
+                        (pwm is not None and not math.isfinite(pwm))):
+                    return self._json({'ok': False, 'msg': '刹车参数无效'}, 400)
+                def brake():
+                    bridge.stop_command()
+                    return bridge.brake_now(sec, pwm)
+                out = vehicle.command(self._driver(), self.headers.get('X-Drive-Seq'),
+                                      sec if sec is not None else getattr(bridge, 'brake_sec', .3), brake)
+                return self._json({'ok': True, **out})
             if path == "/api/drift/clear":
                 if not (bridge and bridge.available):
                     return self._json({"ok": False, "msg": "ROS 不可用"}, 503)
@@ -9742,15 +9882,15 @@ def make_handler(camera, bridge):
                         pwm_v = int(round(1500.0 - d_v * 2000.0 / 180.0))
                     sec_v = (MM._parse_strict_float(q.get("sec", 0.8), "sec")
                              if MM is not None else float(q.get("sec", 0.8)))
-                    out = bridge.start_steer_preview(pwm_v, sec=sec_v)
+                    out = vehicle.command(self._driver(), self.headers.get('X-Drive-Seq'), min(2., sec_v),
+                                          lambda: bridge.start_steer_preview(pwm_v, sec=sec_v), preview=True)
                     return self._json({"ok": True, **out})
                 except ValueError as exc:
                     return self._json({"ok": False, "msg": str(exc)}, 400)
                 except RuntimeError as exc:
                     return self._json({"ok": False, "msg": str(exc)}, 409)
             if path == "/api/steer/preview/stop":
-                if bridge and hasattr(bridge, "stop_steer_preview"):
-                    bridge.stop_steer_preview()
+                vehicle.end_preview(self._driver())
                 return self._json({"ok": True})
             if path == "/api/steer_limits":
                 q = self._q()
@@ -9846,20 +9986,18 @@ def make_handler(camera, bridge):
                     return self._json({"ok": False, "msg": "参数错误"}, 400)
                 ms = max(100, min(2000, ms))
                 lin = 1500.0 + (spd if q.get("dir", "fwd") == "fwd" else -spd)
-                note_teleop(lin, 90.0, self.client_address[0], "jog")
-                if REPLAY is not None:
-                    try:
-                        if REPLAY.running():
-                            REPLAY.abort("手动接管", takeover=True)
-                    except Exception:  # noqa: BLE001
-                        pass
-                if hasattr(bridge, "note_client_ip"):
-                    bridge.note_client_ip(self.client_address[0])
-                if hasattr(bridge, "jog_command"):
-                    bridge.jog_command(lin, 90.0, ms / 1000.0)
-                else:
-                    bridge.set_command(lin, 90.0)
-                    threading.Timer(ms / 1000.0, bridge.stop_command).start()
+                if not math.isfinite(lin):
+                    raise ValueError('点动速度无效')
+                def jog():
+                    note_teleop(lin, 90.0, self.client_address[0], 'jog')
+                    if hasattr(bridge, 'note_client_ip'):
+                        bridge.note_client_ip(self.client_address[0])
+                    if hasattr(bridge, 'jog_command'):
+                        bridge.jog_command(lin, 90.0, ms / 1000.0)
+                    else:
+                        bridge.set_command(lin, 90.0)
+                        threading.Timer(ms / 1000.0, bridge.stop_command).start()
+                vehicle.command(self._driver(), self.headers.get('X-Drive-Seq'), ms / 1000.0, jog)
                 return self._json({"ok": True, "ms": ms, "lin": lin})
             if path == "/api/offsets":
                 q = self._q()
@@ -10067,20 +10205,6 @@ def make_handler(camera, bridge):
                 ok, msg = term_kill_session(name)
                 term_log("结束会话：%s" % msg, self.client_address[0])
                 return self._json({"ok": ok, "msg": msg})
-            if path == "/api/teleop/stop":
-                # POST 也要支持：脚本/curl 常用 POST，之前只有 GET 支持，
-                # 结果安全锁的 latch 清不掉，表现就是"指令发出去了但车不理"
-                note_teleop(1500.0, 90.0, self.client_address[0], "stop")
-                if REPLAY is not None:
-                    try:
-                        if REPLAY.running():
-                            REPLAY.abort("手动停车", takeover=False)
-                    except Exception:  # noqa: BLE001
-                        pass
-                if bridge:
-                    bridge.stop_command()
-                return self._json({"ok": True,
-                                   "lock": (bridge.lock_state() if bridge else None)})
             if path == "/api/teleop":
                 q = self._q()
                 try:
@@ -10095,18 +10219,16 @@ def make_handler(camera, bridge):
                 r = self._gate(moving, "遥控")
                 if r:
                     return r
-                note_teleop(lin, ang, self.client_address[0], "teleop")
                 if bridge and bridge.available:
-                    # 人一动手，回放立刻交出控制权（不回中、不点刹，避免盖掉手动指令）
-                    if REPLAY is not None:
-                        try:
-                            if REPLAY.running():
-                                REPLAY.abort("手动接管", takeover=True)
-                        except Exception:  # noqa: BLE001
-                            pass
-                    if hasattr(bridge, "note_client_ip"):
-                        bridge.note_client_ip(self.client_address[0])
-                    bridge.set_command(lin, ang)
+                    if moving:
+                        def drive():
+                            if hasattr(bridge, 'note_client_ip'):
+                                bridge.note_client_ip(self.client_address[0])
+                            bridge.set_command(lin, ang)
+                        vehicle.command(self._driver(), self.headers.get('X-Drive-Seq'), 0, drive)
+                    else:
+                        return self._release_drive()
+                    note_teleop(lin, ang, self.client_address[0], 'teleop')
                     return self._json({"ok": True,
                                        "lock": bridge.lock_state()})
                 return self._json({"ok": False, "msg": "遥控不可用"}, 503)
@@ -10192,6 +10314,9 @@ def init_runtime_switches(bridge, camera):
 
     def apply_camera(on, item):
         if camera is None:
+            return
+        vm = getattr(bridge, 'vehicle', None)
+        if on and vm and vm.task.alive():
             return
         try:
             if on:
@@ -10616,6 +10741,10 @@ def main():
     except KeyboardInterrupt:
         print("\n正在退出…")
     finally:
+        manager = server.RequestHandlerClass.manager
+        if manager.task.alive():
+            manager.stop('控制服务退出，请检查车辆')
+            manager.task.worker.join(timeout=12)
         if args.kill_on_exit:
             targets = list(PROCESSES.values()) + ([FOLLOW] if FOLLOW else [])
             for p in targets:

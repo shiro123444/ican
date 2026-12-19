@@ -12,14 +12,17 @@ interactive browser tool (`python3 map_anno/task1_live.py --serve`).
 """
 import argparse
 import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 import io
 import json
 import math
 from pathlib import Path
 import shlex
+import sys
+import threading
 import time
 import urllib.parse
+import uuid
 
 import numpy as np
 from scipy.interpolate import CubicSpline
@@ -742,8 +745,13 @@ def stop_task1_on_car():
     return {'ok': rc == 0, 'message': output.strip(), 'error': output.strip() if rc else ''}
 
 
-def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: int = 8098):
-    """Run local interactive 10-minute competition setup web UI."""
+def console_handler(initial_field: Path, out_dir: Path):
+    pc_dir = str(HERE.parent / 'pc')
+    if pc_dir not in sys.path:
+        sys.path.insert(0, pc_dir)
+    import local_console
+    from competition_client import CarClient, checksums
+    lock = threading.RLock()
     state = {
         'raw_field': Path(initial_field),
         'active_field': Path(initial_field),
@@ -754,24 +762,36 @@ def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: 
         'pushed': False,
         'built_landmarks': None,
         'built_skip_walk_back': None,
+        'retry': None,
+        'instance': '',
+        'version': '',
+        'checksums': None,
+        'map_id': uuid.uuid4().hex,
     }
     html_path = HERE / 'task1_live.html'
 
-    class Handler(BaseHTTPRequestHandler):
+    def invalidate():
+        state.update(last_build=None, pushed=False, checksums=None, version='')
+
+    class Handler(local_console.Handler):
         def log_message(self, fmt, *args):
             pass
 
-        def _json(self, payload, status=200):
-            raw = json.dumps(payload, ensure_ascii=False).encode('utf-8')
-            self.send_response(status)
-            self.send_header('Content-Type', 'application/json; charset=utf-8')
-            self.send_header('Content-Length', str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
-
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
-            if parsed.path in ('/', '/index.html'):
+            if parsed.path in ('/api/state', '/api/map.png'):
+                with lock:
+                    try:
+                        return self._get(parsed)
+                    except (ValueError, OSError, IndexError) as exc:
+                        return self._json({'ok': False, 'error': str(exc)}, 400)
+            return self._get(parsed)
+
+        def _get(self, parsed):
+            if parsed.path == '/local/health':
+                return self._json(dict(ok=True, mode='local', version=local_console.VERSION,
+                                       capabilities=['cars', 'probe', 'discover', 'task1']))
+            if parsed.path == '/planner':
                 body = html_path.read_bytes()
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
@@ -782,20 +802,27 @@ def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: 
                 return
             if parsed.path == '/api/state':
                 fy = state['active_field']
+                if not fy.is_file() or not fy.with_suffix('.pgm').is_file():
+                    return self._json({'ok': False, 'error': '请先完成建图或拉取地图'}, 409)
                 w, h, _ = read_pgm(str(fy.with_suffix('.pgm')))
                 res, (ox, oy) = read_map_yaml(str(fy.with_suffix('.yaml')))
                 est_deg = estimate_wall_angle_deg(fy.with_suffix('.pgm'), fy.with_suffix('.yaml'))
                 self._json({
                     'field_yaml': str(fy),
+                    'map_id': state['map_id'],
                     'raw_field': str(state['raw_field']),
                     'map': {'w': w, 'h': h, 'res': res, 'ox': ox, 'oy': oy, 'est_wall_deg': est_deg},
                     'landmarks': state['landmarks'],
                     'skip_walk_back': state['skip_walk_back'],
                     'last_build': state['last_build'],
                     'pushed': state['pushed'],
+                    'version': state['version'],
+                    'instance': state['instance'],
                 })
                 return
             if parsed.path == '/api/map.png':
+                if self._q().get('map_id') != state['map_id']:
+                    return self._json({'ok': False, 'error': '地图已更新，请刷新'}, 409)
                 png = map_png_bytes(state['active_field'].with_suffix('.pgm'))
                 self.send_response(200)
                 self.send_header('Content-Type', 'image/png')
@@ -804,22 +831,82 @@ def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: 
                 self.end_headers()
                 self.wfile.write(png)
                 return
-            self.send_error(404)
+            return super().do_GET()
 
         def do_POST(self):
-            length = int(self.headers.get('Content-Length', '0'))
-            body = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
+            host = self.headers.get('Host', '')
+            if (self.headers.get('Origin', 'http://' + host) != 'http://' + host
+                    or self.headers.get_content_type() != 'application/json'):
+                self.close_connection = True
+                return self._json({'ok': False, 'error': '需要本地控制台 JSON 请求'}, 403)
+            if self.path.startswith('/local/'):
+                return super().do_POST()
+            body = self._body_json()
+            if not isinstance(body, dict) or not lock.acquire(blocking=False):
+                return self._json({'ok': False, 'error': '正在处理另一项操作，请稍后重试'}, 409)
+            try:
+                self._planner(body)
+            except Exception as exc:
+                self._json({'ok': False, 'error': str(exc)}, 400)
+            finally:
+                lock.release()
+
+        def _planner(self, body):
+            instance = body.get('instance', '')
+            if self.path in ('/api/map_action', '/api/pull_map'):
+                car = CarClient(instance)
+                action = body.get('action')
+                name = str(body.get('name', '')).strip()
+                if self.path == '/api/pull_map':
+                    name = str(body.get('remote_name', '')).strip()
+                    res = dict(ok=True, field_yaml=str(car.download(name, state['out_dir'])))
+                elif action in ('save', 'retry'):
+                    retry = None
+                    if action == 'retry':
+                        old = state['retry']
+                        if not old or (instance, name) != old[:2]:
+                            raise ValueError('没有匹配的待下载地图')
+                        retry = old[2]
+                    res = car.finish_map(name, state['out_dir'], retry)
+                    state['retry'] = (instance, res['name'], res.pop('retry')) if res.get('retry') else None
+                    res['retry'] = bool(state['retry'])
+                else:
+                    raise ValueError('建图启停请使用车端接口')
+                if res.get('field_yaml'):
+                    invalidate()
+                    field = Path(res['field_yaml'])
+                    state.update(raw_field=field, active_field=field, instance=instance, retry=None,
+                                 map_id=uuid.uuid4().hex, landmarks=default_competition_landmarks(), skip_walk_back=False)
+                return self._json(res, 200 if res['ok'] else 502)
+            if self.path in ('/api/rectify', '/api/preset_1m', '/api/build', '/api/push_car'):
+                if body.get('map_id') != state['map_id']:
+                    raise ValueError('地图已在其他页面更新，请刷新后重新标注')
+                if state['instance'] and instance != state['instance']:
+                    raise ValueError('车辆或车端服务已变化，请重新拉取地图')
+            if self.path == '/api/push_car':
+                if not state['last_build'] or not state['last_build'].get('ok'):
+                    raise ValueError('请先生成并通过路线校验')
+                if (body.get('landmarks') != state['built_landmarks'] or
+                        bool(body.get('skip_walk_back')) != state['built_skip_walk_back']):
+                    raise ValueError('标注已变化，请重新生成并校验路线')
+                res = CarClient(instance).deploy(state['active_field'], state['out_dir'], state['checksums'])
+                state.update(pushed=True, version=res['version'], instance=instance)
+                return self._json(res)
+            if self.path in ('/api/rectify', '/api/preset_1m', '/api/build'):
+                invalidate()
             try:
                 if self.path == '/api/rectify':
                     rot = float(body.get('rotate_deg', 0.0))
                     sx = float(body.get('shift_x', 0.0))
                     sy = float(body.get('shift_y', 0.0))
                     clean = bool(body.get('clean_interior_unknown', True))
-                    src = Path(body.get('src_yaml') or state['raw_field'])
-                    out_stem = state['out_dir'] / 'field_live'
+                    src = state['raw_field']
+                    out_stem = state['out_dir'] / 'rectified' / uuid.uuid4().hex / 'field_live'
+                    out_stem.parent.mkdir(parents=True)
                     meta = rectify_map(src, out_stem, rotate_deg=rot, shift_xy=(sx, sy),
                                        clean_interior_unknown=clean)
                     state['active_field'] = Path(meta['yaml_path'])
+                    state['map_id'] = uuid.uuid4().hex
                     state['last_build'] = None
                     state['pushed'] = False
                     self._json({'ok': True, 'meta': meta})
@@ -834,109 +921,36 @@ def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: 
                     self._json({'ok': True, 'landmarks': state['landmarks']})
                     return
                 if self.path == '/api/build':
-                    if 'landmarks' in body:
-                        state['landmarks'] = body['landmarks']
-                        state['last_build'] = None
-                        state['pushed'] = False
-                    if 'skip_walk_back' in body:
-                        state['skip_walk_back'] = bool(body['skip_walk_back'])
-                    speeds = tuple(float(v) for v in body.get('speeds', [0.55, 0.95]))
+                    landmarks = body['landmarks']
+                    skip = bool(body.get('skip_walk_back'))
+                    speeds = (.55, .95)
                     res = build_live_course(
                         state['active_field'],
-                        state['landmarks'],
+                        landmarks,
                         state['out_dir'],
                         speeds=speeds,
-                        skip_walk_back=state['skip_walk_back'],
+                        skip_walk_back=skip,
                     )
-                    state['last_build'] = res
+                    if res['ok']:
+                        state['checksums'] = checksums(state['active_field'], state['out_dir'])
+                    state.update(landmarks=landmarks, skip_walk_back=skip, last_build=res)
                     state['built_landmarks'] = json.loads(json.dumps(state['landmarks']))
                     state['built_skip_walk_back'] = state['skip_walk_back']
                     state['pushed'] = False
                     self._json(res)
                     return
-                if self.path == '/api/pull_map':
-                    name = str(body.get('remote_name', 'field_live')).strip()
-                    res = pull_map_from_car(name, state['out_dir'])
-                    if res.get('ok'):
-                        state['raw_field'] = Path(res['field_yaml'])
-                        state['active_field'] = Path(res['field_yaml'])
-                        state['last_build'] = None
-                        state['pushed'] = False
-                    self._json(res)
-                    return
-                if self.path == '/api/push_car':
-                    if not state['last_build'] or not state['last_build'].get('ok'):
-                        self._json({'ok': False, 'error': '请先生成并通过路线校验'}, status=409)
-                        return
-                    if (body.get('landmarks') != state['built_landmarks'] or
-                            bool(body.get('skip_walk_back')) != state['built_skip_walk_back']):
-                        self._json({'ok': False, 'error': '标注已变化，请重新生成并校验路线'}, status=409)
-                        return
-                    res = push_live_to_car(state['active_field'], state['out_dir'])
-                    state['pushed'] = bool(res.get('ok'))
-                    self._json(res)
-                    return
-                if self.path == '/api/map_action':
-                    action = str(body.get('action', ''))
-                    if action == 'start':
-                        engine = str(body.get('engine', 'gmapping'))
-                        if engine not in ('gmapping', 'cartographer'):
-                            self._json({'ok': False, 'error': '未知建图方式'}, status=400)
-                            return
-                        endpoint = f'/api/map/slam?engine={engine}&on=1'
-                        res = car_console_request(endpoint, post=True)
-                    elif action == 'stop':
-                        res = car_console_request('/api/map/slam?engine=gmapping&on=0', post=True)
-                    elif action == 'save':
-                        name = str(body.get('name', '')).strip()
-                        if not name:
-                            name = time.strftime('field_%Y%m%d_%H%M%S')
-                        if not all(c.isalnum() or c in '_-' for c in name):
-                            self._json({'ok': False, 'error': '地图名只能包含中文、英文、数字、下划线和短横线'}, status=400)
-                            return
-                        endpoint = ('/api/map/save?name=' + urllib.parse.quote(name) +
-                                    '&overwrite=0&set_active=1')
-                        res = car_console_request(endpoint, post=True)
-                        if res.get('ok'):
-                            pulled = pull_map_from_car(name, state['out_dir'])
-                            if pulled.get('ok'):
-                                state['raw_field'] = Path(pulled['field_yaml'])
-                                state['active_field'] = Path(pulled['field_yaml'])
-                                state['last_build'] = None
-                                state['pushed'] = False
-                                res['field_yaml'] = pulled['field_yaml']
-                            else:
-                                res = {'ok': False, 'error': '车上已存图，但下载到电脑失败：' + pulled.get('error', '')}
-                    else:
-                        self._json({'ok': False, 'error': '未知地图操作'}, status=400)
-                        return
-                    self._json(res, status=200 if res.get('ok') else 502)
-                    return
-                if self.path == '/api/start_run':
-                    if not state['last_build'] or not state['last_build'].get('ok'):
-                        self._json({'ok': False, 'error': '路线尚未通过仿真校验'}, status=409)
-                        return
-                    if not state['pushed']:
-                        self._json({'ok': False, 'error': '请先推送地图和路线到小车'}, status=409)
-                        return
-                    res = start_task1_on_car(
-                        str(body.get('speed', 'safe')),
-                        Path(state['active_field']).stem,
-                    )
-                    self._json(res, status=200 if res.get('ok') else 502)
-                    return
-                if self.path == '/api/stop_run':
-                    res = stop_task1_on_car()
-                    self._json(res, status=200 if res.get('ok') else 502)
-                    return
             except Exception as exc:
-                self._json({'ok': False, 'error': str(exc)}, status=400)
+                self._json({'ok': False, 'error': str(exc)}, 400)
                 return
-            self.send_error(404)
+            self._json({'ok': False, 'error': '请使用新版控制台，发车由车端统一管理'}, 404)
 
-    srv = ThreadingHTTPServer((host, port), Handler)
-    print(f"[task1_live] 10分钟现场标定台已启动: http://{host}:{port}", flush=True)
-    print(f"[task1_live] 当前地图: {state['active_field']} | 输出目录: {state['out_dir']}", flush=True)
+    return Handler
+
+
+def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: int = 8098):
+    srv = ThreadingHTTPServer((host, port), console_handler(initial_field, out_dir))
+    print(f"[task1_live] 统一比赛控制台已启动: http://{host}:{port}", flush=True)
+    print(f"[task1_live] 当前地图: {initial_field} | 输出目录: {out_dir}", flush=True)
     srv.serve_forever()
 
 

@@ -1023,6 +1023,37 @@ html[data-theme="dark"]{
   .recDriveQuick .btn{flex:1 1 auto}
   .macroTimeInfo{font-size:11.5px}
 }
+/* 正式比赛：操作与地图并排，停车按钮不随内容滚出视口。 */
+#p-task1 [hidden],#vehicleBar[hidden]{display:none!important}
+#vehicleBar{padding:10px 20px;background:var(--warn-bg);color:var(--warn-ink);overflow-wrap:anywhere}
+#taskDock{position:sticky;top:var(--top-h);background:var(--bg);z-index:5;padding:8px 0;gap:8px}
+#taskDock .btn,#p-task1 .btn,#vehicleBar button{min-height:44px}
+#taskPad [data-c]{min-width:44px;min-height:44px}
+#taskDock[data-stale] #taskMode{color:var(--danger-ink)}
+#taskDock .danger,#vehicleBar .danger{background:#b72325;color:#fff;font-weight:600}
+#taskDock .danger:hover,#vehicleBar .danger:hover{background:#991b1b}
+#p-task1 :focus-visible{outline:3px solid var(--business);outline-offset:3px}
+#taskPad .empty{visibility:hidden}
+#taskMapping .mut,#taskRun .mut{color:var(--ink-2)}
+#p-task1 :is(input,select,button){scroll-margin-top:calc(var(--top-h) + 120px)}
+#taskOwner,#taskInfo,#taskFeedback,#taskMetrics{font-size:14px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-line}
+#taskOwner{color:var(--ink-2)}
+#taskFeedback{color:var(--business-ink);margin:8px 0}
+#taskFeedback.bad{color:var(--danger-ink)}
+#taskTabs{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 16px}
+#taskTabs button{flex:1;min-width:80px;padding:0 6px;border-radius:var(--r-sm)}
+#taskTabs button[aria-current=step]{background:var(--business-ink);color:var(--bg)}
+.taskGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(265px,30%);gap:16px;align-items:start}
+.taskMap{display:grid;place-items:center;min-height:310px;background:var(--bg-card-2);border-radius:var(--r-md);overflow:hidden}
+.taskMap>*{grid-area:1/1;max-width:100%;max-height:62vh;object-fit:contain}
+.taskMap canvas{width:100%}
+.taskSide{display:flex;flex-direction:column;gap:12px;min-width:0}
+.taskSide label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
+.taskSide input[type=text],.taskSide select{min-width:0;width:100%;padding:10px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--bg);color:var(--ink)}
+.taskSide input[type=range]{width:100%}
+#taskPlanner{border:0;width:100%;height:max(560px,calc(100dvh - 230px));border-radius:var(--r-md)}
+@media(max-width:950px){.taskGrid{grid-template-columns:1fr}.taskMap{min-height:180px}.taskMap>*{max-height:38vh}#taskPlanner{height:80dvh}#taskOwner{max-width:48%}}
+@media(max-width:540px){#taskTabs button{min-width:0;padding:0 2px;font-size:13px}#taskDock .btn{padding:0 10px}#taskOwner{order:2;max-width:100%}#taskOwner:empty{display:none}#taskName{font-size:16px}}
 </style>
 </head>
 <body>
@@ -1066,7 +1097,8 @@ html[data-theme="dark"]{
       <button data-t="map"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg>地图 · 建图</button>
       <button data-t="viz"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.6"/></svg>可视化</button>
       <button data-t="term"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M12.5 15H17"/></svg>终端</button>
-      <button data-t="race"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 21V4M5 4h11l-1.8 4L16 12H5"/></svg>比赛</button>
+      <button data-t="task1"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg>正式比赛</button>
+      <button data-t="race" class="sub"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 21V4M5 4h11l-1.8 4L16 12H5"/></svg>旧版比赛流程</button>
       <div class="sep"></div>
       <div class="grouplabel">高级</div>
       <button data-t="ctl" class="sub"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 10h8M8 14h5"/></svg>程序与日志</button>
@@ -1090,6 +1122,10 @@ html[data-theme="dark"]{
       </button>
     </header>
 
+    <div class="row" id="vehicleBar" hidden><span id="vehicleText"></span><div class="sp"></div>
+      <button class="btn ghost sm" onclick="go('task1')">查看比赛</button>
+      <button class="btn danger sm" onclick="vehicleStop()">紧急停车</button>
+    </div>
     <div class="warnbox" id="connBanner" style="display:none">
       <span><svg class="si" aria-hidden="true"><use href="#i-warn"/></svg>和车辆的连接断了。</span>
       <button class="btn sm" onclick="reconnect()">重连</button>
@@ -1601,6 +1637,64 @@ html[data-theme="dark"]{
         </div>
       </section>
 
+      <section class="panel" id="p-task1">
+        <div class="row" id="taskDock">
+          <strong id="taskMode">读取车辆状态…</strong><span id="taskOwner"></span><div class="sp"></div>
+          <button class="btn ghost" id="taskReset" hidden onclick="taskAction('reset')">确认已停，复位</button>
+          <button class="btn danger" onclick="vehicleStop()">紧急停车</button>
+        </div>
+        <div id="taskInfo"></div>
+        <nav id="taskTabs" aria-label="任务一操作步骤">
+          <button class="btn ghost" data-stage="1">1 建图</button>
+          <button class="btn ghost" data-stage="2">2 标注</button>
+          <button class="btn ghost" data-stage="3">3 仿真</button>
+          <button class="btn ghost" data-stage="4">4 部署</button>
+          <button class="btn ghost" data-stage="5">5 发车</button>
+        </nav>
+        <div id="taskFeedback" role="status" aria-live="polite"></div>
+        <div class="taskGrid" id="taskMapping">
+          <div>
+            <div class="taskMap"><span id="taskMapHint">开始建图后显示雷达、地图与车辆位姿</span><img hidden id="taskMapImg" alt="实时建图"></div>
+            <div class="row wrap"><b id="taskMapAge"></b><span id="taskSensors"></span></div>
+          </div>
+          <div class="card taskSide">
+            <label>建图引擎<select id="taskEngine"><option value="gmapping">GMapping</option><option value="cartographer">Cartographer</option></select></label>
+            <button class="btn" id="taskBegin" disabled onclick="taskMapAction('start')">开始建图</button>
+            <div id="taskDrive" hidden>
+              <div class="dpad sm" id="taskPad"></div>
+              <label>前进 PWM 偏移 <output id="taskPower"></output><input id="taskSlider" type="range" min="10" max="180" aria-label="前进 PWM 偏移"></label>
+              <div class="mut">WASD 或方向键驾驶，松开停车。速度与遥控页同步。也可在手机 8088 遥控。</div>
+            </div>
+            <div id="taskSave" hidden class="taskSide">
+              <label>地图名<input id="taskName" type="text" placeholder="留空按时间生成" maxlength="48"></label>
+              <button class="btn" id="taskSaveBtn" onclick="taskMapAction('save')">保存并结束建图</button>
+              <button class="btn ghost" hidden id="taskRetry" onclick="taskMapAction('retry')">重试下载并结束建图</button>
+              <button class="btn ghost" onclick="taskMapAction('stop')">不保存，停止建图</button>
+            </div>
+            <button class="btn ghost" id="taskExisting" onclick="taskStep(2)">使用已有地图</button>
+            <div id="taskLocalHint" hidden>可在此遥控。保存至电脑、标注和部署请打开电脑 8098。仅存车端请使用「地图 · 建图」。</div>
+          </div>
+        </div>
+        <iframe hidden id="taskPlanner" title="地图标注、仿真与部署"></iframe>
+        <div class="taskGrid" id="taskRun" hidden>
+          <div>
+            <div class="taskMap"><canvas id="taskCourse" hidden aria-label="比赛地图及规划与实际轨迹"></canvas><span id="taskCourseHint">请先部署比赛方案</span></div>
+            <div class="row wrap"><span>蓝线：规划路线　橙线：本页观测轨迹</span></div>
+            <div id="taskMetrics" class="num"></div>
+          </div>
+          <div class="card taskSide">
+            <h3>任务一 · 正式发车</h3>
+            <span id="taskVersion" style="overflow-wrap:anywhere"></span>
+            <button class="btn ghost" id="taskRollback" onclick="taskAction('rollback')">回退上一版</button>
+            <label>路线<select id="taskSpeed"><option value="safe">稳妥 · 0.55 m/s</option><option value="fast">冲刺 · 0.95 m/s</option></select></label>
+            <button class="btn" id="taskPrepare" onclick="taskAction('prepare')" disabled>发车准备</button>
+            <label><input id="taskConfirmed" type="checkbox">车辆已静止在起点，场地安全且独立硬件急停可用</label>
+            <button class="btn" id="taskLaunch" onclick="taskAction('start')" disabled>确认发车</button>
+            <button class="btn ghost" id="taskCancel" hidden onclick="vehicleStop()">取消准备并锁定</button>
+            <div class="mut">准备就绪后按裁判口令发车。网页失联时车辆仍可能运行，请使用独立硬件急停。</div>
+          </div>
+        </div>
+      </section>
       <!-- 比赛 -->
       <section class="panel" id="p-race">
         <div class="card">
@@ -2600,7 +2694,8 @@ html[data-theme="dark"]{
   <button onclick="go('viz');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-map"/></svg>可视化</button>
   <button onclick="go('macro');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-route"/></svg>动作库</button>
   <button onclick="go('term');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-term"/></svg>终端</button>
-  <button onclick="go('race');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg>比赛</button>
+    <button onclick="go('task1');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg>正式比赛</button>
+    <button onclick="go('race');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg>旧版比赛流程</button>
   <button onclick="go('ctl');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg>程序与日志</button>
   <button onclick="go('sys');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-bars"/></svg>负载与进程</button>
   <button onclick="go('set');closeMore()"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg>设置与状态</button>
@@ -2626,6 +2721,7 @@ const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 /* 安全绑定：元素万一不在（版本不匹配/渲染出错），只警告，不让整页脚本挂掉 */
 function on(sel,ev,fn){ const el=$(sel); if(el) el.addEventListener(ev,fn); else console.warn('[ui] 缺少元素',sel); }
 const TITLES={dash:'仪表盘',drive:'遥控',macro:'动作库',cam:'摄像头 · 感知',map:'地图 · 建图',viz:'可视化',term:'终端',race:'比赛',ctl:'程序与日志',sys:'负载 · 进程',set:'设置 · 状态'};
+Object.assign(TITLES,{task1:'正式比赛',race:'旧版比赛流程'});
 let ACTIONS=[], STATUS={}, MAP_TIMER=null, LOG_TIMER=null, CUR_PAGE='dash';
 /* 负载页：概览 3s 轮询；进程列表只手动刷新（见 loadTop） */
 const SYS={timer:null,data:null,err:false,top:null,topAt:0,topSort:'cpu',topN:20,
@@ -2647,7 +2743,12 @@ const SIM_SHOW={open:false,steps:[],i:-1,tick:null,token:0,zebraDeadline:0,zebra
 
 /* 主题 */
 (function(){const t=(function(){try{return localStorage.getItem('rc-theme')}catch(e){return null}})()||'light';document.documentElement.dataset.theme=t;})();
-$('#theme').onclick=()=>{const d=document.documentElement.dataset.theme==='dark';document.documentElement.dataset.theme=d?'light':'dark';lsSet('rc-theme',d?'light':'dark');};
+$('#theme').onclick=()=>{
+  const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';
+  document.documentElement.dataset.theme=theme;lsSet('rc-theme',theme);
+  const doc=$('#taskPlanner').contentDocument;
+  if(doc)doc.documentElement.dataset.theme=theme;
+};
 
 /* ---- 小工具 ---- */
 function u(p){ return CONN.base ? (CONN.base + p) : p; }
@@ -2699,7 +2800,7 @@ function go(t){
   CUR_PAGE=t;
   $$('#nav button,#bnav button').forEach(b=>{
     let on=(b.dataset.t===t);
-    if(b.dataset.more) on=(t==='race'||t==='ctl'||t==='sys'||t==='set'||t==='macro');
+    if(b.dataset.more) on=(t==='task1'||t==='race'||t==='ctl'||t==='sys'||t==='set'||t==='macro');
     b.classList.toggle('on',on);
   });
   $$('.panel').forEach(p=>p.classList.toggle('on',p.id==='p-'+t));
@@ -2707,6 +2808,7 @@ function go(t){
   if(t==='cam') setCamSub(CAM_SUB); else stopCamStreams();
   if(t==='drive' || t==='cam') simStart(); else simStop();
   if(t==='map') startMap(); else stopMap();
+  taskPage(t==='task1');
   if(t==='term') termEnter(); else termLeave();
   if(t==='sys') startSys(); else stopSys();
   if(t==='macro'){ recRenderMacro(); if(!REC_UI.listLoaded) recRefreshList(); }
@@ -2717,7 +2819,7 @@ function go(t){
   if(t==='term') renderTerm(STATUS);
   window.scrollTo({top:0});
 }
-function drivingKeysActive(){ return !SIM_SHOW.open && (CUR_PAGE==='drive' || (CUR_PAGE==='cam'&&CAM_SUB==='live')); }
+function drivingKeysActive(){ return !SIM_SHOW.open && (CUR_PAGE==='drive' || (CUR_PAGE==='cam'&&CAM_SUB==='live') || taskDriving()); }
 function anyModalOpen(){ return !!document.querySelector('.modal.on'); }
 $$('#nav button').forEach(b=>b.onclick=()=>go(b.dataset.t));
 (function(){
@@ -2743,6 +2845,7 @@ async function hasLocalServer(){
     finally{ clearTimeout(timer); }
     if(!r||!r.ok) return false;
     const j=await r.json();
+    CONN.planner=!!j.capabilities?.includes('task1');
     return !!(j&&j.mode==='local');
   }catch(e){ return false; }
 }
@@ -2925,6 +3028,7 @@ async function connectCar(car, opts){
   const info=(res.car)||{};
   const [host]=splitHostPort(car.host, car.port);
   if(CONN.started)cancelDriveInput();  // 换车前，停车请求仍应发给原来的车
+  clearTaskState();
   CONN.base=carHttp({host:host,port:+car.port||8088});
   CONN.mode='local'; CONN.local=true;
   CONN.car=Object.assign({},info,{id:car.id,name:car.name||info.hostname||car.host,host:host,port:+car.port||8088});
@@ -2934,7 +3038,9 @@ async function connectCar(car, opts){
   if(car.id){
     saveCar(Object.assign({},car,{last_ok:Date.now()})).catch(()=>{});
   }
-  hideConnect(); startApp();
+  hideConnect();
+  if(CONN.started && CUR_PAGE==='task1')taskPage(true);
+  startApp();
   if(!(CONN.version>=2)){
     toast('车端程序较旧：建议先部署新版 car/racecar_web.py（否则地图/日志/摄像头可能连不上）', true);
   }
@@ -2961,7 +3067,7 @@ async function retrySameOrigin(){
 function disconnectCar(){
   if(!CONN.started) { showConnect('已断开。'); return; }
   if(!confirm('断开当前车辆？')) return;
-  try{ stopNow(); }catch(e){}
+  cancelDriveInput(); clearTaskState(); taskPage(false);
   CONN.started=false;
   if(APP_TIMER){ clearInterval(APP_TIMER); APP_TIMER=null; }
   stopMap(); stopCamStreams(); simStop();
@@ -2994,7 +3100,7 @@ function startApp(){
   const mb=$('#mapBuildCard'); if(mb) mb.style.display=(CONN.version>=5)?'':'none';
   const fl=$('#flDl'); if(fl) fl.href=u('/api/follow.csv');
   setConnBadge();
-  go('dash');
+  go(CONN.planner?'task1':'dash');
   refresh();
   try{ recAfterConnect(); }catch(e){}
   if(!APP_TIMER) APP_TIMER=setInterval(refresh,2000);
@@ -3104,6 +3210,7 @@ on('#flDl','click', async e=>{
 let refreshing=false;
 async function refresh(){
   if(!CONN.started || refreshing) return;
+  const base=CONN.base;
   refreshing=true;
   try{
     const ac=new AbortController();
@@ -3114,7 +3221,9 @@ async function refresh(){
       if(!r.ok) throw new Error('HTTP '+r.status);
       s=await r.json();
     } finally { clearTimeout(timer); }
+    if(base!==CONN.base || !CONN.started)return;
     STATUS=s;
+    if(s.vehicle && CUR_PAGE!=='task1')renderVehicle(s.vehicle);
     CONN.online=true;
     if(s.version) CONN.version=+s.version||CONN.version;
     const b=$('#connBanner'); if(b) b.style.display='none';
@@ -3189,7 +3298,7 @@ function renderDash(s){
     ['viz','gauge','可视化','go(\'viz\')'],
     ['term','term','终端','go(\'term\')'],
     ['cam','camera','摄像头','go(\'cam\')'],
-    ['race','flag','比赛','go(\'race\')'],
+    ['task1','flag','正式比赛','go(\'task1\')'],
     ['ctl','grid','程序','go(\'ctl\')'],
   ];
   let qh=q.map(([k,icon,label,fn])=>`<button class="quick" onclick="${fn}">${ic(icon)}<b>${label}</b></button>`).join('');
@@ -5104,6 +5213,231 @@ try{
   }
 }catch(e){}
 
+/* ---- 正式比赛：浏览器始终直连车端控制；本地规划器只负责地图和文件。 ---- */
+const DRIVE_ID=Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>n.toString(16).padStart(2,'0')).join('');
+let driveSeq=0;
+const TASK={stage:1,state:null,updated:0,timer:null,polling:false,busy:false,epoch:0,
+  mine:'',course:null,courseKey:'',trail:[],trailId:'',mapBusy:false,retry:'',preparedVersion:''};
+const TASK_NAMES={idle:'空闲',manual:'手动遥控',mapping:'遥控建图',saving:'保存地图',replay:'动作回放',external:'其他自动任务',
+  preparing:'发车准备',ready:'准备就绪',starting:'正在发车',running:'正式比赛中',finished:'已完赛 · 已锁定',stopped:'已锁定 · 停车待确认'};
+function driveHeaders(){return CONN.version>=10?{'X-Drive-Client':DRIVE_ID,'X-Drive-Seq':String(++driveSeq)}:{};}
+function taskDriving(){return CUR_PAGE==='task1'&&TASK.stage===1&&TASK.state?.mode==='mapping'&&!TASK.busy&&performance.now()-TASK.updated<2500;}
+function taskLocked(){return ['preparing','ready','starting','running','finished','stopped'].includes(TASK.state?.mode);}
+function taskMessage(text,bad=false){$('#taskFeedback').textContent=text;$('#taskFeedback').classList.toggle('bad',bad);}
+function clearTaskState(){
+  TASK.epoch++; TASK.state=null; TASK.updated=0; TASK.mine=''; TASK.busy=false; TASK.retry='';
+  TASK.course=null; TASK.courseKey=''; TASK.preparedVersion=''; TASK.stage=1;
+  TASK.trail=[];TASK.trailId='';$('#taskName').value='';
+  $('#taskDrive').hidden=$('#taskSave').hidden=$('#taskReset').hidden=true;
+  $('#taskPrepare').disabled=$('#taskLaunch').disabled=$('#taskBegin').disabled=true;
+  $('#taskMode').textContent='读取车辆状态…';$('#taskOwner').textContent=$('#taskInfo').textContent='';
+  $('#taskConfirmed').checked=false; $('#taskPlanner').removeAttribute('src');
+  const img=$('#taskMapImg');if(img.src.startsWith('blob:'))URL.revokeObjectURL(img.src);
+  img.removeAttribute('src');img.hidden=true;$('#vehicleBar').hidden=true;$('#taskMapHint').hidden=false;
+  $('#taskCourse').hidden=true;$('#taskMetrics').textContent=$('#taskMapAge').textContent=$('#taskSensors').textContent='';
+  $('#taskSpeed').value='safe';$('#taskVersion').textContent='';$('#taskRollback').hidden=true;
+  taskMessage('');
+}
+function taskStep(n){
+  if(n>=2&&n<=4&&!CONN.planner){taskMessage('标注、仿真与部署请使用电脑 8098。');return;}
+  if(TASK.stage!==n)cancelDriveInput();
+  TASK.stage=n;
+  $$('#taskTabs button').forEach(b=>{
+    b.hidden=!CONN.planner&&(+b.dataset.stage>1&&+b.dataset.stage<5);
+    if(+b.dataset.stage===n)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current');
+  });
+  $('#taskMapping').hidden=n!==1; $('#taskRun').hidden=n!==5;
+  const frame=$('#taskPlanner');frame.hidden=n===1||n===5;
+  if(!frame.hidden){
+    if(!frame.hasAttribute('src'))frame.src='/planner';
+    else frame.contentWindow.showStep?.(n);
+  }
+  $('#taskExisting').hidden=!CONN.planner; $('#taskLocalHint').hidden=!!CONN.planner;
+  if(TASK.state)renderVehicle(TASK.state);
+}
+function taskPage(on){
+  clearInterval(TASK.timer); TASK.timer=null;
+  if(!on){if(TASK.state)renderVehicle(TASK.state);return;}
+  taskStep(taskLocked()?5:TASK.stage); pollVehicle(); TASK.timer=setInterval(pollVehicle,650);
+}
+function plannerContext(){return {instance:TASK.state?.instance||'',stage:TASK.stage,theme:document.documentElement.dataset.theme};}
+function taskDeployed(version){TASK.preparedVersion=version;taskMessage('已部署 '+version+'，请核对车辆和版本。');pollVehicle();taskStep(5);}
+function renderVehicle(v){
+  if(!v?.instance)return;
+  if(TASK.state && TASK.state.instance!==v.instance){
+    cancelDriveInput();clearTaskState();taskStep(1);taskMessage('车端服务已变化，请重新核对车辆和地图。',true);
+  }
+  const enteringRace=!taskLocked()&&['preparing','ready','starting','running'].includes(v.mode);
+  TASK.state=v;
+  const mode=TASK_NAMES[v.mode]||v.mode, mapping=v.mode==='mapping', idle=v.mode==='idle';
+  const owner=v.owner?(v.owner.endsWith(':'+DRIVE_ID)?'本页遥控':'遥控端 '+v.owner):'';
+  $('#vehicleBar').hidden=CUR_PAGE==='task1'||(idle&&!v.msg);
+  $('#vehicleText').textContent=[mode,owner,v.msg].filter(Boolean).join(' · ');
+  if(CUR_PAGE!=='task1')return;
+  if(enteringRace && TASK.stage!==5){taskStep(5);return;}
+  $('#taskMode').textContent=mode; $('#taskOwner').textContent=owner;
+  $('#taskInfo').textContent=[v.msg,v.legacy_lock?'旧版比赛模式已锁定遥控，请在旧版比赛流程关闭。':''].filter(Boolean).join(' ');
+  const fresh=performance.now()-TASK.updated<2500;
+  $('#taskDock').toggleAttribute('data-stale',!fresh);
+  if(!fresh){$('#taskMode').textContent='状态未知';$('#taskInfo').textContent='请检查车端连接，必要时使用独立硬件急停。';}
+  $('#taskDrive').hidden=!mapping; $('#taskSave').hidden=!mapping||!CONN.planner;
+  $('#taskBegin').hidden=mapping; $('#taskBegin').disabled=!idle||TASK.busy||!fresh||v.legacy_lock;
+  $('#taskEngine').disabled=!idle; $('#taskRetry').hidden=!TASK.retry;
+  if(v.mapping?.length)$('#taskEngine').value=v.mapping[0].replace(/_rviz$/,'');
+  $$('#taskPad button,#taskSave button').forEach(b=>b.disabled=TASK.busy||!fresh||!mapping);
+  if(!manualActive())$('#taskSlider').value=$('#spdFwd').value;
+  $('#taskPower').value=$('#spdFwd').value;
+  $('#taskSensors').textContent=`雷达发布者 ${STATUS?.sensors?.scan??'—'}　IMU 发布者 ${STATUS?.sensors?.imu??'—'}`;
+  $('#taskReset').hidden=!['stopped','finished'].includes(v.mode);
+  $('#taskReset').disabled=v.stopping||v.cleaning||TASK.busy||!fresh;
+  const version=v.versions.current;
+  $('#taskVersion').textContent=version?'当前方案 '+version:'尚未部署';
+  $('#taskSpeed').disabled=!idle||TASK.busy;
+  if(taskLocked()&&v.speed)$('#taskSpeed').value=v.speed;
+  $('#taskRollback').hidden=!v.versions.previous;
+  $('#taskRollback').disabled=!idle||TASK.busy||!fresh;
+  $('#taskPrepare').disabled=TASK.busy||!idle||!version||!fresh||v.legacy_lock;
+  if(TASK.preparedVersion&&TASK.preparedVersion!==version){
+    $('#taskVersion').textContent+='。与本页部署版本不同，请刷新页面核对，或重新部署。';
+    $('#taskPrepare').disabled=true;
+  }
+  $('#taskConfirmed').disabled=v.mode!=='ready'||v.run_id!==TASK.mine||!fresh||!Number.isFinite(v.status_age)||v.status_age>.5;
+  if(v.mode==='ready'&&v.run_id!==TASK.mine&&fresh)$('#taskInfo').textContent='请在发起准备的页面确认发车。原页面已关闭时，请取消准备并复位。';
+  if($('#taskConfirmed').disabled)$('#taskConfirmed').checked=false;
+  $('#taskLaunch').disabled=!$('#taskConfirmed').checked||TASK.busy||!fresh;
+  $('#taskCancel').hidden=!['ready','preparing'].includes(v.mode);
+  if(TASK.stage===5)drawTaskCourse(v);
+}
+async function pollVehicle(){
+  if(!CONN.started||TASK.polling||CUR_PAGE!=='task1'||document.hidden)return;
+  TASK.polling=true; const epoch=TASK.epoch;
+  try{
+    const r=await fetch(u('/api/vehicle'),{cache:'no-store',signal:AbortSignal.timeout(2200)});
+    if(!r.ok)throw Error('车端控制台需要更新至支持正式比赛的版本');
+    const v=await r.json(); if(epoch!==TASK.epoch||CUR_PAGE!=='task1')return;
+    if(!v.instance)throw Error('没有收到车辆控制状态');
+    const first=!TASK.state;
+    TASK.updated=performance.now();renderVehicle(v);
+    if(first&&taskLocked())taskStep(5);
+    if(TASK.stage===1 && ['mapping','saving'].includes(v.mode))loadTaskMap();
+    else if(v.mode!=='mapping'){$('#taskMapImg').hidden=true;$('#taskMapHint').hidden=false;$('#taskMapAge').textContent='';}
+  }catch(e){
+    if(epoch!==TASK.epoch)return;
+    TASK.updated=-Infinity; if(TASK.state)renderVehicle(TASK.state);
+    $('#taskMode').textContent='状态未知';$('#taskInfo').textContent=e.message+'。请检查连接，必要时使用硬件急停。';
+    cancelDriveInput();
+  }finally{TASK.polling=false;}
+}
+async function loadTaskMap(){
+  if(TASK.mapBusy)return;
+  TASK.mapBusy=true;const epoch=TASK.epoch;
+  try{
+    const opts={cache:'no-store',signal:AbortSignal.timeout(3000)};
+    const [image,meta]=await Promise.all([fetch(u('/api/map.png?laser=1&robot=1&plan=0'),opts),fetch(u('/api/map_meta'),opts).then(r=>r.json())]);
+    if(!image.ok||!image.headers.get('Content-Type')?.startsWith('image/'))throw Error('等待地图更新');
+    const blob=await image.blob();if(epoch!==TASK.epoch||TASK.stage!==1||!['mapping','saving'].includes(TASK.state?.mode))return;
+    const img=$('#taskMapImg');if(img.src.startsWith('blob:'))URL.revokeObjectURL(img.src);
+    img.src=URL.createObjectURL(blob);img.hidden=false;$('#taskMapHint').hidden=true;
+    $('#taskMapAge').textContent=`地图更新于 ${meta.age??'—'} 秒前`;
+  }catch(e){if(epoch===TASK.epoch)$('#taskMapAge').textContent='地图未更新，请检查雷达和 SLAM';}
+  finally{TASK.mapBusy=false;}
+}
+async function taskMapAction(action){
+  if(TASK.busy||!TASK.state||performance.now()-TASK.updated>=2500)return;
+  if(manualActive()||TASK.state.owner){taskMessage('请先松开遥控，确认车辆静止。',true);return;}
+  if(action==='stop'&&!confirm('放弃本次未保存的地图并停止建图？'))return;
+  if(action==='save'&&!confirm('已确认小车静止、地图完整？将锁住遥控，存图并下载，成功后停止建图。'))return;
+  const epoch=TASK.epoch; TASK.busy=true;renderVehicle(TASK.state);
+  taskMessage(action==='start'?'正在启动建图…':action==='stop'?'正在停止建图…':'正在保存、下载并校验地图…');
+  try{
+    const finish=action==='save'||action==='retry';
+    const result=finish?await fetch('/api/map_action',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({instance:TASK.state.instance,action,name:action==='retry'?TASK.retry:$('#taskName').value.trim()})}).then(r=>r.json()):
+      await api('/api/map/slam?engine='+$('#taskEngine').value+'&on='+(action==='start'?1:0)+'&instance='+TASK.state.instance,{method:'POST'});
+    if(epoch!==TASK.epoch)return;
+    if(result.retry)TASK.retry=result.name;
+    else if(result.ok||result.field_yaml)TASK.retry='';
+    if(result.field_yaml){$('#taskPlanner').removeAttribute('src');$('#taskName').value='';TASK.preparedVersion='';}
+    if(!result.ok)throw Error(result.error||result.msg);
+    taskMessage(result.msg||'操作完成');if(finish)taskStep(2);
+  }catch(e){if(epoch===TASK.epoch)taskMessage(e.message,true);}
+  finally{if(epoch===TASK.epoch){TASK.busy=false;pollVehicle();}}
+}
+async function vehicleStop(){
+  if(!CONN.started)return;
+  clearDirections();joyReset();syncPress();beginDriveRequest(true);sendBusy=false;
+  const epoch=++TASK.epoch;TASK.busy=false;
+  TASK.mine='';$('#taskConfirmed').checked=false;$('#taskLaunch').disabled=true;
+  taskMessage('停车请求已发送，等待车端响应…');
+  try{
+    const base=CONN.base;
+    const res=await fetch(u('/api/vehicle/stop'),{method:'POST',keepalive:true,signal:AbortSignal.timeout(2500)});
+    const v=await res.json(); if(!v.ok||v.mode!=='stopped')throw Error('未锁定');
+    if(base===CONN.base&&epoch===TASK.epoch){TASK.updated=performance.now();renderVehicle(v);taskMessage('');toast(v.msg,true);}
+  }catch(e){const msg='停车未确认，请立即使用独立硬件急停！';if(epoch===TASK.epoch)taskMessage(msg,true);toast(msg,true);}
+}
+async function taskAction(action){
+  const v=TASK.state;if(!v||TASK.busy||performance.now()-TASK.updated>=2500)return;
+  const q={instance:v.instance};
+  if(action==='reset'){
+    if(!confirm('已确认实车停止、场地安全且所有运动程序已退出？复位后可重新遥控。'))return;
+    q.stationary=1;
+  }else if(action==='rollback'){
+    if(!confirm('切换到上一版 '+v.versions.previous+'？'))return;
+    q.version=v.versions.previous;
+  }else if(action==='prepare'){
+    if($('#taskPrepare').disabled)return;
+    q.version=v.versions.current;q.speed=$('#taskSpeed').value;
+    if(!confirm(`准备方案 ${q.version}（${q.speed==='fast'?'冲刺':'稳妥'}）？请确认已摆回起点。将锁定遥控并切换底盘、摄像头。`))return;
+  }else if(action==='start'){
+    if(!$('#taskConfirmed').checked||v.run_id!==TASK.mine||v.mode!=='ready')return;
+    q.run_id=v.run_id;q.confirm=1;$('#taskConfirmed').checked=false;
+  }
+  const epoch=++TASK.epoch;TASK.busy=true;renderVehicle(v);taskMessage('车端处理中…');
+  try{
+    const r=await api('/api/vehicle/'+action+'?'+new URLSearchParams(q),{method:'POST',headers:driveHeaders(),signal:AbortSignal.timeout(6000)});
+    if(epoch!==TASK.epoch)return;
+    if(!r.ok)throw Error(r.msg||'请求未确认');
+    if(action==='prepare')TASK.mine=r.run_id;
+    if(action==='rollback')TASK.preparedVersion='';
+    TASK.updated=performance.now();taskMessage('');renderVehicle(r);
+  }catch(e){if(epoch===TASK.epoch)taskMessage(e.message+'。请核对车端状态，勿重复发车。',true);}
+  finally{if(epoch===TASK.epoch){TASK.busy=false;pollVehicle();}}
+}
+function drawTaskCourse(v){
+  const d=v.task||{}, cv=$('#taskCourse'), hint=$('#taskCourseHint');
+  const speed=$('#taskSpeed').value, key=v.instance+v.versions.current+speed;
+  $('#taskMetrics').textContent=d.phase&&d.phase!=='PREPARE'?`${v.elapsed}s · ${d.phase} · ${d.s} / ${d.total} m · 下一事件 ${d.next_event}\n速度 ${d.speed} / ${d.v_target} m/s · 匹配分数 ${d.score} · 雷达 ${d.scan_age}s\n灯色 ${d.light} · 画面 ${d.camera_age??'—'}s · 斑马线 ${JSON.stringify(d.walk??'—')}`:'';
+  if(TASK.courseKey!==key){
+    TASK.course=null;TASK.courseKey=key;cv.hidden=true;hint.hidden=false;
+    hint.textContent=v.versions.current?'读取已部署地图…':'请先部署比赛方案';
+    if(v.versions.current)api('/api/vehicle/course?speed='+speed).then(async r=>{
+      if(!r.ok||r.version!==v.versions.current)throw Error(r.msg||'版本已变化');
+      const img=new Image();img.src='data:image/png;base64,'+r.png;await img.decode();
+      if(key===TASK.courseKey)TASK.course={img,meta:r.meta,track:r.track};
+    }).catch(e=>{if(key===TASK.courseKey)hint.textContent='地图读取失败：'+e.message;});
+  }
+  if(!TASK.course)return;
+  const {img,meta,track}=TASK.course;
+  if(TASK.trailId!==v.run_id){TASK.trailId=v.run_id;TASK.trail=[];}
+  const last=TASK.trail.at(-1);
+  if(Number.isFinite(d.x)&&Number.isFinite(d.y)&&(last?.[0]!==d.x||last?.[1]!==d.y))TASK.trail.push([d.x,d.y]);
+  const scale=Math.min(5,1800/Math.max(img.width,img.height));
+  cv.width=img.width*scale;cv.height=img.height*scale;cv.hidden=false;hint.hidden=true;
+  const c=cv.getContext('2d');c.imageSmoothingEnabled=false;c.drawImage(img,0,0,cv.width,cv.height);
+  const xy=([x,y])=>[(x-meta.origin[0])*scale/meta.resolution,cv.height-(y-meta.origin[1])*scale/meta.resolution];
+  for(const [pts,color] of [[track,'#235bea'],[TASK.trail,'#e56b03']]){
+    c.beginPath();for(const p of pts)c.lineTo(...xy(p));c.strokeStyle=color;c.lineWidth=4;c.stroke();
+  }
+  if(Number.isFinite(d.yaw)){c.translate(...xy([d.x,d.y]));c.rotate(-d.yaw);c.fillStyle='#a10f2b';c.beginPath();c.moveTo(16,0);c.lineTo(-11,10);c.lineTo(-11,-10);c.fill();}
+}
+$('#taskPad').innerHTML=$('#dpadCam').innerHTML;
+$$('#taskPad [data-c]').forEach(b=>b.setAttribute('aria-label',({fwd:'前进',back:'后退',left:'左转',right:'右转',stop:'停车'})[b.dataset.c]));
+$$('#taskTabs button').forEach(b=>b.onclick=()=>taskStep(+b.dataset.stage));
+$('#taskSlider').oninput=e=>{$('#spdFwd').value=e.target.value;$('#taskPower').value=e.target.value;updLabels();savePrefs();};
+$('#taskConfirmed').onchange=()=>{if(TASK.state)renderVehicle(TASK.state);};
+$('#taskSpeed').onchange=()=>{if(TASK.state)renderVehicle(TASK.state);};
+
 /* ---- 地图 ---- */
 function mapUrl(){
   const q=['laser='+($('#kLaser').checked?1:0),'plan='+($('#kPlan').checked?1:0),
@@ -6294,7 +6628,9 @@ on('#brakeOn','change',setBrake);
 on('#brakePwm','change',setBrake);
 on('#brakeSec','change',setBrake);
 async function brakeNow(){
-  const r=await api('/api/brake',{method:'POST'});
+  if(taskLocked()||TASK.state?.mode==='external')return vehicleStop();
+  clearDirections();joyReset();syncPress();beginDriveRequest(true);sendBusy=false;
+  const r=await api('/api/brake',{method:'POST',headers:driveHeaders()});
   if(!r.ok) toast(r.msg||'刹车失败', true);
   else toast(`已反向点动刹车 ${r.sec}s（PWM ${r.pwm}）`);
   refresh();
@@ -6512,7 +6848,7 @@ async function send(force=false){
     sendBusy=false;
     for(const el of [$('#tpMsg'),$('#camTpMsg')])if(el)el.textContent='已请求停车';
     try{
-      const r=await fetch(u('/api/teleop/stop'),{method:'POST',keepalive:true});
+      const r=await fetch(u('/api/teleop/stop'),{method:'POST',headers:driveHeaders(),keepalive:true});
       let j={}; try{ j=await r.json(); }catch(e){}
       if(req===lastDrive&&j&&j.lock)LAST_LOCK=j.lock;
       if(!r.ok||j.ok===false)throw new Error('HTTP '+r.status);
@@ -6532,11 +6868,12 @@ async function send(force=false){
   $('#tpMsg').innerHTML=msg;
   if($('#camTpMsg'))$('#camTpMsg').innerHTML=msg;
   try{
-    const r=await fetch(u('/api/teleop?lin='+lin+'&ang='+ang),{method:'POST'});
+    const r=await fetch(u('/api/teleop?lin='+lin+'&ang='+ang),{method:'POST',headers:driveHeaders()});
     let j={}; try{ j=await r.json(); }catch(e){}
     if(req!==lastDrive)return false;
     if(j&&j.lock)LAST_LOCK=j.lock;
     if(!r.ok){
+      clearDirections();joyReset();syncPress();
       toast('遥控被服务端拒绝：'+(j.msg||('HTTP '+r.status)), true);
       return false;
     }
@@ -6577,6 +6914,9 @@ function clearDirections(){
   clearKeys(); held=null;
 }
 function stopNow(stopReplay=false){
+  const v=TASK.state;
+  if(v&&(['preparing','ready','starting','running','external'].includes(v.mode)||
+     (v.owner&&!v.owner.endsWith(':'+DRIVE_ID)))){vehicleStop();return;}
   // 回放状态可能落后于手动接管。先同步清掉输入和 10 Hz 续发，再分别请求停车。
   clearDirections(); joyReset(); syncPress();
   send();
@@ -6588,8 +6928,8 @@ function stopNow(stopReplay=false){
   if(stopReplay||recRunActive()||ctx?.cancelled)requestReplayStop();
 }
 function cancelDriveInput(){
-  if(manualActive())stopNow();
-  else clearDirections();
+  const active=manualActive();clearDirections();
+  if(active){joyReset();syncPress();send();}
 }
 /* 只回正前轮：清掉左右转向，保留当前前进/后退油门。
    没踩油门时 send() 会走 /api/teleop/stop，下发中位 1500/90。
@@ -6761,6 +7101,7 @@ function saveJogMs(){
 $$('[data-c]').forEach(b=>{
   const c=b.dataset.c;
   b.addEventListener('pointerdown',e=>{
+    if(b.closest('#taskPad')&&!taskDriving())return;
     e.preventDefault();POINTER_DIR[e.pointerId]=c;PRESS_T0[c]=performance.now();setDir(c,true);
   });
 });
@@ -6886,7 +7227,7 @@ function isTyping(el){
 }
 window.addEventListener('keydown',e=>{
   const space=e.code==='Space'||e.key===' ';
-  const urgent=space&&(manualActive()||recRunActive()||REC_UI.holdTimer||(REC_UI.starting&&REC_UI.startCtx));
+  const urgent=space&&(taskLocked()||manualActive()||recRunActive()||REC_UI.holdTimer||(REC_UI.starting&&REC_UI.startCtx));
   if(!urgent&&(isTyping(e.target)||anyModalOpen()))return;
   if(!urgent&&(e.ctrlKey||e.metaKey||e.altKey)){
     if(e.metaKey)cancelDriveInput(); // macOS Cmd+Tab 切走时立即安全停车
@@ -6895,6 +7236,7 @@ window.addEventListener('keydown',e=>{
   // 空格永远是急停：不管在哪个页面，都不能让回放/遥控继续
   if(space){
     e.preventDefault();
+    if(CUR_PAGE==='task1'){if(!e.repeat)vehicleStop();return;}
     stopNow();
     recAnimStop();
     if(CUR_PAGE==='cam'){ simFlashRequest(); camStopFeedback(); }
@@ -6928,7 +7270,7 @@ setInterval(()=>{
   if(!moveCount())return;
   const onDrive=$('#p-drive').classList.contains('on');
   const onCamLive=$('#p-cam').classList.contains('on')&&CAM_SUB==='live';
-  if(onDrive||onCamLive)send();
+  if(onDrive||onCamLive||taskDriving())send();
 },100);
 
 /* ---- 安全锁 + 点动 ---- */
@@ -7224,7 +7566,7 @@ async function setTrim(source='pwm'){
 async function previewTrim(){
   const off=_trimOffFromInputs('pwm');
   try{
-    const r=await api('/api/steer/preview?offset_pwm='+encodeURIComponent(off)+'&sec=1.0',{method:'POST'});
+    const r=await api('/api/steer/preview?offset_pwm='+encodeURIComponent(off)+'&sec=1.0',{method:'POST',headers:driveHeaders()});
     if(!r.ok) toast(r.msg||'预览失败',true);
     else toast(`预览前轮：PWM ${r.pwm ?? (1500+off)}（舵 ${(90-off*0.09).toFixed(1)}°）约 ${(r.sec||1).toFixed(1)}s，未写入配置`);
   }catch(e){ toast('预览失败：'+(e&&e.message),true); }
@@ -7503,7 +7845,7 @@ async function jog(d){
   $('#tpMsg').textContent=`点动${d==='fwd'?'前进':'后退'} · PWM ${pwm} · ${(ms/1000).toFixed(2)}s`
     +(pwm===1395 && ms>=1000?' · 首次换向另需约 0.4 秒':'');
   try{
-    const r=await api(`/api/jog?dir=${d}&ms=${ms}&spd=${spd}`,{method:'POST'});
+    const r=await api(`/api/jog?dir=${d}&ms=${ms}&spd=${spd}`,{method:'POST',headers:driveHeaders()});
     if(req!==lastDrive)return recheckStop(req);
     if(!r.ok)throw new Error(r.msg||'请求未确认');
     // 从收到确认时保守计时；倒车可能另有 320 ms 中位 + 140/240 ms 换向辅助。

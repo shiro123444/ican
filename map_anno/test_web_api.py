@@ -416,6 +416,10 @@ def main():
         ok("手动接管" in W.REPLAY.status().get("reason", ""), "中止原因")
 
         # 5. 暂停/继续（用长一点的录制）
+        st, r = call('/api/replay/start', 'POST')
+        ok(st == 409 and not r['ok'], '持有遥控权时禁止启动回放')
+        st, r = call('/api/teleop/stop', 'POST')
+        ok(st == 200 and r['ok'], '松开遥控再回放')
         long_blocks = [{"speed": 60, "steer": 0, "dur": 1.2, "gap": 0}]
         st, r = call("/api/recording/save?name=" + urllib.parse.quote(rec_name),
                      "POST", {"blocks": long_blocks})
