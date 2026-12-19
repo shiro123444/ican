@@ -2,27 +2,27 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<title>iCAN 任务一 · 10分钟现场极速建图标定台</title>
+<title>iCAN 任务一 · 建图、标注与发车</title>
 <style>
   :root {
-    --bg: #0f172a;
-    --panel: #1e293b;
-    --border: #334155;
-    --text: #f8fafc;
-    --muted: #94a3b8;
-    --accent: #38bdf8;
-    --ok: #22c55e;
-    --warn: #f59e0b;
-    --err: #ef4444;
+    --bg: #101a22;
+    --panel: #182832;
+    --border: #344850;
+    --text: #f3f5ef;
+    --muted: #b1c0bf;
+    --accent: #6ed1bf;
+    --ok: #71d1a1;
+    --warn: #e8b45e;
+    --err: #f07872;
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    margin: 0; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
     background: var(--bg); color: var(--text); display: flex; height: 100vh; overflow: hidden;
   }
   #sidebar {
-    width: 390px; background: var(--panel); border-right: 1px solid var(--border);
-    padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+    width: 420px; min-width: 350px; background: var(--panel); border-right: 1px solid var(--border);
+    padding: 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
   }
   h1 { font-size: 16px; margin: 0; color: var(--accent); }
   .sub { font-size: 12px; color: var(--muted); line-height: 1.4; }
@@ -30,6 +30,20 @@
     background: rgba(15, 23, 42, 0.55); border: 1px solid var(--border);
     border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px;
   }
+  .card[data-step] { display:none; }
+  .card[data-step].current-step { display:flex; }
+  #stepNav { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; }
+  #stepNav button { min-height:46px; padding:6px 4px; background:#223943; color:var(--muted); line-height:1.25; }
+  #stepNav button.active { background:#24574f; color:#fff; box-shadow:inset 0 -3px var(--accent); }
+  #stepNav button.done { color:var(--ok); }
+  .step-kicker { color:var(--accent); font-size:12px; }
+  .step-heading { font-size:21px; line-height:1.2; margin:0; }
+  .step-copy { color:var(--muted); line-height:1.5; font-size:13px; margin:0; }
+  button { min-height:36px; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline:3px solid #f4d47a; outline-offset:2px; }
+  .danger { background:#a84340; }
+  .speed-choice { padding:10px; border:1px solid var(--border); border-radius:5px; flex:1; }
+  .speed-choice input { accent-color:var(--accent); }
   .card-title { font-size: 13px; font-weight: 600; color: #e2e8f0; display: flex; justify-content: space-between; }
   .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
@@ -37,15 +51,16 @@
     background: #0f172a; border: 1px solid var(--border); color: var(--text);
     border-radius: 4px; padding: 4px 6px; font-size: 12px; width: 72px;
   }
+  select { background:#0f172a; border:1px solid var(--border); color:var(--text); border-radius:4px; padding:7px; }
   input[type="text"].wide { width: 130px; }
   button {
-    background: #2563eb; color: #fff; border: none; border-radius: 5px;
+    background: #267c70; color: #fff; border: none; border-radius: 5px;
     padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
   }
   button:hover { filter: brightness(1.1); }
-  button.secondary { background: #334155; }
-  button.success { background: #16a34a; }
-  button.warn { background: #d97706; }
+  button.secondary { background: #3a5058; }
+  button.success { background: #277a5b; }
+  button.warn { background: #9b6822; }
   button.tool.active { outline: 2px solid var(--accent); background: #0284c7; }
   #main { flex: 1; display: flex; flex-direction: column; position: relative; }
   #topbar {
@@ -62,21 +77,41 @@
   .badge { padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 700; }
   .badge.ok { background: rgba(34,197,94,0.2); color: var(--ok); }
   .badge.err { background: rgba(239,68,68,0.2); color: var(--err); }
+  @media (max-width:760px) {
+    body { height:auto; min-height:100vh; overflow:auto; flex-direction:column; }
+    #sidebar { width:100%; min-width:0; max-height:none; overflow:visible; border-right:0; }
+    #main { min-height:55vh; }
+    #topbar { position:sticky; top:0; z-index:2; }
+    #canvas-wrap { min-height:52vh; }
+  }
 </style>
 </head>
 <body>
   <div id="sidebar">
     <div>
-      <h1>iCAN 任务一 · 10分钟现场标定台</h1>
-      <div class="sub">滚轮缩放 · 右键/按住空格拖拽画布 · 选中上方工具后点击地图即可落点</div>
+      <h1>任务一 · 比赛准备</h1>
+      <div class="sub">从车上建图，完成标注和仿真，再选择路线启动。</div>
     </div>
 
-    <div class="card">
-      <div class="card-title"><span>① 拉取新图 & 围挡自动摆正</span><span id="estDeg" class="sub"></span></div>
+    <nav id="stepNav" aria-label="比赛准备步骤">
+      <button class="active" data-goto="1" onclick="showStep(1)">建图</button>
+      <button data-goto="2" onclick="showStep(2)">标注</button>
+      <button data-goto="3" onclick="showStep(3)">校验与推送</button>
+      <button data-goto="4" onclick="showStep(4)">启动</button>
+    </nav>
+
+    <div class="card current-step" data-step="1">
+      <span class="step-kicker">第 1 步</span><h2 class="step-heading">建图并保存</h2>
+      <p class="step-copy">在车端地图页启动 GMapping，遥控小车慢速走完赛道后，在这里停止并保存。保存后地图会自动拉到电脑。</p>
+      <label>建图方式<select id="slamEngine"><option value="gmapping">GMapping（推荐）</option><option value="cartographer">Cartographer</option></select></label>
+      <div class="row"><button class="success" onclick="mapAction('start')">开始建图</button><button class="secondary" onclick="mapAction('stop')">停止建图</button></div>
+      <div class="row"><label>保存地图名 <input type="text" id="saveMapName" class="wide" placeholder="自动按时间命名"></label><button onclick="mapAction('save')">保存并载入地图</button></div>
+      <div class="sub">已有车端地图可直接填名称并拉取：</div>
       <div class="row">
         <input type="text" id="remoteMapName" class="wide" value="field_live" placeholder="车端地图名" />
         <button class="secondary" onclick="pullMap()">从车端拉取地图</button>
       </div>
+      <div class="card-title"><span>地图自动摆正</span><span id="estDeg" class="sub"></span></div>
       <div class="row">
         <label>旋转° <input type="number" id="rotDeg" step="0.1" value="0" /></label>
         <label>ΔX <input type="number" id="shiftX" step="0.05" value="0" /></label>
@@ -86,10 +121,12 @@
         <button class="secondary" onclick="fillAutoAngle()">填入自动墙角</button>
         <button onclick="applyRectify()">摆正并重采样(5cm)</button>
       </div>
+      <button onclick="showStep(2)">地图就绪，继续标注</button>
     </div>
 
-    <div class="card">
-      <div class="card-title"><span>② 现场实测要素 (可点选地图或手填)</span></div>
+    <div class="card" data-step="2">
+      <span class="step-kicker">第 2 步</span><h2 class="step-heading">标出赛道要素</h2>
+      <p class="step-copy">选择地图上方对应工具后点地图。起点、斑马线、两个锥桶、红绿灯和终点都确认后再继续。</p>
       <div class="row">
         <label>起点1 X <input type="number" id="startX" step="0.02" /></label>
         <label>Y <input type="number" id="startY" step="0.02" /></label>
@@ -129,17 +166,31 @@
       <div class="row">
         <label><input type="checkbox" id="skipWalkBack" /> 裁判确认返程斑马线不停车 (--skip-walk-back)</label>
       </div>
+      <button onclick="showStep(3)">标注完成，生成路线</button>
     </div>
 
-    <div class="card">
-      <div class="card-title"><span>③ 极速拟合 + 仿真校验 + 推车</span><span id="buildBadge"></span></div>
+    <div class="card" data-step="3">
+      <span class="step-kicker">第 3 步</span><h2 class="step-heading">仿真校验并推送</h2>
+      <p class="step-copy">先生成两档路线并确认都通过仿真。修改标注后必须重新生成，再推送到车上。</p>
+      <div class="card-title"><span>校验状态</span><span id="buildBadge"></span></div>
       <div class="row">
         <button class="success" style="flex:1;padding:9px;" onclick="buildCourse()">⚡ 生成稳妥(0.55) + 冲刺(0.95)路线</button>
       </div>
       <div class="row">
-        <button style="flex:1;" onclick="pushCar()">🚀 一键推送地图与双路线到小车</button>
+        <button style="flex:1;" onclick="pushCar()">推送地图与两条路线到小车</button>
       </div>
       <div id="status">等待操作…</div>
+      <button onclick="showStep(4)">已推送，前往启动</button>
+    </div>
+
+    <div class="card" data-step="4">
+      <span class="step-kicker">第 4 步</span><h2 class="step-heading">启动任务一</h2>
+      <p class="step-copy">发车前确认车辆在起点、场地安全、急停可用。启动会运行底盘所需节点与任务路线；紧急情况请使用独立急停。</p>
+      <label class="speed-choice"><input type="radio" name="runSpeed" value="safe" checked> 稳妥路线 · 0.55 m/s（建议首跑）</label>
+      <label class="speed-choice"><input type="radio" name="runSpeed" value="fast"> 冲刺路线 · 0.95 m/s</label>
+      <label><input type="checkbox" id="runConfirm"> 我已确认车辆静止、场地安全且急停可用</label>
+      <div class="row"><button class="success" onclick="startRun()">确认启动</button><button class="danger" onclick="stopRun()">停止本向导启动的任务</button></div>
+      <div id="runStatus" class="sub" role="status">等待启动</div>
     </div>
   </div>
 
@@ -166,6 +217,7 @@ let mapImg = new Image();
 let cam = { x: 7.2, y: 0.7, scale: 52 }; // pixels per metre
 let tool = 'pan';
 let dragging = false, lastMouse = null, spaceDown = false;
+let currentStep = 1;
 
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
@@ -183,6 +235,18 @@ window.addEventListener('keyup', e => { if (e.code === 'Space') spaceDown = fals
 function setTool(t) {
   tool = t;
   document.querySelectorAll('button.tool').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+}
+
+function showStep(n) {
+  currentStep = n;
+  document.querySelectorAll('.card[data-step]').forEach(card => card.classList.toggle('current-step', +card.dataset.step === n));
+  document.querySelectorAll('#stepNav button').forEach(btn => {
+    btn.classList.toggle('active', +btn.dataset.goto === n);
+    btn.classList.toggle('done', +btn.dataset.goto < n);
+    btn.setAttribute('aria-current', +btn.dataset.goto === n ? 'step' : 'false');
+  });
+  if (n === 2) setTool('start');
+  if (n === 1) setTool('pan');
 }
 
 function worldToScreen(wx, wy) {
@@ -305,6 +369,26 @@ async function post(url, data) {
   return await res.json();
 }
 
+async function mapAction(action) {
+  const engine = document.getElementById('slamEngine').value;
+  const name = document.getElementById('saveMapName').value.trim();
+  const prompts = {
+    start: '开始车端建图？请确认车辆可以安全遥控，启动建图不会自动驾驶。',
+    stop: '停止车端建图？',
+    save: '保存当前地图并载入电脑？同名地图不会覆盖。'
+  };
+  if (!confirm(prompts[action])) return;
+  logStatus(action === 'start' ? '正在车端启动建图…' : action === 'stop' ? '正在停止车端建图…' : '正在保存并下载地图…');
+  const r = await post('/api/map_action', { action, engine, name });
+  if (!r.ok) { logStatus('地图操作失败：' + (r.error || r.msg || '未知错误'), false); return; }
+  if (action === 'save') {
+    document.getElementById('remoteMapName').value = r.name;
+    await reloadState();
+    showStep(2);
+  }
+  logStatus(r.msg || r.message || (action === 'start' ? '建图已启动。请慢速遥控走完赛道。' : action === 'stop' ? '建图已停止。' : `地图 ${r.name} 已保存并载入。`), true);
+}
+
 function logStatus(txt, ok = null) {
   document.getElementById('status').textContent = txt;
   const b = document.getElementById('buildBadge');
@@ -383,10 +467,34 @@ async function pullMap() {
 }
 
 async function pushCar() {
+  if (!S || !S.last_build || !S.last_build.ok) { logStatus('请先完成路线仿真并通过校验。', false); return; }
   logStatus('正在通过 SSH/SCP 推送地图 + plan_safe.json + plan_fast.json 到小车…');
-  const r = await post('/api/push_car', {});
+  const r = await post('/api/push_car', { landmarks: readForm(), skip_walk_back: document.getElementById('skipWalkBack').checked });
   if (!r.ok) { logStatus('推送失败:\n' + r.error, false); return; }
   logStatus(`推送成功 -> ${r.remote_ws}\n已上传: ${r.uploaded.join(', ')}`, true);
+}
+
+async function startRun() {
+  if (!document.getElementById('runConfirm').checked) {
+    document.getElementById('runStatus').textContent = '请先确认车辆静止、场地安全且急停可用。';
+    return;
+  }
+  if (!confirm('现在向小车启动任务一？发车后请勿触碰车辆或操作遥控。')) return;
+  const speed = document.querySelector('input[name="runSpeed"]:checked').value;
+  document.getElementById('runStatus').textContent = '正在连接小车并启动任务…';
+  const r = await post('/api/start_run', { speed });
+  document.getElementById('runStatus').textContent = r.ok
+    ? `已请求启动 ${r.plan}。运行日志：${r.log}`
+    : `启动失败：${r.error || '未知错误'}`;
+  if (r.ok) document.getElementById('runConfirm').checked = false;
+}
+
+async function stopRun() {
+  if (!confirm('向任务进程发送停止信号？紧急情况仍需使用独立硬件急停。')) return;
+  const r = await post('/api/stop_run', {});
+  document.getElementById('runStatus').textContent = r.ok
+    ? (r.message || '已发送停止信号。')
+    : `停止失败：${r.error || '未知错误'}`;
 }
 
 function drawBox(box, stroke, fill, label) {

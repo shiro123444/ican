@@ -17,6 +17,7 @@ import io
 import json
 import math
 from pathlib import Path
+import shlex
 import time
 import urllib.parse
 
@@ -566,9 +567,6 @@ def push_live_to_car(field_yaml: Path, out_dir: Path):
     cfg, err = car_ssh.load_car_cfg()
     if err:
         return {'ok': False, 'error': car_ssh.car_hint(err)}
-    tr = car_ssh.resolve_transport(cfg)
-    if tr['err']:
-        return {'ok': False, 'error': tr['err']}
     ws = car_ssh.car_remote_ws(cfg)
     files = [
         Path(field_yaml).with_suffix('.pgm'),
@@ -582,10 +580,9 @@ def push_live_to_car(field_yaml: Path, out_dir: Path):
     for f in files:
         if not f.exists():
             return {'ok': False, 'error': f'missing local file: {f}'}
-        cmd, env = car_ssh.build_scp_to_cmd(cfg, tr, str(f), f"{ws}/{f.name}")
-        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=20)
-        if proc.returncode != 0:
-            return {'ok': False, 'error': f"scp {f.name} failed: {proc.stderr.strip() or proc.stdout.strip()}"}
+        rc, output = car_ssh.car_upload(cfg, str(f), f"{ws}/{f.name}", timeout=30)
+        if rc != 0:
+            return {'ok': False, 'error': f"scp {f.name} failed: {output.strip()}"}
         uploaded.append(f.name)
     return {'ok': True, 'remote_ws': ws, 'uploaded': uploaded}
 
@@ -597,26 +594,104 @@ def pull_map_from_car(remote_name: str, dest_dir: Path):
     cfg, err = car_ssh.load_car_cfg()
     if err:
         return {'ok': False, 'error': car_ssh.car_hint(err)}
-    tr = car_ssh.resolve_transport(cfg)
-    if tr['err']:
-        return {'ok': False, 'error': tr['err']}
     ws = car_ssh.car_remote_ws(cfg)
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     stem = Path(remote_name).stem
-    for subdir in ('', 'maps/'):
+    for subdir in ('', 'maps/', 'src/racecar/map/', 'src/racecar/maps/'):
         ok_both = True
         for ext in ('.pgm', '.yaml'):
             remote_path = f"{ws}/{subdir}{stem}{ext}"
             local_path = dest_dir / f"{stem}{ext}"
-            cmd, env = car_ssh.build_scp_from_cmd(cfg, tr, remote_path, str(local_path))
-            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=20)
-            if proc.returncode != 0 or not local_path.exists():
+            rc, _output = car_ssh.car_download(cfg, remote_path, str(local_path), timeout=30)
+            if rc != 0 or not local_path.exists():
                 ok_both = False
                 break
         if ok_both:
             return {'ok': True, 'field_yaml': str(dest_dir / f"{stem}.yaml")}
     return {'ok': False, 'error': f'Could not find {stem}.pgm/.yaml in {ws}/ or {ws}/maps/'}
+
+
+def car_console_request(path: str, *, post: bool = False):
+    """Call the car's existing local web-console API over SSH, returning its JSON response."""
+    import car_ssh
+    cfg, err = car_ssh.load_car_cfg()
+    if err:
+        return {'ok': False, 'error': car_ssh.car_hint(err)}
+    rc, output = car_ssh.car_exec(
+        cfg, f"curl -sS {'-X POST ' if post else ''}http://127.0.0.1:8088{shlex.quote(path)}",
+        timeout=20)
+    if rc != 0:
+        return {'ok': False, 'error': output.strip() or '无法连接车端控制台 8088'}
+    try:
+        payload = json.loads(output)
+    except json.JSONDecodeError:
+        return {'ok': False, 'error': f'车端控制台返回了无法识别的内容：{output[:300]}'}
+    if not payload.get('ok', False):
+        return {'ok': False, 'error': payload.get('msg') or payload.get('error') or str(payload)}
+    return payload
+
+
+def start_task1_on_car(speed: str):
+    """Start the selected, already-uploaded task plan and its horizontal-light camera node."""
+    if speed not in ('safe', 'fast'):
+        return {'ok': False, 'error': '路线选择无效'}
+    import car_ssh
+    cfg, err = car_ssh.load_car_cfg()
+    if err:
+        return {'ok': False, 'error': car_ssh.car_hint(err)}
+    ws = car_ssh.car_remote_ws(cfg)
+    plan = f'{ws}/plan_{speed}.json'
+    field = f'{ws}/field_live.yaml'
+    pidfile = f'{ws}/.task1_live.pid'
+    preflight = (
+        f'test -s {shlex.quote(plan)} && test -s {shlex.quote(field)} || '
+        f'{{ echo "缺少已推送的路线或地图"; exit 2; }}; '
+        f'if test -s {shlex.quote(pidfile)} && kill -0 "$(cat {shlex.quote(pidfile)})" 2>/dev/null; '
+        f'then echo "任务一已经在运行"; exit 3; fi'
+    )
+    rc, output = car_ssh.car_exec(cfg, preflight, timeout=10)
+    if rc != 0:
+        return {'ok': False, 'error': output.strip() or '发车预检失败'}
+    base = car_console_request('/api/start/car', post=True)
+    if not base.get('ok'):
+        return {'ok': False, 'error': '底盘与传感器启动失败：' + base.get('error', base.get('msg', '未知错误'))}
+    logfile = f'{ws}/task1_live.log'
+    # Repeat checks immediately before launch to reduce the window for duplicate starts.
+    script = (
+        f'test -s {shlex.quote(plan)} && test -s {shlex.quote(field)} || '
+        f'{{ echo "缺少已推送的路线或地图"; exit 2; }}; '
+        f'if test -s {shlex.quote(pidfile)} && kill -0 "$(cat {shlex.quote(pidfile)})" 2>/dev/null; '
+        f'then echo "任务一已经在运行"; exit 3; fi; '
+        f"nohup bash -c 'trap \"kill $task $cam 2>/dev/null || true\" EXIT TERM INT; "
+        f"source /opt/ros/humble/setup.bash 2>/dev/null; "
+        f"source {shlex.quote(ws + '/install/setup.bash')} 2>/dev/null; "
+        f"ros2 run racecar yolo_traffic_light_node.py --ros-args -p light_backend:=horizontal & cam=$!; "
+        f"python3 {shlex.quote(ws + '/task1_ros.py')} {shlex.quote(plan)} --field {shlex.quote(field)} & task=$!; wait $task' "
+        f'>{shlex.quote(logfile)} 2>&1 </dev/null & echo $! > {shlex.quote(pidfile)}; '
+        f'sleep 1; kill -0 "$(cat {shlex.quote(pidfile)})" 2>/dev/null || '
+        f'{{ cat {shlex.quote(logfile)}; rm -f {shlex.quote(pidfile)}; exit 4; }}; echo 已启动'
+    )
+    rc, output = car_ssh.car_exec(cfg, script, timeout=12)
+    if rc != 0:
+        return {'ok': False, 'error': output.strip() or '任务一启动失败'}
+    return {'ok': True, 'message': output.strip(), 'plan': f'plan_{speed}.json', 'log': logfile}
+
+
+def stop_task1_on_car():
+    """Stop only the process recorded by this workflow's pid file."""
+    import car_ssh
+    cfg, err = car_ssh.load_car_cfg()
+    if err:
+        return {'ok': False, 'error': car_ssh.car_hint(err)}
+    ws = car_ssh.car_remote_ws(cfg)
+    pidfile = f'{ws}/.task1_live.pid'
+    script = (f'if test -s {shlex.quote(pidfile)}; then '
+              f'pid="$(cat {shlex.quote(pidfile)})"; kill -TERM "$pid" 2>/dev/null || true; '
+              f'rm -f {shlex.quote(pidfile)}; echo 已发送停止信号; '
+              f'else echo 任务一没有通过本向导启动; fi')
+    rc, output = car_ssh.car_exec(cfg, script, timeout=10)
+    return {'ok': rc == 0, 'message': output.strip(), 'error': output.strip() if rc else ''}
 
 
 def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: int = 8098):
@@ -628,6 +703,9 @@ def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: 
         'landmarks': default_competition_landmarks(),
         'skip_walk_back': False,
         'last_build': None,
+        'pushed': False,
+        'built_landmarks': None,
+        'built_skip_walk_back': None,
     }
     html_path = HERE / 'task1_live.html'
 
@@ -665,6 +743,7 @@ def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: 
                     'landmarks': state['landmarks'],
                     'skip_walk_back': state['skip_walk_back'],
                     'last_build': state['last_build'],
+                    'pushed': state['pushed'],
                 })
                 return
             if parsed.path == '/api/map.png':
@@ -692,6 +771,8 @@ def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: 
                     meta = rectify_map(src, out_stem, rotate_deg=rot, shift_xy=(sx, sy),
                                        clean_interior_unknown=clean)
                     state['active_field'] = Path(meta['yaml_path'])
+                    state['last_build'] = None
+                    state['pushed'] = False
                     self._json({'ok': True, 'meta': meta})
                     return
                 if self.path == '/api/preset_1m':
@@ -706,6 +787,8 @@ def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: 
                 if self.path == '/api/build':
                     if 'landmarks' in body:
                         state['landmarks'] = body['landmarks']
+                        state['last_build'] = None
+                        state['pushed'] = False
                     if 'skip_walk_back' in body:
                         state['skip_walk_back'] = bool(body['skip_walk_back'])
                     speeds = tuple(float(v) for v in body.get('speeds', [0.55, 0.95]))
@@ -717,6 +800,9 @@ def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: 
                         skip_walk_back=state['skip_walk_back'],
                     )
                     state['last_build'] = res
+                    state['built_landmarks'] = json.loads(json.dumps(state['landmarks']))
+                    state['built_skip_walk_back'] = state['skip_walk_back']
+                    state['pushed'] = False
                     self._json(res)
                     return
                 if self.path == '/api/pull_map':
@@ -725,11 +811,71 @@ def serve_ui(initial_field: Path, out_dir: Path, host: str = '127.0.0.1', port: 
                     if res.get('ok'):
                         state['raw_field'] = Path(res['field_yaml'])
                         state['active_field'] = Path(res['field_yaml'])
+                        state['last_build'] = None
+                        state['pushed'] = False
                     self._json(res)
                     return
                 if self.path == '/api/push_car':
+                    if not state['last_build'] or not state['last_build'].get('ok'):
+                        self._json({'ok': False, 'error': '请先生成并通过路线校验'}, status=409)
+                        return
+                    if (body.get('landmarks') != state['built_landmarks'] or
+                            bool(body.get('skip_walk_back')) != state['built_skip_walk_back']):
+                        self._json({'ok': False, 'error': '标注已变化，请重新生成并校验路线'}, status=409)
+                        return
                     res = push_live_to_car(state['active_field'], state['out_dir'])
+                    state['pushed'] = bool(res.get('ok'))
                     self._json(res)
+                    return
+                if self.path == '/api/map_action':
+                    action = str(body.get('action', ''))
+                    if action == 'start':
+                        engine = str(body.get('engine', 'gmapping'))
+                        if engine not in ('gmapping', 'cartographer'):
+                            self._json({'ok': False, 'error': '未知建图方式'}, status=400)
+                            return
+                        endpoint = f'/api/map/slam?engine={engine}&on=1'
+                        res = car_console_request(endpoint, post=True)
+                    elif action == 'stop':
+                        res = car_console_request('/api/map/slam?engine=gmapping&on=0', post=True)
+                    elif action == 'save':
+                        name = str(body.get('name', '')).strip()
+                        if not name:
+                            name = time.strftime('field_%Y%m%d_%H%M%S')
+                        if not all(c.isalnum() or c in '_-' for c in name):
+                            self._json({'ok': False, 'error': '地图名只能包含中文、英文、数字、下划线和短横线'}, status=400)
+                            return
+                        endpoint = ('/api/map/save?name=' + urllib.parse.quote(name) +
+                                    '&overwrite=0&set_active=1')
+                        res = car_console_request(endpoint, post=True)
+                        if res.get('ok'):
+                            pulled = pull_map_from_car(name, state['out_dir'])
+                            if pulled.get('ok'):
+                                state['raw_field'] = Path(pulled['field_yaml'])
+                                state['active_field'] = Path(pulled['field_yaml'])
+                                state['last_build'] = None
+                                state['pushed'] = False
+                                res['field_yaml'] = pulled['field_yaml']
+                            else:
+                                res = {'ok': False, 'error': '车上已存图，但下载到电脑失败：' + pulled.get('error', '')}
+                    else:
+                        self._json({'ok': False, 'error': '未知地图操作'}, status=400)
+                        return
+                    self._json(res, status=200 if res.get('ok') else 502)
+                    return
+                if self.path == '/api/start_run':
+                    if not state['last_build'] or not state['last_build'].get('ok'):
+                        self._json({'ok': False, 'error': '路线尚未通过仿真校验'}, status=409)
+                        return
+                    if not state['pushed']:
+                        self._json({'ok': False, 'error': '请先推送地图和路线到小车'}, status=409)
+                        return
+                    res = start_task1_on_car(str(body.get('speed', 'safe')))
+                    self._json(res, status=200 if res.get('ok') else 502)
+                    return
+                if self.path == '/api/stop_run':
+                    res = stop_task1_on_car()
+                    self._json(res, status=200 if res.get('ok') else 502)
                     return
             except Exception as exc:
                 self._json({'ok': False, 'error': str(exc)}, status=400)
