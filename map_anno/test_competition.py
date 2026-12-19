@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import Mock, patch
 import urllib.error
 import urllib.request
+import zipfile
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
@@ -302,6 +303,17 @@ class CompetitionTest(unittest.TestCase):
             self.assertTrue(self.action('stop', client='phone')['ok'])
             task.worker.join(2)
             self.assertFalse(task.alive())
+            item, = request(self.car + '/api/vehicle/runs')['items']
+            self.assertEqual(item['result'], 'stopped')
+            self.assertTrue(item['partial'])  # no actual child writers
+            self.assertTrue(self.action('pin_run', name=item['name'], keep=1)['ok'])
+            with urllib.request.urlopen(self.car + '/api/vehicle/run.zip?name=' + item['name']) as resp:
+                with zipfile.ZipFile(io.BytesIO(resp.read())) as archive:
+                    self.assertIsNone(archive.testzip())
+                    self.assertIn('config/plan_safe.json', archive.namelist())
+                    self.assertEqual(json.loads(archive.read('manifest.json'))['run_id'], task.run_id)
+                    self.assertIn(task.run_id.encode(), archive.read('task1.log'))
+            self.assertFalse(request(self.car + '/api/vehicle/run.zip?name=../')['ok'])
             self.assertTrue(stream.closed)
             task.disconnect()
             self.assertFalse(self.cam.paused)
@@ -333,6 +345,22 @@ class CompetitionTest(unittest.TestCase):
                 proceed.set()
                 stream.stop()
 
+    def test_cancel_and_complete_records(self):
+        version = self.deploy()
+        task = self.vm.task
+        def monitor():
+            self.vm.stop('取消准备')
+            return False
+        with patch.object(task, '_spawn'), patch.object(task, '_monitor', side_effect=monitor):
+            self.assertTrue(self.action('prepare', speed='safe', version=version)['ok'])
+            task.worker.join(2)
+        self.assertEqual(task.runs.listing()['items'][0]['result'], 'cancelled')
+        self.assertTrue(self.action('reset', stationary=1)['ok'])
+        with patch.object(task, '_spawn'), patch.object(task, '_monitor', return_value=True):
+            self.assertTrue(self.action('prepare', speed='fast', version=version)['ok'])
+            task.worker.join(2)
+        self.assertEqual({i['result'] for i in task.runs.listing()['items']}, {'cancelled', 'finished'})
+
     def test_child_exit_latches_and_releases_camera(self):
         version = self.deploy()
         task = self.vm.task
@@ -346,6 +374,7 @@ class CompetitionTest(unittest.TestCase):
             self.assertEqual(terminate.call_count, 3)
         self.assertEqual(self.vm.mode, 'stopped')
         self.assertIn('camera', self.vm.message)
+        self.assertEqual(task.runs.listing()['items'][0]['result'], 'failed')
         self.assertFalse(self.cam.paused)
         self.assertTrue(self.vm.latch.exists())
         self.assertFalse(self.post('jog')['ok'])
@@ -480,6 +509,10 @@ class CompetitionTest(unittest.TestCase):
             p.click('[data-stage="4"]')
             planner.locator('#pushButton').click()
             p.wait_for_selector('#taskCourse:visible')
+            p.wait_for_selector('#runSpace:visible')
+            p.uncheck('[data-record="enabled"]')
+            self.assertTrue(p.locator('[data-record="video"]').is_disabled())
+            p.check('[data-record="enabled"]')
             p.click('#taskPrepare')
             p.wait_for_selector('#taskConfirmed:enabled')
             self.assertEqual(stream.getvalue(), b'')

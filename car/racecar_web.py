@@ -97,7 +97,7 @@ except ImportError:      # pragma: no cover - Windows 上跑不到
 # ---------------------------------------------------------------------------
 # 全局配置（main 里填充）
 # ---------------------------------------------------------------------------
-UI_VERSION = 10         # 10=正式比赛、控制权和统一停车；9=摄像头模拟识别叠加
+UI_VERSION = 12         # 12=按趟场测记录；10=正式比赛、控制权和统一停车
 
 CONFIG = {
     "workspace": os.path.expanduser("~/racecar"),
@@ -8024,6 +8024,21 @@ def make_handler(camera, bridge):
                 return self._send(200, data, "image/x-icon")
             if path == '/api/vehicle':
                 return self._json(vehicle.snapshot())
+            if path == '/api/vehicle/runs':
+                try:
+                    return self._json(vehicle.task.runs.listing())
+                except (OSError, ValueError) as exc:
+                    return self._json(dict(ok=False, msg=str(exc)), 409)
+            if path == '/api/vehicle/run.zip':
+                try:
+                    if vehicle.task.alive():
+                        raise ValueError('请等任务结束后再下载')
+                    return vehicle.task.runs.download(self._q().get('name'), self)
+                except ValueError as exc:
+                    return self._json(dict(ok=False, msg=str(exc)), 409)
+                except OSError:
+                    self.close_connection = True
+                    return
             if path == '/api/vehicle/course':
                 try:
                     import cv2

@@ -9,6 +9,8 @@ import threading
 import time
 import uuid
 
+from run_store import RunStore, options
+
 
 class Task1Manager:
     def __init__(self, vehicle, camera, bridge):
@@ -22,6 +24,8 @@ class Task1Manager:
         self.started = self.elapsed = 0
         self.latest = {}
         self.received = 0
+        self.runs = RunStore(vehicle.store.root)
+        self.record_options = {}
 
     def alive(self):
         return bool(self.worker and self.worker.is_alive())
@@ -32,10 +36,11 @@ class Task1Manager:
                     elapsed=round(time.monotonic() - self.started if self.started else self.elapsed, 1),
                     cleaning=self.alive() and self.cancel.is_set())
 
-    def prepare(self, owner, folder, field, speed):
+    def prepare(self, owner, folder, field, speed, query=None):
         # Called under the vehicle lock. All waits happen on the worker.
         self.owner, self.speed = owner, speed
         self.run_id = uuid.uuid4().hex
+        self.record_options = options(query or {})
         self.latest, self.received, self.elapsed = {}, 0, 0
         self.cancel.clear()
         self.worker = threading.Thread(target=self._run, args=(folder, field), daemon=True)
@@ -71,8 +76,14 @@ class Task1Manager:
     def _spawn(self, name, args, log):
         if self.cancel.is_set():
             raise RuntimeError('已取消准备')
+        env = os.environ.copy()
+        env.pop('TASK1_RECORD', None)
+        run = self.runs.active
+        if run and run.env and (name == 'task' or (name == 'camera' and (run.opts['video'] or run.opts['vision']))):
+            env['TASK1_RECORD'] = run.env
         self.processes[name] = subprocess.Popen(
             args, cwd=self.vehicle.ws, start_new_session=True, bufsize=0,
+            env=env,
             stdin=subprocess.PIPE if name == 'task' else subprocess.DEVNULL,
             stdout=log, stderr=subprocess.STDOUT)
 
@@ -136,6 +147,7 @@ class Task1Manager:
         error = ''
         try:
             self.bridge.quiet()
+            self.runs.begin(self.run_id, folder, field, self.speed, self.record_options)
             if self.camera and not self.camera.pause():
                 raise RuntimeError('摄像头未释放')
             device = self.camera.device if self.camera else 20
@@ -160,6 +172,10 @@ class Task1Manager:
             error = str(exc)
         finally:
             with v.lock:
+                interrupted = v.mode == 'stopped'
+                result = ('stopped' if self.started else 'cancelled') if interrupted else (
+                    'finished' if finished else 'failed' if error else 'cancelled')
+                reason = v.message if interrupted else ('已完赛' if finished else error or '已取消准备')
                 self.cancel.set()
                 self.disconnect()
                 if self.started:
@@ -178,6 +194,10 @@ class Task1Manager:
                     except Exception as exc:
                         with v.lock:
                             v.mode, v.message = 'stopped', f'{name} 停止未确认：{exc}'
+                            result, reason = 'failed', reason + '；' + v.message
                     v.zero()
-            if restore_camera and 'camera' not in self.processes:
-                self.camera.resume()
+            try:
+                if restore_camera and 'camera' not in self.processes:
+                    self.camera.resume()
+            finally:
+                self.runs.end(result, reason, self.latest)

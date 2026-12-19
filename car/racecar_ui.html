@@ -1051,6 +1051,15 @@ html[data-theme="dark"]{
 .taskSide label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
 .taskSide input[type=text],.taskSide select{min-width:0;width:100%;padding:10px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--bg);color:var(--ink)}
 .taskSide input[type=range]{width:100%}
+#runPanel{border-top:1px solid var(--line-2);padding-top:8px;overflow-wrap:anywhere;font-size:14px;line-height:1.5}
+#runPanel :is(summary,label,a,button){min-height:44px;cursor:pointer}
+#runPanel summary{line-height:44px;font-weight:600}
+#runPanel label{flex-wrap:nowrap}
+#runPanel a{display:inline-flex;align-items:center;color:var(--business-ink)}
+#runPanel :focus-visible{outline:2px solid var(--business);outline-offset:2px}
+#runPanel .runEntry{padding:8px 0;border-top:1px solid var(--line-2)}
+#runPanel .runAlert{color:var(--danger-ink)}
+#runSpace{font-variant-numeric:tabular-nums;color:var(--ink-2)}
 #taskPlanner{border:0;width:100%;height:max(560px,calc(100dvh - 230px));border-radius:var(--r-md)}
 @media(max-width:950px){.taskGrid{grid-template-columns:1fr}.taskMap{min-height:180px}.taskMap>*{max-height:38vh}#taskPlanner{height:80dvh}#taskOwner{max-width:48%}}
 @media(max-width:540px){#taskTabs button{min-width:0;padding:0 2px;font-size:13px}#taskDock .btn{padding:0 10px}#taskOwner{order:2;max-width:100%}#taskOwner:empty{display:none}#taskName{font-size:16px}}
@@ -1692,6 +1701,20 @@ html[data-theme="dark"]{
             <button class="btn" id="taskLaunch" onclick="taskAction('start')" disabled>确认发车</button>
             <button class="btn ghost" id="taskCancel" hidden onclick="vehicleStop()">取消准备并锁定</button>
             <div class="mut">准备就绪后按裁判口令发车。网页失联时车辆仍可能运行，请使用独立硬件急停。</div>
+            <div id="runPanel">
+              <div class="row wrap"><strong>场测记录</strong><span id="runState" role="status" aria-atomic="true">正在读取…</span></div>
+              <div id="runSpace"></div><div id="runWarning" class="runAlert" role="alert"></div>
+              <label><input type="checkbox" data-record="enabled" checked>每趟自动记录</label>
+              <details><summary>记录内容</summary>
+                <label><input type="checkbox" data-record="video" checked>原始摄像头视频</label>
+                <label><input type="checkbox" data-record="motion" checked>轨迹、速度和控制指令</label>
+                <label><input type="checkbox" data-record="vision" checked>逐帧灯色和斑马线</label>
+                <label><input type="checkbox" data-record="system" checked>系统负载</label>
+                <label><input type="checkbox" data-record="raw">原始雷达和 IMU（增加负载）</label>
+                <div class="mut">随发车准备开始，包含任务事件、日志和部署信息。设置仅用于本页发起的任务。</div>
+              </details>
+              <details><summary id="runCount">查看与下载记录</summary><div id="runHistory"></div></details>
+            </div>
           </div>
         </div>
       </section>
@@ -5306,8 +5329,54 @@ function renderVehicle(v){
   if($('#taskConfirmed').disabled)$('#taskConfirmed').checked=false;
   $('#taskLaunch').disabled=!$('#taskConfirmed').checked||TASK.busy||!fresh;
   $('#taskCancel').hidden=!['ready','preparing'].includes(v.mode);
-  if(TASK.stage===5)drawTaskCourse(v);
+  if(TASK.stage===5){drawTaskCourse(v);refreshRuns(v,fresh);}
 }
+const runLabels={finished:'完赛',stopped:'停车',cancelled:'取消准备',failed:'失败',interrupted:'中断',recording:'记录中'};
+let runKey='',runNext=0,runLoading=false,runRendered='';
+function refreshRuns(v,fresh){
+  const enabled=$('[data-record="enabled"]');
+  for(const input of $$('[data-record]'))input.disabled=!fresh||TASK.busy||v.mode!=='idle'||(input!==enabled&&!enabled.checked);
+  const key=v.instance+':'+v.run_id+':'+v.mode+':'+v.cleaning;
+  if(key!==runKey){runKey=key;runNext=0;runRendered='';$('#runHistory').replaceChildren();$('#runState').textContent='正在读取…';$('#runWarning').textContent=$('#runSpace').textContent='';}
+  if(!fresh){$('#runState').textContent='记录状态未知';return;}
+  if(runLoading||performance.now()<runNext)return;
+  runLoading=true;runNext=performance.now()+2500;
+  const set=(id,text)=>{if($(id).textContent!==text)$(id).textContent=text;};
+  api('/api/vehicle/runs',{signal:AbortSignal.timeout(3500)}).then(r=>{
+    if(key!==runKey)return;
+    if(!r.ok)throw Error(r.msg||'请更新车端记录服务');
+    const current=v.run_id?r.items.find(i=>i.name.endsWith('_'+v.run_id)):r.items[0];
+    const state=i=>!i.result?'未封存':i.result==='recording'?'记录中':(i.partial?'部分保存':'已保存')+' · '+runLabels[i.result];
+    set('#runState',current?state(current):v.run_id?'本趟无记录':'尚无记录');
+    const mb=n=>(n/1048576).toFixed(1)+' MiB';
+    set('#runSpace',`${current?'本趟 '+mb(current.size)+' · ':''}剩余 ${(r.free/2**30).toFixed(1)} GiB，约 ${r.minutes} 分钟（按 1 MiB/s 估算）`);
+    set('#runWarning',[r.error,r.free<=r.reserve?'剩余不足 1 GiB，无法继续记录':'',...(current?.warnings||[])].filter(Boolean).join('；'));
+    set('#runCount',`查看与下载记录（${r.items.length}）`);
+    const signature=JSON.stringify(r.items.filter(i=>i.sealed));
+    if(signature===runRendered)return;
+    runRendered=signature;
+    const list=$('#runHistory');list.replaceChildren();
+    if(!r.items.length)list.textContent='发车准备后，记录会显示在这里。';
+    for(const i of r.items){
+      const row=document.createElement('div');row.className='runEntry';list.append(row);
+      row.textContent=`${i.name.slice(0,15).replace('_',' ')} · ${i.speed==='fast'?'冲刺':'稳妥'} · ${state(i)}`;
+      if(!i.sealed)continue;
+      const info=document.createElement('div');info.textContent=[i.version,i.reason,...(i.warnings||[])].filter(Boolean).join('；');row.append(info);
+      if(v.cleaning||['preparing','ready','starting','running'].includes(v.mode))continue;
+      const actions=document.createElement('div');actions.className='row wrap';row.append(actions);
+      const link=document.createElement('a');link.href=u('/api/vehicle/run.zip?name='+encodeURIComponent(i.name));link.textContent='下载 ZIP · '+mb(i.size);actions.append(link);
+      const pin=document.createElement('button');pin.className='btn ghost';pin.textContent=i.locked?'解除保护':'保护记录';actions.append(pin);
+      pin.onclick=async()=>{
+        pin.disabled=true;
+        try{
+          const res=await api('/api/vehicle/pin_run?'+new URLSearchParams({instance:v.instance,name:i.name,keep:i.locked?0:1}),{method:'POST',headers:driveHeaders()});
+          if(!res.ok)throw Error(res.msg);runNext=0;
+        }catch(e){taskMessage(e.message,true);}finally{pin.disabled=false;}
+      };
+    }
+  }).catch(e=>{if(key===runKey){set('#runState','记录状态未知');set('#runWarning',e.message);}}).finally(()=>{runLoading=false;});
+}
+$('[data-record="enabled"]').onchange=()=>{if(TASK.state)renderVehicle(TASK.state);};
 async function pollVehicle(){
   if(!CONN.started||TASK.polling||CUR_PAGE!=='task1'||document.hidden)return;
   TASK.polling=true; const epoch=TASK.epoch;
@@ -5388,6 +5457,7 @@ async function taskAction(action){
   }else if(action==='prepare'){
     if($('#taskPrepare').disabled)return;
     q.version=v.versions.current;q.speed=$('#taskSpeed').value;
+    for(const input of $$('[data-record]'))q['record_'+input.dataset.record]=input.checked?1:0;
     if(!confirm(`准备方案 ${q.version}（${q.speed==='fast'?'冲刺':'稳妥'}）？请确认已摆回起点。将锁定遥控并切换底盘、摄像头。`))return;
   }else if(action==='start'){
     if(!$('#taskConfirmed').checked||v.run_id!==TASK.mine||v.mode!=='ready')return;

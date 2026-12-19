@@ -34,6 +34,8 @@ class VehicleManager:
         self.hold = ''
         self.mapping_session = uuid.uuid4().hex
         self.task = Task1Manager(self, camera, bridge)
+        if not web.proc_running('task1_ros.py') and not web.proc_running('yolo_traffic_light_node.py'):
+            self.task.runs.recover()
         if self.latch.exists() or web.proc_running('task1_ros.py') or web.proc_running('competition.launch.py'):
             self.mode, self.message = 'stopped', '检测到上次未复位或外部任务，请检查实车与进程后复位'
 
@@ -268,6 +270,11 @@ class VehicleManager:
             self._expire()
             if q.get('instance') != self.instance:
                 raise ValueError('车端已切换或重启，请刷新状态')
+            if name == 'pin_run':
+                if self.task.alive() or q.get('keep') not in ('0', '1'):
+                    raise ValueError('请在任务结束后设置记录保护')
+                self.task.runs.pin(q.get('name'), q['keep'] == '1')
+                return
             if name == 'reset':
                 if self.mode not in ('stopped', 'finished') or q.get('stationary') != '1':
                     raise ValueError('请先确认实车已停')
@@ -319,7 +326,7 @@ class VehicleManager:
                 folder, field = self.store.verify(versions['current'])
                 self.latch.write_text('prepare', encoding='ascii')
                 self.mode, self.message = 'preparing', '等待独立底盘、IMU、雷达、视觉及起点定位'
-                self.task.prepare(owner, folder, field, speed)
+                self.task.prepare(owner, folder, field, speed, q)
             else:
                 raise ValueError('未知操作')
 

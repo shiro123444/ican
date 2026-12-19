@@ -228,6 +228,13 @@ class SignalDiagnostics:
 class LatestFrameReader:
     def __init__(self, cap):
         self.cap = cap
+        self.record = None
+        if os.environ.get('TASK1_RECORD'):
+            try:
+                import task1_record
+                self.record = task1_record.connect('camera')
+            except Exception as exc:
+                print('录像初始化失败:', exc, flush=True)
         self.lock = threading.Lock()
         self.stop_event = threading.Event()
         self.frame = None
@@ -242,12 +249,16 @@ class LatestFrameReader:
         while not self.stop_event.is_set():
             ok, frame = self.cap.read()
             if not ok or frame is None:
+                if self.record:
+                    self.record.stats['read_errors'] += 1
                 time.sleep(0.01)
                 continue
             with self.lock:
                 self.frame = frame
                 self.sequence += 1
                 self.last_frame_time = time.monotonic()
+            if self.record:
+                self.record.frame(self.sequence, self.last_frame_time, frame)
 
     def latest(self):
         with self.lock:
@@ -257,6 +268,8 @@ class LatestFrameReader:
         self.stop_event.set()
         self.thread.join(timeout=1.0)
         self.cap.release()
+        if self.record:
+            self.record.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -652,11 +665,15 @@ class YoloTrafficLightNode(Node):
         self._debounce(raw_state)
         # Use the camera read time on this host, not the end of inference. A
         # conflicting/unknown raw frame must never extend a previous green.
-        self.frame_pub.publish(String(data=json.dumps({
+        observation = json.dumps({
             'sequence': sequence, 'captured': last_frame_time,
             'raw_light': raw_state, 'light': raw_state if raw_state == self.current_state else 'UNKNOWN',
             'walk': walk,
-        })))
+        })
+        self.frame_pub.publish(String(data=observation))
+        record = getattr(self.reader, 'record', None)
+        if record and record.options['vision']:
+            record.offer('vision', (observation, boxes, inference_ms))
 
         if getattr(self, 'diag', None):
             self.diag.offer(frame, sequence, last_frame_time, raw_state)

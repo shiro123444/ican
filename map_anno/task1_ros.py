@@ -9,6 +9,7 @@ from collections import deque
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import time
 
@@ -787,14 +788,25 @@ def main():
             self.create_subscription(String, '/task1/light_frame', self.on_camera, 1)
             self.control_clock = Clock(clock_type=ClockType.STEADY_TIME)
             self.create_timer(.05, self.tick, clock=self.control_clock)
+            self.record = None
+            if args.managed and os.environ.get('TASK1_RECORD'):
+                try:
+                    import task1_record
+                    self.record = task1_record.connect('task')
+                except Exception as exc:
+                    print('任务记录初始化失败:', exc, flush=True)
 
         def on_imu(self, msg):
+            if self.record and self.record.options['raw']:
+                self.record.offer('imu', msg)
             age = self.get_clock().now().nanoseconds * 1e-9 - stamp(msg) if args.managed else 0.
             if not -.1 <= age <= .25:
                 return
             self.loc.on_imu(stamp(msg), time.monotonic() - max(0., age), float(msg.angular_velocity.z))
 
         def on_scan(self, msg):
+            if self.record and self.record.options['raw']:
+                self.record.offer('scan', msg)
             # Exclude executor queueing delay from the acquisition time.
             age = self.get_clock().now().nanoseconds*1e-9 - stamp(msg)
             if args.managed:
@@ -863,12 +875,20 @@ def main():
                 self.tf_br.sendTransform([t_mo, t_ob])
             self.loc_tf_pub.publish(t_ob)
 
-        def send(self, cmd):
+        def send(self, cmd, speed=None, target=None, xte=None):
             self.last_cmd = cmd
             if self.drive:
                 msg = Twist()
                 msg.linear.x, msg.angular.z = float(cmd.v), float(cmd.steer)
                 self.drive.publish(msg)
+                if self.record and self.record.options['motion']:
+                    self.record.offer('command', (msg.linear.x, msg.angular.z, speed, target, xte, self.driver.phase))
+
+        def report(self, **state):
+            text = json.dumps(state)
+            self.status.publish(String(data=text))
+            if self.record:
+                self.record.offer('status', text)
 
         def managed_gate(self, now):
             # EOF also stops a managed run if the car-side supervisor dies.
@@ -895,9 +915,12 @@ def main():
                 self.released = True
                 self.driver = Race(plan)
                 return True
-            self.status.publish(String(data=json.dumps(dict(
+            self.report(
                 run_id=args.managed, phase='PREPARE', ready=not reason, reason=reason,
-                camera_seq=self.seq, score=self.loc.last_score if self.loc.initialized else None))))
+                x=self.loc.pose_x if self.loc.initialized else None,
+                y=self.loc.pose_y if self.loc.initialized else None,
+                yaw=self.loc.pose_yaw if self.loc.initialized else None,
+                camera_seq=self.seq, score=self.loc.last_score if self.loc.initialized else None)
             return False
 
         def tick(self):
@@ -926,7 +949,7 @@ def main():
                 target = min(target, .36)
             u_pwm = self.gov.step(target, v, now)
             cmd = Command(u_pwm, raw_cmd.steer)
-            self.send(cmd)
+            self.send(cmd, v, target, self.driver.xte)
 
             ev = self.driver.events[self.driver.index][0] if self.driver.index < len(self.driver.events) else 'DONE'
             if now - self.last_log_t >= 1.0 or self.driver.finished:
@@ -937,7 +960,7 @@ def main():
                     f"v={v:.2f}/{raw_cmd.v:.2f} pwm={u_pwm:.2f} steer={cmd.steer:+.2f} xte={self.driver.xte:+.3f} "
                     f"sc={self.loc.last_score:.3f} light={light}"
                 )
-            self.status.publish(String(data=json.dumps(dict(
+            self.report(
                 run_id=args.managed, total=round(self.driver.ss[-1], 3),
                 phase=self.driver.phase, stops=self.driver.stops, s=round(self.driver.s, 3),
                 shadow=not armed, next_event=ev, x=round(x, 3), y=round(y, 3),
@@ -945,7 +968,7 @@ def main():
                 score=round(self.loc.last_score, 4), scan_age=round(now-self.loc.last_scan_mono_t, 3),
                 camera_seq=self.seq, camera_age=round(now-self.capture,3) if self.seq >= 0 else None,
                 v=round(cmd.v, 3), steer=round(cmd.steer, 3), light=light,
-                events=self.driver.log, walk=self.driver.walk_status))))
+                events=self.driver.log, walk=self.driver.walk_status)
 
     rclpy.init(args=[])
     node = Task1()
@@ -960,6 +983,8 @@ def main():
                 time.sleep(0.02)
             node.destroy_node()
             rclpy.shutdown()
+        if node.record:
+            node.record.close()
 
 
 if __name__ == '__main__':

@@ -6,7 +6,8 @@ import re
 
 
 RUNTIME = ('ackermann.py', 'car_params.json', 'scan_match.py', 'task1_race.py',
-           'task1_ros.py', 'yolo_traffic_light_node.py', 'task1_crosswalk.py', 'task1_signal.py')
+           'task1_ros.py', 'yolo_traffic_light_node.py', 'task1_crosswalk.py', 'task1_signal.py',
+           'task1_record.py')
 PLANS = ('plan_safe.json', 'plan_fast.json')
 
 
@@ -39,6 +40,10 @@ class CompetitionStore:
                 or not isinstance(field, str) or not re.fullmatch(r'[\w-]{1,48}', field)):
             raise ValueError('版本或仿真校验失败')
         expected = {*RUNTIME, *PLANS, field + '.yaml', field + '.pgm'}
+        # Keep previously verified releases usable for rollback. Never import
+        # a recorder from a release where the module is not in the manifest.
+        if not (folder / 'task1_record.py').exists():
+            expected.remove('task1_record.py')
         if set(manifest['files']) != expected:
             raise ValueError('部署清单不完整')
         for name, checksum in manifest['files'].items():
