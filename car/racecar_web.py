@@ -97,7 +97,7 @@ except ImportError:      # pragma: no cover - Windows 上跑不到
 # ---------------------------------------------------------------------------
 # 全局配置（main 里填充）
 # ---------------------------------------------------------------------------
-UI_VERSION = 12         # 12=按趟场测记录；10=正式比赛、控制权和统一停车
+UI_VERSION = 13         # 13=一键建图准备与遥控检查；12=按趟场测记录；10=正式比赛、控制权和统一停车
 
 CONFIG = {
     "workspace": os.path.expanduser("~/racecar"),
@@ -7448,14 +7448,15 @@ def spawn_imu_node():
 
 
 def release_standalone_imu():
-    """Only release our own repair process. Never wait under the vehicle lock."""
+    """Signal only our own repair process; callers decide when to recheck."""
     proc = SENSOR_PROCS.get('imu')
     if proc and proc.poll() is None:
         try:
             os.killpg(proc.pid, signal.SIGINT)
         except ProcessLookupError:
-            return
-        raise ValueError('正在释放控制台单独启动的 IMU，请稍后重试')
+            pass
+        return True
+    return False
 
 
 def sensor_watchdog(bridge, interval=15.0):
@@ -8497,6 +8498,10 @@ def make_handler(camera, bridge):
                 return self._release_drive()
             q = self._q()
             try:
+                if path == '/api/map/slam' and q.get('guided') == '1':
+                    if not self._origin_ok():
+                        return self._json({'ok': False, 'msg': '来源不被信任'}, 403)
+                    self._refresh_replay()
                 if path.startswith('/api/vehicle/'):
                     action = path[len('/api/vehicle/'):]
                     if action != 'stop' and not self._origin_ok():
@@ -9446,7 +9451,10 @@ def make_handler(camera, bridge):
                 stopped = []
                 for key in ("loc", "mapstatic"):
                     if action_live(key):
-                        _ok, _msg = stop_action(key)
+                        if q.get('guided') == '1':
+                            _ok, _msg = PROCESSES[key].stop()
+                        else:
+                            _ok, _msg = stop_action(key)
                         if action_live(key):
                             return self._json(
                                 {"ok": False,
@@ -9557,7 +9565,7 @@ def make_handler(camera, bridge):
                                  "msg": "停不掉「%s」（%s）—— 先手动停掉再建图" % (key, _msg)},
                                 409)
                         stopped.append(key)
-                ok, msg = vehicle.launch(p.start)
+                ok, msg = vehicle.start_map(p, q.get('guided') == '1')
                 return self._json({"ok": ok, "msg": msg, "engine": engine,
                                    "stopped": stopped})
             if path.startswith("/api/start/"):

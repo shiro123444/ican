@@ -32,8 +32,9 @@ def read(path):
 
 
 def files(folder):
+    base = folder.resolve()
     for path in folder.rglob('*'):
-        if path.is_file() and not path.is_symlink() and path.resolve() == path.absolute():
+        if path.is_file() and not path.is_symlink() and path.resolve() == base / path.relative_to(folder):
             yield path
 
 

@@ -1060,6 +1060,22 @@ html[data-theme="dark"]{
 #runPanel .runEntry{padding:8px 0;border-top:1px solid var(--line-2)}
 #runPanel .runAlert{color:var(--danger-ink)}
 #runSpace{font-variant-numeric:tabular-nums;color:var(--ink-2)}
+#taskCheck summary,#taskOptions summary{cursor:pointer;min-height:44px;padding:10px 0;font-weight:600}
+#taskCheck summary{color:var(--business-ink);font-size:16px}
+#taskCheck[data-ready] summary{color:var(--ok-ink)}
+#taskCheck ol{margin:0;padding:0;list-style:none;counter-reset:check}
+#taskCheck li{display:flex;align-items:center;gap:10px;min-height:42px;border-top:1px solid var(--line-2);font-size:14px;counter-increment:check}
+#taskCheck li:before{content:counter(check);text-align:center;line-height:24px;flex:0 0 24px;border-radius:50%;background:var(--bg-card-2);color:var(--ink-2)}
+#taskCheck li span{margin-left:auto;color:var(--ink-2);text-align:right}
+#taskCheck li[data-ok]:before{content:'✓';background:var(--ok-bg);font-weight:700}
+#taskCheck li[data-ok] span,#taskCheck li[data-ok]:before{color:var(--ok-ink)}
+#taskCheck li[data-bad] span{color:var(--danger-ink);font-weight:600}
+#taskNext{font-size:15px;line-height:1.55;overflow-wrap:anywhere}
+#taskMapping[data-setup]{grid-template-columns:minmax(0,640px);justify-content:center}
+#taskMapping[data-setup] #taskView{display:none}
+#taskBegin{background:var(--business-ink);color:var(--bg);font-weight:600}
+#taskBegin:disabled{background:var(--bg-card-2);color:var(--ink-2)}
+@media(max-width:950px){#taskView{order:2}#taskMapping .taskSide{gap:8px}}
 #taskPlanner{border:0;width:100%;height:max(560px,calc(100dvh - 230px));border-radius:var(--r-md)}
 @media(max-width:950px){.taskGrid{grid-template-columns:1fr}.taskMap{min-height:180px}.taskMap>*{max-height:38vh}#taskPlanner{height:80dvh}#taskOwner{max-width:48%}}
 @media(max-width:540px){#taskTabs button{min-width:0;padding:0 2px;font-size:13px}#taskDock .btn{padding:0 10px}#taskOwner{order:2;max-width:100%}#taskOwner:empty{display:none}#taskName{font-size:16px}}
@@ -1661,14 +1677,26 @@ html[data-theme="dark"]{
           <button class="btn ghost" data-stage="5">5 发车</button>
         </nav>
         <div id="taskFeedback" role="status" aria-live="polite"></div>
-        <div class="taskGrid" id="taskMapping">
-          <div>
+        <div class="taskGrid" id="taskMapping" data-setup>
+          <div id="taskView">
             <div class="taskMap"><span id="taskMapHint">开始建图后显示雷达、地图与车辆位姿</span><img hidden id="taskMapImg" alt="实时建图"></div>
             <div class="row wrap"><b id="taskMapAge"></b><span id="taskSensors"></span></div>
           </div>
           <div class="card taskSide">
-            <label>建图引擎<select id="taskEngine"><option value="gmapping">GMapping</option><option value="cartographer">Cartographer</option></select></label>
-            <button class="btn" id="taskBegin" disabled onclick="taskMapAction('start')">开始建图</button>
+            <details open id="taskCheck">
+              <summary id="taskProgress">现场准备 · 正在连接车辆</summary>
+              <ol>
+                <li>车辆与控制服务<span>检查中</span></li>
+                <li>交接底盘和传感器<span>待准备</span></li>
+                <li>底盘接收遥控<span>待检查</span></li>
+                <li>雷达数据<span>待检查</span></li>
+                <li>IMU 姿态数据<span>待检查</span></li>
+                <li>收到本次地图<span>待检查</span></li>
+              </ol>
+            </details>
+            <div id="taskNext" role="status">把车摆在起点，保持静止。</div>
+            <button class="btn" id="taskBegin" disabled onclick="taskMapAction('start')">一键准备并开始建图</button>
+            <button class="btn ghost" id="taskInspect" hidden onclick="go('ctl')">查看程序与日志</button>
             <div id="taskDrive" hidden>
               <div class="dpad sm" id="taskPad"></div>
               <label>前进 PWM 偏移 <output id="taskPower"></output><input id="taskSlider" type="range" min="10" max="180" aria-label="前进 PWM 偏移"></label>
@@ -1680,8 +1708,11 @@ html[data-theme="dark"]{
               <button class="btn ghost" hidden id="taskRetry" onclick="taskMapAction('retry')">重试下载并结束建图</button>
               <button class="btn ghost" onclick="taskMapAction('stop')">不保存，停止建图</button>
             </div>
+            <details id="taskOptions"><summary>建图选项 · GMapping</summary>
+              <label>建图引擎<select id="taskEngine" onchange="$('#taskOptions summary').textContent='建图选项 · '+this.selectedOptions[0].textContent"><option value="gmapping">GMapping</option><option value="cartographer">Cartographer</option></select></label>
+            </details>
             <button class="btn ghost" id="taskExisting" onclick="taskStep(2)">使用已有地图</button>
-            <div id="taskLocalHint" hidden>可在此遥控。保存至电脑、标注和部署请打开电脑 8098。仅存车端请使用「地图 · 建图」。</div>
+            <div id="taskLocalHint" class="mut" hidden>绕场一圈后停稳，在电脑 8098 保存地图，再标注、仿真、部署，最后到「5 发车」。仅存车端请用「地图 · 建图」。</div>
           </div>
         </div>
         <iframe hidden id="taskPlanner" title="地图标注、仿真与部署"></iframe>
@@ -5244,13 +5275,17 @@ const TASK={stage:1,state:null,updated:0,timer:null,polling:false,busy:false,epo
 const TASK_NAMES={idle:'空闲',manual:'手动遥控',mapping:'遥控建图',saving:'保存地图',replay:'动作回放',external:'其他自动任务',
   preparing:'发车准备',ready:'准备就绪',starting:'正在发车',running:'正式比赛中',finished:'已完赛 · 已锁定',stopped:'已锁定 · 停车待确认'};
 function driveHeaders(){return CONN.version>=10?{'X-Drive-Client':DRIVE_ID,'X-Drive-Seq':String(++driveSeq)}:{};}
-function taskDriving(){return CUR_PAGE==='task1'&&TASK.stage===1&&TASK.state?.mode==='mapping'&&!TASK.busy&&performance.now()-TASK.updated<2500;}
+function taskDriving(){return CUR_PAGE==='task1'&&TASK.stage===1&&TASK.state?.mode==='mapping'&&TASK.state.setup?.ready&&!TASK.busy&&performance.now()-TASK.updated<2500;}
 function taskLocked(){return ['preparing','ready','starting','running','finished','stopped'].includes(TASK.state?.mode);}
 function taskMessage(text,bad=false){$('#taskFeedback').textContent=text;$('#taskFeedback').classList.toggle('bad',bad);}
 function clearTaskState(){
   TASK.epoch++; TASK.state=null; TASK.updated=0; TASK.mine=''; TASK.busy=false; TASK.retry='';
   TASK.course=null; TASK.courseKey=''; TASK.preparedVersion=''; TASK.stage=1;
   TASK.trail=[];TASK.trailId='';$('#taskName').value='';
+  TASK.startError='';$('#taskCheck').open=true;$('#taskCheck').removeAttribute('data-ready');
+  $('#taskMapping').setAttribute('data-setup','');$('#taskProgress').textContent='现场准备 · 正在连接车辆';
+  $$('#taskCheck li').forEach(row=>{row.removeAttribute('data-ok');row.removeAttribute('data-bad');row.querySelector('span').textContent='待检查';});
+  $('#taskNext').textContent='请等待车辆连接。';$('#taskInspect').hidden=true;
   $('#taskDrive').hidden=$('#taskSave').hidden=$('#taskReset').hidden=true;
   $('#taskPrepare').disabled=$('#taskLaunch').disabled=$('#taskBegin').disabled=true;
   $('#taskMode').textContent='读取车辆状态…';$('#taskOwner').textContent=$('#taskInfo').textContent='';
@@ -5285,6 +5320,56 @@ function taskPage(on){
 }
 function plannerContext(){return {instance:TASK.state?.instance||'',stage:TASK.stage,theme:document.documentElement.dataset.theme};}
 function taskDeployed(version){TASK.preparedVersion=version;taskMessage('已部署 '+version+'，请核对车辆和版本。');pollVehicle();taskStep(5);}
+function renderMapSetup(v,fresh){
+  const s=v.setup, active=v.mode==='mapping', good=!!(fresh&&active&&s?.ready);
+  const list=$('#taskCheck'), begin=$('#taskBegin'), other=v.owner&&!v.owner.endsWith(':'+DRIVE_ID);
+  const waiting=!!s?.phase||TASK.busy;
+  const service=!!(fresh&&s?.ros&&s.online&&!v.legacy_lock);
+  const status=k=>{
+    const x=s?.[k];
+    if(!fresh||!active||!x)return [false,'待检查'];
+    if(x.count>1)return [false,'重复 '+x.count+' 路',true];
+    if(x.ok)return [true,k==='field'?'已收到':'正常'];
+    return [false,x.count===1?'等待新数据':'等待连接',s.elapsed>=30];
+  };
+  const checks=[
+    [service,service?'已连接':!fresh?'失联':!s?'请升级':!s.ros?'ROS 离线':!s.online?'回放离线':'已锁定',!service],
+    [fresh&&active&&!s?.phase, !fresh?'待检查':s?.phase==='launch'?'启动中':s?.phase?'交接中':active?'已启动':TASK.startError?'需处理':s?.own_car?'将自动切换':'待准备',!!TASK.startError&&!active],
+    [fresh&&active&&s?.driver,fresh&&active?s?.driver?'已连接':'等待连接':'待检查',active&&!s?.driver&&s?.elapsed>=30],
+    status('scan'),status('imu'),status('field')];
+  const rows=$$('#taskCheck li');
+  rows.forEach((row,i)=>{
+    const [ok,text,bad]=checks[i];row.toggleAttribute('data-ok',!!ok);row.toggleAttribute('data-bad',!!bad);
+    row.querySelector('span').textContent=text;
+  });
+  if(good!==list.hasAttribute('data-ready')){list.open=!good;list.toggleAttribute('data-ready',good);}
+  const n=checks.filter(c=>c[0]).length;
+  $('#taskProgress').textContent=good?'建图已就绪 · 6/6':`现场准备 · ${n}/6`;
+  const failed=checks.some(c=>c[2]);
+  let tip='把车摆在起点，保持静止。底盘、雷达和 IMU 将一起启动。';
+  if(!fresh)tip='连接中断，请确认车辆停稳并检查网络。';
+  else if(!s)tip='请先升级车端控制台至版本 13，并重启网页服务。';
+  else if(v.mode==='saving')tip='正在保存地图，保持停车。';
+  else if(!active&&v.mode!=='idle')tip='请先结束当前任务并确认车辆停稳。';
+  else if(!service)tip='请检查上方未通过的项目，再开始建图。';
+  else if(waiting)tip=s.phase==='handoff'?'正在释放原底盘和 IMU，请保持停车。':'正在处理，请保持停车。';
+  else if(s.exited)tip='建图程序意外退出，请停稳后查看日志。';
+  else if(other)tip='另一端正在遥控。等对方松开并确认停稳后再接管。';
+  else if(good)tip=CONN.planner?'用手机 8088 或本页遥控走一圈，停稳后在这里保存。':'先低速试一下松手停车，再遥控绕场一圈。';
+  else if(active)tip=failed?'请保持停车，检查未通过的设备和程序日志。':'等待设备和第一张地图，检查通过后自动显示方向键。';
+  else if(TASK.startError)tip='处理上面的提示后，再点一次准备。';
+  else if(s.own_car)tip='已检测到本页服务启动的普通底盘。确认车已停稳后，点击下方按钮自动切换。';
+  if($('#taskNext').textContent!==tip)$('#taskNext').textContent=tip;
+  $('#taskMapping').toggleAttribute('data-setup',!active&&v.mode!=='saving');
+  $('#taskInspect').hidden=!fresh||!(failed||s?.exited);
+  $('#taskOptions').hidden=active||waiting;
+  $('#taskExisting').hidden=!CONN.planner||active||waiting;
+  begin.hidden=active||v.mode==='saving';begin.disabled=!service||waiting||v.mode!=='idle';
+  begin.textContent=waiting?'正在准备…':TASK.startError?'重新准备并开始建图':'一键准备并开始建图';
+  if(TASK.stage===1&&(!good||other)&&manualActive())cancelDriveInput();
+  $('#taskDrive').hidden=!good;
+  $$('#taskPad button').forEach(b=>b.disabled=!good||!!other||TASK.busy);
+}
 function renderVehicle(v){
   if(!v?.instance)return;
   if(TASK.state && TASK.state.instance!==v.instance){
@@ -5303,11 +5388,12 @@ function renderVehicle(v){
   const fresh=performance.now()-TASK.updated<2500;
   $('#taskDock').toggleAttribute('data-stale',!fresh);
   if(!fresh){$('#taskMode').textContent='状态未知';$('#taskInfo').textContent='请检查车端连接，必要时使用独立硬件急停。';}
-  $('#taskDrive').hidden=!mapping; $('#taskSave').hidden=!mapping||!CONN.planner;
-  $('#taskBegin').hidden=mapping; $('#taskBegin').disabled=!idle||TASK.busy||!fresh||v.legacy_lock;
+  renderMapSetup(v,fresh);
+  $('#taskSave').hidden=!mapping||!CONN.planner;
   $('#taskEngine').disabled=!idle; $('#taskRetry').hidden=!TASK.retry;
   if(v.mapping?.length)$('#taskEngine').value=v.mapping[0].replace(/_rviz$/,'');
-  $$('#taskPad button,#taskSave button').forEach(b=>b.disabled=TASK.busy||!fresh||!mapping);
+  $$('#taskSave button').forEach(b=>b.disabled=TASK.busy||!fresh||!mapping||!!v.owner);
+  $('#taskSaveBtn').disabled||=!v.setup?.field.ok;
   if(!manualActive())$('#taskSlider').value=$('#spdFwd').value;
   $('#taskPower').value=$('#spdFwd').value;
   $('#taskSensors').textContent=`雷达发布者 ${STATUS?.sensors?.scan??'—'}　IMU 发布者 ${STATUS?.sensors?.imu??'—'}`;
@@ -5416,20 +5502,24 @@ async function taskMapAction(action){
   if(manualActive()||TASK.state.owner){taskMessage('请先松开遥控，确认车辆静止。',true);return;}
   if(action==='stop'&&!confirm('放弃本次未保存的地图并停止建图？'))return;
   if(action==='save'&&!confirm('已确认小车静止、地图完整？将锁住遥控，存图并下载，成功后停止建图。'))return;
+  if(action==='start'){
+    if($('#taskBegin').disabled||!TASK.state.setup)return;
+    TASK.startError='';
+  }
   const epoch=TASK.epoch; TASK.busy=true;renderVehicle(TASK.state);
   taskMessage(action==='start'?'正在启动建图…':action==='stop'?'正在停止建图…':'正在保存、下载并校验地图…');
   try{
     const finish=action==='save'||action==='retry';
     const result=finish?await fetch('/api/map_action',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({instance:TASK.state.instance,action,name:action==='retry'?TASK.retry:$('#taskName').value.trim()})}).then(r=>r.json()):
-      await api('/api/map/slam?engine='+$('#taskEngine').value+'&on='+(action==='start'?1:0)+'&instance='+TASK.state.instance,{method:'POST'});
+      await api('/api/map/slam?engine='+$('#taskEngine').value+'&on='+(action==='start'?'1&guided=1':'0')+'&instance='+TASK.state.instance,{method:'POST'});
     if(epoch!==TASK.epoch)return;
     if(result.retry)TASK.retry=result.name;
     else if(result.ok||result.field_yaml)TASK.retry='';
     if(result.field_yaml){$('#taskPlanner').removeAttribute('src');$('#taskName').value='';TASK.preparedVersion='';}
     if(!result.ok)throw Error(result.error||result.msg);
-    taskMessage(result.msg||'操作完成');if(finish)taskStep(2);
-  }catch(e){if(epoch===TASK.epoch)taskMessage(e.message,true);}
+    taskMessage(action==='start'?'':result.msg||'操作完成');if(finish)taskStep(2);
+  }catch(e){if(epoch===TASK.epoch){if(action==='start')TASK.startError=e.message;taskMessage(e.message,true);}}
   finally{if(epoch===TASK.epoch){TASK.busy=false;pollVehicle();}}
 }
 async function vehicleStop(){

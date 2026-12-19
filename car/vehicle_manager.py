@@ -33,6 +33,8 @@ class VehicleManager:
         self.hold_until = 0
         self.hold = ''
         self.mapping_session = uuid.uuid4().hex
+        self.map_phase = ''
+        self.guided_map = None
         self.task = Task1Manager(self, camera, bridge)
         if not web.proc_running('task1_ros.py') and not web.proc_running('yolo_traffic_light_node.py'):
             self.task.runs.recover()
@@ -88,9 +90,47 @@ class VehicleManager:
             except (OSError, ValueError):
                 versions = dict(current='', previous='')
             return dict(ok=True, instance=self.instance, mode=mode, msg=self.message,
+                        setup=self.mapping_status(mapping),
                         owner=self.owner, mapping=mapping, versions=versions,
                         legacy_lock=self.web.RACE['mode'], stopping=self.stopping,
                         **self.task.status())
+
+    def mapping_status(self, mapping):
+        """A launched shell alone is not evidence that the car can map."""
+        b, w = self.bridge, self.web
+        ros = bool(b and b.available)
+        replay = w.REPLAY
+        online = not (replay and getattr(replay, 'is_daemon', False) and not replay.online)
+        managed = self.guided_map
+        live = bool(managed and managed.running())
+        started = getattr(managed, 'started_at', 0) if live else 0
+        now = time.time()
+        def sensor(topic, attr, max_age):
+            count = b.pub_count(topic) if ros and mapping and hasattr(b, 'pub_count') else -1
+            stamp = getattr(b, attr, 0) or 0
+            return dict(count=count, ok=bool(count == 1 and stamp and stamp >= started
+                                             and 0 <= time.time() - stamp <= max_age))
+        scan = sensor('/scan', '_scan_time', 1.0)
+        imu = sensor('/IMU_data', '_imu_t', 1.0)
+        # GMapping can hold the last map while the car is stationary.
+        field = sensor('/map', '_map_time', float('inf'))
+        driver = bool(mapping and ros and hasattr(b, 'subscribers') and b.subscribers() == 1)
+        ready = bool(len(mapping) == 1 and not self.map_phase and not self.transition
+                     and self.mode == 'idle' and not w.RACE['mode'] and not self._auto()
+                     and online and not (replay and replay.running()) and driver
+                     and scan['ok'] and imu['ok'] and field['ok'] and (not managed or live))
+        car = w.PROCESSES.get('car')
+        return dict(phase=self.map_phase, ros=ros, online=online, driver=driver,
+                    own_car=bool(car and car.running()), ready=ready, scan=scan, imu=imu,
+                    field=field, exited=bool(managed and not live),
+                    elapsed=int(max(0, now-started)) if started else 0)
+
+    def start_map(self, process, guided):
+        with self.lock:
+            ok, msg = self.launch(process.start)
+            if ok:
+                self.guided_map = process if guided else None
+            return ok, msg
 
     def _sequence(self, owner, seq):
         if not seq:
@@ -108,6 +148,8 @@ class VehicleManager:
             self._sequence(owner, seq)
             if self.mode != 'idle' or self.transition or self._auto() or self.web.RACE['mode']:
                 raise ValueError('车辆已锁定或有自动任务运行')
+            if self.guided_map and not self.mapping_status(self.mapping())['ready']:
+                raise ValueError('建图设备未就绪，请查看「正式比赛」检查清单')
             if self.owner and self.owner != owner:
                 raise ValueError('遥控权由 ' + self.owner + ' 持有，请先停车交接')
             replay = self.web.REPLAY
@@ -186,6 +228,8 @@ class VehicleManager:
                                                      and path.rsplit('/', 1)[1] in MAPPING)
         switching = mapping_change or path in STARTS or path.startswith('/api/start/') or path in (
             '/api/fix_sensor', '/api/cleanup', '/api/map/activate')
+        check_chassis = False
+        guided = path == '/api/map/slam' and q.get('guided') == '1'
         with self.lock:
             self._expire()
             if 'instance' in q and q['instance'] != self.instance:
@@ -212,8 +256,23 @@ class VehicleManager:
                     self._check_replay_online()
                     if self._auto() or self.web.RACE['mode'] or (self.web.REPLAY and self.web.REPLAY.running()):
                         raise ValueError('请先停止自动任务和回放')
-                    if not self.mapping():
-                        self._check_chassis(self.web.proc_snapshot(ttl=0))
+                    check_chassis = not self.mapping()
+                    if guided:
+                        if q.get('instance') != self.instance:
+                            raise ValueError('请重新连接当前车辆')
+                        if q.get('engine') not in MAPPING or q['engine'] not in self.web.PROCESSES:
+                            raise ValueError('当前车辆缺少所选建图程序')
+                        if not self.bridge or not self.bridge.available:
+                            raise ValueError('车端 ROS 未连接，请检查网页服务')
+                        if not check_chassis:
+                            raise ValueError('已有建图任务，请查看当前进度')
+                        if self.web.REC and self.web.REC.running:
+                            raise ValueError('请先结束录制')
+                        for key in ('loc', 'mapstatic'):
+                            p = self.web.PROCESSES.get(key)
+                            if p and p.external_running():
+                                raise ValueError('请在原启动处停止外部定位或静态地图')
+                        self.map_phase = 'handoff'
                 if path.startswith('/api/start/'):
                     why = self.web.action_conflict(path.rsplit('/', 1)[1])
                     if why:
@@ -221,6 +280,8 @@ class VehicleManager:
                 self.transition = True
             self.pending += 1
         try:
+            if check_chassis:
+                self._mapping_preflight(guided)
             yield
         finally:
             with self.lock:
@@ -228,18 +289,81 @@ class VehicleManager:
                 if switching:
                     self.transition = False
                     if mapping_change:
+                        self.map_phase = ''
+                        if path.startswith('/api/stop/') or q.get('on') in ('0','off','false'):
+                            if not self.mapping():
+                                self.guided_map = None
+                        elif path.startswith('/api/start/') and self.mapping():
+                            self.guided_map = None
                         self.mapping_session = uuid.uuid4().hex
                     if self.mode == 'stopped':
                         self.stop(self.message)  # catch a daemon start already in flight
 
-    def _check_chassis(self, snap):
+    def _mapping_preflight(self, guided=False):
+        # Reserve the transition, but leave the lock free for emergency stop.
+        w = self.web
+        car = w.PROCESSES.get('car')
+        handoff = guided and car and car.running()
+        if handoff:
+            with self.lock:
+                if self.mode != 'idle':
+                    raise ValueError('已取消建图')
+                self.bridge.quiet()
+            # Only stop this server's own car.sh. Never sweep external processes.
+            car.stop()
+            if car.running():
+                raise ValueError('普通底盘未退出，请在「程序与日志」检查底盘')
+        deadline = time.monotonic() + 2.5
+        signalled = False
+        while True:
+            snap = w.proc_snapshot(ttl=0)
+            with self.lock:
+                if self.mode != 'idle':
+                    raise ValueError('车辆已锁定，已取消建图')
+                try:
+                    self._check_drivers(snap)
+                except ValueError:
+                    if not handoff or time.monotonic() >= deadline:
+                        raise
+                    # A launcher can exit slightly before its children.
+                    pass
+                else:
+                    handoff = False
+                if not signalled:
+                    signalled = w.release_standalone_imu()
+                proc = w.SENSOR_PROCS.get('imu')
+                active = proc is not None and proc.poll() is None
+                pids = [pid for pid, cmd in snap if 'publisher_imu_node' in cmd]
+                if not active and not pids and not handoff:
+                    self._check_replay_online()
+                    if self._auto() or w.RACE['mode'] or (w.REPLAY and w.REPLAY.running()):
+                        raise ValueError('请先停止自动任务和回放')
+                    if guided:
+                        self.map_phase = 'launch'
+                    return
+                if time.monotonic() >= deadline:
+                    raise ValueError(self._imu_busy(pids or [proc.pid]))
+            time.sleep(.2)
+
+    @staticmethod
+    def _imu_busy(pids):
+        ids = '、'.join(str(pid) for pid in pids[:5])
+        return (f'IMU 仍被占用（PID {ids}）。请在「程序与日志」停止单独启动的底盘，'
+                '或在原终端停止 IMU。若无任务，请到「设置 · 状态 → 进程」核对残留进程。')
+
+    def _check_drivers(self, snap):
         w = self.web
         for name in ('racecar_driver_node', 'lslidar_driver_node', 'Run_car.launch.py'):
             if w.proc_running(name, snap):
-                raise ValueError('请先停止普通底盘，仍有进程占用：' + name)
-        w.release_standalone_imu()
-        if w.proc_running('publisher_imu_node', snap):
-            raise ValueError('IMU 节点仍在运行，请检查并稍后重试')
+                raise ValueError('请在「程序与日志」先停止普通底盘，建图和比赛自带底盘：' + name)
+
+    def _check_chassis(self, snap):
+        self._check_drivers(snap)
+        if self.web.release_standalone_imu():
+            raise ValueError('正在释放控制台单独启动的 IMU，请稍后重试')
+        pids = [pid for pid, cmd in snap if 'publisher_imu_node' in cmd]
+        if pids:
+            raise ValueError(self._imu_busy(pids))
 
     def _check_clear(self, preparing=False):
         w = self.web

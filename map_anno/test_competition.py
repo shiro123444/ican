@@ -230,6 +230,82 @@ class CompetitionTest(unittest.TestCase):
             self.assertFalse(self.post('teleop?lin=1553', 'phone', 8)['ok'])
             self.assertEqual(self.bridge._lin, 1500)
 
+    def guided(self):
+        return self.post('map/slam?on=1&guided=1&engine=gmapping&instance=' + self.id)
+
+    def test_guided_handoff_and_sensor_gate(self):
+        car = FakeProc('car')
+        car.start()
+        with patch.dict(web.PROCESSES, car=car):
+            self.assertTrue(self.guided()['ok'])
+            self.assertEqual(car.stopped, 1)
+            self.assertFalse(self.guided()['ok'])
+            self.assertEqual(self.slam.started, 1)
+            self.assertFalse(self.post('teleop?lin=1553', 'phone', 1)['ok'])
+            self.bridge._scan_time = self.bridge._imu_t = time.time()
+            self.bridge.pub_count = lambda t: 2 if t == '/scan' else 1
+            self.assertFalse(self.vm.snapshot()['setup']['ready'])
+            self.bridge.pub_count = lambda t: 1
+            self.assertTrue(self.vm.snapshot()['setup']['ready'])
+            self.assertTrue(self.post('teleop?lin=1553', 'phone', 2)['ok'])
+            self.bridge._imu_t -= 2
+            self.assertFalse(self.post('teleop?lin=1553', 'phone', 3)['ok'])
+            self.assertTrue(self.post('teleop/stop', 'phone', 4)['ok'])
+            self.assertTrue(self.post('map/slam?on=0')['ok'])
+            self.assertIsNone(self.vm.guided_map)
+
+    def test_stop_during_chassis_handoff(self):
+        car = FakeProc('car')
+        car.start()
+        stop = car.stop
+        def interrupt():
+            self.action('stop')
+            return stop()
+        with patch.dict(web.PROCESSES, car=car), patch.object(car, 'stop', side_effect=interrupt):
+            self.assertFalse(self.guided()['ok'])
+            self.assertFalse(self.slam.running())
+            self.assertFalse(self.vm.map_phase)
+
+    def test_single_click_waits_for_imu_and_its_child(self):
+        imu = Mock(pid=123)
+        imu.poll.return_value = None
+        child = ((124, '/opt/imu_get/publisher_imu_node'),)
+        snapshots = iter([child, child, ()])
+        def scan(ttl=1.5):
+            return next(snapshots, ()) if ttl == 0 else ()
+        with patch.dict(web.SENSOR_PROCS, imu=imu), patch.object(web, 'proc_snapshot', side_effect=scan), \
+                patch.object(os, 'killpg', create=True) as signal_group:
+            signal_group.side_effect = lambda *_: setattr(imu.poll, 'return_value', 0)
+            self.assertTrue(self.post('map/slam?on=1')['ok'])
+            signal_group.assert_called_once()
+            self.assertTrue(self.slam.running())
+            self.assertIsNone(next(snapshots, None))
+
+    def test_external_imu_is_identified_and_never_signalled(self):
+        with patch.object(web, 'proc_snapshot', return_value=((456, '/opt/imu_get/publisher_imu_node'),)), \
+                patch.object(os, 'killpg', create=True) as signal_group:
+            result = self.post('map/slam?on=1')
+            self.assertFalse(result['ok'])
+            self.assertIn('456', result['msg'])
+            self.assertFalse(self.slam.running())
+            signal_group.assert_not_called()
+
+    def test_stop_cancels_imu_wait(self):
+        imu = Mock(pid=123)
+        imu.poll.return_value = None
+        sent = threading.Event()
+        with patch.dict(web.SENSOR_PROCS, imu=imu), patch.object(os, 'killpg', create=True, side_effect=lambda *_: sent.set()):
+            result = {}
+            thread = threading.Thread(target=lambda: result.update(self.post('map/slam?on=1')))
+            thread.start()
+            self.assertTrue(sent.wait(2))
+            self.assertTrue(self.action('stop')['ok'])
+            imu.poll.return_value = 0
+            thread.join(3)
+            self.assertFalse(result['ok'])
+            self.assertFalse(self.slam.running())
+            self.assertFalse(self.vm.transition)
+
     def test_old_imu_must_exit_before_start(self):
         imu = Mock(pid=123)
         imu.poll.return_value = None
@@ -475,8 +551,20 @@ class CompetitionTest(unittest.TestCase):
                 page.goto(base)
                 page.wait_for_function('CONN.started')
             phone.evaluate("go('task1')")
+            phone.wait_for_selector('#taskBegin:enabled')
+            self.assertEqual(phone.locator('#taskCheck li').count(), 6)
+            self.assertLess(phone.locator('#taskBegin').bounding_box()['y'], 812)
             p.click('#taskBegin')
+            phone.wait_for_function("TASK.state?.mode==='mapping'")
+            self.assertFalse(phone.locator('#taskDrive').is_visible())
+            def streams(t):
+                if self.slam.running():
+                    self.bridge._scan_time = self.bridge._imu_t = self.bridge._map_time = time.time()
+                    return int(t in ('/map', '/scan', '/IMU_data'))
+                return 0
+            self.bridge.pub_count = streams
             phone.wait_for_selector('#taskDrive:visible')
+            self.assertIn('6/6', phone.locator('#taskProgress').inner_text())
             self.assertTrue(phone.evaluate('document.documentElement.scrollWidth<=innerWidth'))
             phone.emulate_media(reduced_motion='reduce')
             phone.evaluate("document.querySelector('#theme').click()")
