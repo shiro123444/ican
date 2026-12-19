@@ -18,18 +18,26 @@ DESIGN = training.FIELD.parent / 'task1_dec18.json'
 START_SURVEY = DESIGN.with_name('start_20261218.json')
 
 
-def build(design=DESIGN, field=training.FIELD, vmax=None, start_survey='auto'):
+def build(design=DESIGN, field=training.FIELD, vmax=None, start_survey='auto',
+          skip_walk_back=False):
     # Bind the measured start only to this course. Custom courses require their own survey.
     if start_survey == 'auto':
         start_survey = START_SURVEY if Path(design).resolve() == DESIGN.resolve() else None
-    cfg = json.loads(Path(design).read_text())
-    base, walls, cell = training.field_data(field)
-    if (any(cfg[key]!=base[key] for key in ('pgm_sha256','yaml_sha256')) or cell!=.05):
+    cfg = json.loads(Path(design).read_text()) if not isinstance(design, dict) else dict(design)
+    base, walls, cell = training.field_data(field, verify_knots=False)
+    if (any(cfg[key]!=base[key] for key in ('pgm_sha256','yaml_sha256')) or abs(cell-.05) > 1e-6):
         raise ValueError('map mismatch')
-    observed = np.asarray(cfg['observed_cells_5cm'], float)
-    if len(observed)==0 or not np.isfinite(observed).all():
+    raw_obs = cfg.get('observed_cells_5cm')
+    if raw_obs is None:
         raise ValueError('no observed field data')
-    walls = np.vstack((walls,observed*cell))
+    if len(raw_obs) == 0:
+        if not cfg.get('allow_clean_map', False):
+            raise ValueError('no observed field data')
+    else:
+        observed = np.asarray(raw_obs, float)
+        if observed.ndim != 2 or observed.shape[1] != 2 or not np.isfinite(observed).all():
+            raise ValueError('no observed field data')
+        walls = np.vstack((walls, observed*cell))
     if start_survey is not None:
         from task1_start import attach
         cfg,walls = attach(cfg,walls,cell,json.loads(Path(start_survey).read_text()))
@@ -55,7 +63,10 @@ def build(design=DESIGN, field=training.FIELD, vmax=None, start_survey='auto'):
                 steer_rate=car['steer_rate_max'],vmax=vmax,lateral=car['max_lateral_accel'],
                 accel=cfg['longitudinal_accel'],decel=.563,coast_delay_s=cfg['coast_delay_s'],
                 events=[[name,float(s[i])] for name,i in gates.items()])
+    skip_wb = bool(skip_walk_back or cfg.get('skip_walk_back', False))
     plan.update(walk_gap=.250, stop_body=[plan['body'][0], max(.27,plan['body'][1]), *plan['body'][2:]])
+    if skip_wb:
+        plan['skip_walk_back'] = True
     if start_survey is not None:
         plan['launch'] = cfg['launch']
     floor = .445
@@ -66,7 +77,9 @@ def build(design=DESIGN, field=training.FIELD, vmax=None, start_survey='auto'):
     # Continuous low speed from cone 2 through the signal approach
     # prevents a second acceleration while the next turn is already near.
     narrow = (zone('2', -6.01, -4.65) | zone('2', -.81, 2.2)
-              | zone('3', -1.82, 1.82) | zone('walk_back', -2.40, .08))
+              | zone('3', -1.82, 1.82))
+    if not skip_wb:
+        narrow = narrow | zone('walk_back', -2.40, .08)
     v = np.minimum(vmax, np.sqrt(plan['lateral']/np.maximum(abs(k),1e-6)))
     v[(gap < .095) & (s > .65)] = floor
     cone = zone('5', -.30, .28)
@@ -78,15 +91,18 @@ def build(design=DESIGN, field=training.FIELD, vmax=None, start_survey='auto'):
     # The v4 rolling command shed speed more slowly than neutral.
     # Leave additional distance ahead of the narrow entries.
     rolling = (zone('2', -8.1, -6.) | zone('2', -4.6, -.80)
-               | zone('walk_back', -5.7, -2.39) | zone('6', -3., 0.)
+               | zone('6', -3., 0.)
                | zone('walk_out', -3., 0.) | zone('5', -3., -.29))
+    if not skip_wb:
+        rolling = rolling | zone('walk_back', -5.7, -2.39)
     for j in range(len(v)-2,-1,-1):
         drag = .35 if rolling[j] else .55
         v[j] = min(v[j], math.sqrt(v[j+1]**2 + 2*drag*(s[j+1]-s[j])))
     settle = zone('6', -3., 0.)
     preview = np.where(rolling, .41, .36)
     preview[zone('walk_out', -3., 0.)] = .48
-    preview[zone('walk_back', -5.7, -2.39)] = .45
+    if not skip_wb:
+        preview[zone('walk_back', -5.7, -2.39)] = .45
     preview[settle] = .80
     ahead = np.searchsorted(s, s+v*preview).clip(max=len(s)-1)
     v = np.array([np.min(v[j:end+1]) for j,end in enumerate(ahead)])
@@ -202,18 +218,21 @@ def simulate(data, red_s=5.43, dy=0., da=0., gain=1., lag=.10, coast_bias=0., dt
             truth[name] = Sample(t0,x0,y0,h0,v0)
     boxes = all(name in truth and inside_box(truth[name],plan['signal' if name == 'signal' else 'finish'],
                                             driver.stop_body) for name in ('signal','6'))
+    walk_names = ('walk_out',) if plan.get('skip_walk_back', False) else ('walk_out','walk_back')
     gaps = {name: round(stripe_gap(truth[name],plan['crosswalk'],plan['body'],name=='walk_out'),3)
-            for name in ('walk_out','walk_back') if name in truth}
-    walks = all(driver.stops.get(name,{}).get('held',0.)>=3.1 for name in ('walk_out','walk_back'))
-    walks = walks and all(0. < gaps.get(name,0.) <= .5 for name in ('walk_out','walk_back'))
+            for name in walk_names if name in truth}
+    walks = all(driver.stops.get(name,{}).get('held',0.)>=3.1 for name in walk_names)
+    walks = walks and all(0. < gaps.get(name,0.) <= .5 for name in walk_names)
     reason = driver.phase
     if min(gap)<=0:
         reason = 'body_overlap'
     elif driver.finished and not (boxes and walks):
         reason = 'missed_stop'
     light_stop = driver.stops.get('signal',{})
+    sig_lo = plan['signal']['box_x'][0] - .35
+    sig_hi = plan['signal']['box_x'][1] + .35
     waiting = min(red_s, max(0., (trigger or 0.)+red_s-next((r[0] for r in trace
-                      if r[-1]=='HOLD' and 12.<r[1]<13.), t)))
+                      if r[-1]=='HOLD' and sig_lo<r[1]<sig_hi), t)))
     if light_stop.get('release') != 'green':
         waiting = 0.
         if reason == 'DONE':

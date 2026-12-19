@@ -187,14 +187,21 @@ class Race:
     def _walk_shift(self, name):
         return self.walk_status.get(name, {}).get('shift_m') or 0.
 
+    def _walk_offset(self, name):
+        return float(self.plan.get(name + '_offset_m', 0.))
+
     def _remaining(self, p, name, station):
         # Projection is monotone but a scan correction can move the physical
         # stop farther away. Use the measured geometry for the final metre.
         distance = station-self.s
         if name.startswith('walk'):
+            offset = self._walk_offset(name)
             if distance < .9:
-                distance = stripe_gap(p, self.plan['crosswalk'], self.plan['body'],
-                                      name == 'walk_out') - self.plan.get('walk_gap', .30)
+                distance = (stripe_gap(p, self.plan['crosswalk'], self.plan['body'],
+                                       name == 'walk_out')
+                            - self.plan.get('walk_gap', .30) + offset)
+            else:
+                distance += offset
             # Bound the correction even if the camera consistently reports
             # the far edge. Retain the full observation for diagnostics.
             return distance + clamp(self._walk_shift(name), -.05, .035)
@@ -203,7 +210,7 @@ class Race:
             # Before completing the bend, x alone understates travel
             # along the path. Use measured x for the final approach.
             return max(dx, distance) if dx > .65 else dx
-        return p.x - self.track[-1][1]
+        return p.x - self.plan.get('finish_stop_x', self.track[-1][1])
 
     def _hold(self, p, name, i, dt):
         cfg = self.plan
@@ -238,7 +245,7 @@ class Race:
             self.stalled_creeps = self.stalled_creeps + 1 if progress < .008 else 0
             self.creep_anchor = None
         if name.startswith('walk'):
-            short = remaining + cfg.get('walk_gap', .30) > .40
+            short = remaining + cfg.get('walk_gap', .30) - self._walk_offset(name) > .40
         else:
             box = cfg['signal' if name == 'signal' else 'finish']
             # Forward motion can only correct a rear corner short of the
@@ -323,11 +330,15 @@ class Race:
             self.last_frame = max(p.frame, self.last_frame)
         if self.phase in ('COAST', 'HOLD'):
             return self._hold(p, name, i, dt)
-        while name in ('2', '3', '4', '5') and self.s >= station:
+        def passthrough(ev_name):
+            return ev_name in ('2', '3', '4', '5') or (
+                ev_name == 'walk_back' and self.plan.get('skip_walk_back', False))
+
+        while passthrough(name) and self.s >= station:
             self.log.append((name, round(p.t, 3), round(self.s, 3), round(p.x, 3), round(p.y, 3)))
             self.index += 1
             name, station = self.events[self.index]
-        if name not in ('2', '3', '4', '5'):
+        if not passthrough(name):
             if name.startswith('walk'):
                 self._observe_walk(p, name)
             distance = self._remaining(p, name, station)

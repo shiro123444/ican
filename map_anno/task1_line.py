@@ -22,14 +22,18 @@ def obstacles(config, walls, path):
     return np.vstack((sites, walls))
 
 
-def fit(cfg, walls, cell, car):
+def fit(cfg, walls, cell, car, legacy_corner_bump=True):
     # Fit the existing course from an approach anchor. The surveyed start is spliced upstream.
     knots = np.array(cfg['knots_txy'], float)
     base = knots[:,1:].copy()
     base[0] = cfg.get('approach_anchor_xy', base[0])
-    base[-1] = [.20, .090]
+    if 'finish_target_xy' in cfg:
+        base[-1] = cfg['finish_target_xy']
+    elif legacy_corner_bump:
+        base[-1] = [.20, .090]
     # Move the seed away from the newly observed corner on the return leg.
-    base[24:28,1] += [.07, .11, .10, .03]
+    if legacy_corner_bump and not cfg.get('clean_walls', False):
+        base[24:28,1] += [.07, .11, .10, .03]
     k = len(base)
     u = knots[:,0]
     v = np.unique(np.r_[u, np.arange(0,u[-1],.055)])
@@ -136,7 +140,11 @@ def refine_signal(knots, walls, cfg, car, cell, target=0.055):
     t = np.unique(np.r_[u[9:22], np.arange(u[9],u[21],.028)])
     # Use a fixed set of nearby occupied cells for a smooth objective and a
     # separate final dense check against *all* cells, including unknown ones.
-    local = walls[(walls[:,0]>11.2)&(walls[:,0]<15.9)&(walls[:,1]>-1.3)&(walls[:,1]<2.65)]
+    x_lo = min(cfg['signal']['box_x'][0], cfg['cones_xy'][1][0]) - 1.2
+    x_hi = float(np.max(original[:,0])) + 1.4
+    y_lo = min(cfg['signal']['box_y'][0], float(np.min(original[9:22,1]))) - 0.8
+    y_hi = float(np.max(original[9:22,1])) + 0.9
+    local = walls[(walls[:,0]>x_lo)&(walls[:,0]<x_hi)&(walls[:,1]>y_lo)&(walls[:,1]<y_hi)]
     seed = CubicSpline(u,original)(t)
     near = cKDTree(local).query_ball_point(seed, .93)
     pair = np.repeat(np.arange(len(seed)),[len(n) for n in near])

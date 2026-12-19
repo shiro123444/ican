@@ -17,7 +17,7 @@ import numpy as np
 import ackermann
 import scan_match as SM
 from scan_match import Matcher
-from task1_race import Race, Sample, WalkFrame, Command
+from task1_race import Race, Sample, WalkFrame, Command, inside_box
 
 
 class FastImuScanLocalizer:
@@ -438,6 +438,81 @@ class SpeedGovernor:
         return output
 
 
+def apply_runtime_overrides(plan, *, skip_walk_back=False, walk_out_offset=0.0,
+                            walk_back_offset=0.0, signal_stop_offset=0.0,
+                            finish_stop_offset=0.0, trigger_offset=0.0,
+                            vmax_cap=None, armed=False):
+    """Apply fast inter-run field micro-adjustments without refitting splines.
+
+    Sign convention (all in metres along the car's travel direction at that stop):
+      +walk_out_offset    : stop further forward (closer to crosswalk)
+      -walk_out_offset    : stop earlier (farther from crosswalk)
+      +walk_back_offset   : stop further forward (closer to crosswalk on return)
+      -walk_back_offset   : stop earlier (farther from crosswalk on return)
+      +signal_stop_offset : stop further east (+X, closer to traffic light)
+      -signal_stop_offset : stop earlier west (-X, farther from traffic light)
+      +finish_stop_offset : stop further west (-X, deeper into finish box)
+      -finish_stop_offset : stop earlier east (+X, shallower in finish box)
+    """
+    out = json.loads(json.dumps(plan))
+    for name, val in (('walk_out_offset', walk_out_offset),
+                      ('walk_back_offset', walk_back_offset),
+                      ('signal_stop_offset', signal_stop_offset),
+                      ('finish_stop_offset', finish_stop_offset),
+                      ('trigger_offset', trigger_offset)):
+        if not math.isfinite(val) or abs(val) > 0.40:
+            raise ValueError(f'{name} out of safe +/-0.40 m range: {val}')
+
+    if skip_walk_back:
+        out['skip_walk_back'] = True
+    if walk_out_offset:
+        out['walk_out_offset_m'] = round(float(out.get('walk_out_offset_m', 0.)) + walk_out_offset, 4)
+    if walk_back_offset:
+        out['walk_back_offset_m'] = round(float(out.get('walk_back_offset_m', 0.)) + walk_back_offset, 4)
+    for key in ('walk_out_offset_m', 'walk_back_offset_m'):
+        eff_gap = out.get('walk_gap', .25) - out.get(key, 0.)
+        if not (0.05 <= eff_gap <= 0.48):
+            raise ValueError(f'{key} yields unsafe target crosswalk gap {eff_gap:.3f} m')
+
+    stop_body = out.get('stop_body', out['body'])
+    if signal_stop_offset:
+        new_sx = round(float(out['signal']['stop_x']) + signal_stop_offset, 4)
+        out['signal'] = dict(out['signal'], stop_x=new_sx)
+        # Verify the closest track pose near new_sx still fits inside the signal box.
+        sig_station = dict(out['events'])['signal']
+        near_rows = [r for r in out['track'] if abs(r[0] - sig_station) < 1.2]
+        best = min(near_rows, key=lambda r: abs(r[1] - new_sx))
+        h = best[3]
+        pose = Sample(0., new_sx, best[2] + (new_sx - best[1]) * math.tan(h), h, 0.)
+        if not inside_box(pose, out['signal'], stop_body):
+            raise ValueError(f'signal stop_x={new_sx} puts car footprint outside signal box')
+
+    if trigger_offset:
+        out['trigger_x'] = round(float(out['trigger_x']) + trigger_offset, 4)
+
+    if finish_stop_offset:
+        # Travel at finish is westbound (-X), so +offset (drive further) shifts x by -offset.
+        base_fx = float(out.get('finish_stop_x', out['track'][-1][1]))
+        new_fx = round(base_fx - finish_stop_offset, 4)
+        out['finish_stop_x'] = new_fx
+        last = out['track'][-1]
+        pose = Sample(0., new_fx, last[2], last[3], 0.)
+        if not inside_box(pose, out['finish'], stop_body):
+            raise ValueError(f'finish_stop_x={new_fx} puts car footprint outside finish box')
+
+    if vmax_cap is not None:
+        if not math.isfinite(vmax_cap) or not (0.35 <= vmax_cap <= 1.25):
+            raise ValueError(f'vmax_cap out of [0.35, 1.25] m/s range: {vmax_cap}')
+        out['vmax'] = round(min(float(out['vmax']), float(vmax_cap)), 4)
+        out['track'] = [
+            [r[0], r[1], r[2], r[3], r[4], round(min(r[5], out['vmax']), 7), r[6]]
+            for r in out['track']
+        ]
+
+    validate_plan(out, armed)
+    return out
+
+
 def validate_plan(plan, armed=False):
     if plan.get('imu_yaw_sign',1.) not in (-1.,1.):
         raise ValueError('invalid gyro direction')
@@ -545,10 +620,38 @@ def main():
     cli.add_argument('--field', type=Path, default=Path(__file__).parent/'training/field_20261031_1612.yaml')
     cli.add_argument('--arm', action='store_true', default=True, help='drive /car_cmd_vel (enabled by default)')
     cli.add_argument('--shadow', action='store_true', help='shadow mode without publishing /car_cmd_vel')
+    cli.add_argument('--skip-walk-back', action='store_true',
+                     help='pass return crosswalk without stopping (when referee confirms outbound-only)')
+    cli.add_argument('--walk-out-offset', type=float, default=0.0,
+                     help='outbound crosswalk stop offset in m (+forward / -earlier)')
+    cli.add_argument('--walk-back-offset', type=float, default=0.0,
+                     help='return crosswalk stop offset in m (+forward / -earlier)')
+    cli.add_argument('--signal-stop-offset', type=float, default=0.0,
+                     help='traffic light stop_x offset in m (+east closer / -west farther)')
+    cli.add_argument('--finish-stop-offset', type=float, default=0.0,
+                     help='finish box stop offset in m along travel (+deeper west / -earlier east)')
+    cli.add_argument('--trigger-offset', type=float, default=0.0,
+                     help='photoelectric trigger_x offset in m (+east / -west)')
+    cli.add_argument('--vmax-cap', type=float, default=None,
+                     help='cap maximum track speed in m/s (e.g. 0.55 for safe Run 1)')
     args = cli.parse_args()
     armed = not args.shadow
     plan = json.loads(args.plan.read_text())
     validate_plan(plan, armed)
+    if (args.skip_walk_back or args.walk_out_offset or args.walk_back_offset or
+            args.signal_stop_offset or args.finish_stop_offset or
+            args.trigger_offset or args.vmax_cap is not None):
+        plan = apply_runtime_overrides(
+            plan,
+            skip_walk_back=args.skip_walk_back,
+            walk_out_offset=args.walk_out_offset,
+            walk_back_offset=args.walk_back_offset,
+            signal_stop_offset=args.signal_stop_offset,
+            finish_stop_offset=args.finish_stop_offset,
+            trigger_offset=args.trigger_offset,
+            vmax_cap=args.vmax_cap,
+            armed=armed,
+        )
     for ext in ('pgm', 'yaml'):
         data = args.field.with_suffix('.'+ext).read_bytes()
         if hashlib.sha256(data).hexdigest() != plan[ext+'_sha256']:

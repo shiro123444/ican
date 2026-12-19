@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>iCAN 任务一 · 10分钟现场极速建图标定台</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --border: #334155;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --err: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); display: flex; height: 100vh; overflow: hidden;
+  }
+  #sidebar {
+    width: 390px; background: var(--panel); border-right: 1px solid var(--border);
+    padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+  }
+  h1 { font-size: 16px; margin: 0; color: var(--accent); }
+  .sub { font-size: 12px; color: var(--muted); line-height: 1.4; }
+  .card {
+    background: rgba(15, 23, 42, 0.55); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .card-title { font-size: 13px; font-weight: 600; color: #e2e8f0; display: flex; justify-content: space-between; }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+  input[type="number"], input[type="text"] {
+    background: #0f172a; border: 1px solid var(--border); color: var(--text);
+    border-radius: 4px; padding: 4px 6px; font-size: 12px; width: 72px;
+  }
+  input[type="text"].wide { width: 130px; }
+  button {
+    background: #2563eb; color: #fff; border: none; border-radius: 5px;
+    padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  button:hover { filter: brightness(1.1); }
+  button.secondary { background: #334155; }
+  button.success { background: #16a34a; }
+  button.warn { background: #d97706; }
+  button.tool.active { outline: 2px solid var(--accent); background: #0284c7; }
+  #main { flex: 1; display: flex; flex-direction: column; position: relative; }
+  #topbar {
+    padding: 8px 14px; background: rgba(30, 41, 59, 0.9); border-bottom: 1px solid var(--border);
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px;
+  }
+  #canvas-wrap { flex: 1; position: relative; overflow: hidden; background: #090d16; }
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  #status {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+    white-space: pre-wrap; background: #090d16; border: 1px solid var(--border);
+    border-radius: 6px; padding: 8px; max-height: 210px; overflow-y: auto; line-height: 1.45;
+  }
+  .badge { padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 700; }
+  .badge.ok { background: rgba(34,197,94,0.2); color: var(--ok); }
+  .badge.err { background: rgba(239,68,68,0.2); color: var(--err); }
+</style>
+</head>
+<body>
+  <div id="sidebar">
+    <div>
+      <h1>iCAN 任务一 · 10分钟现场标定台</h1>
+      <div class="sub">滚轮缩放 · 右键/按住空格拖拽画布 · 选中上方工具后点击地图即可落点</div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>① 拉取新图 & 围挡自动摆正</span><span id="estDeg" class="sub"></span></div>
+      <div class="row">
+        <input type="text" id="remoteMapName" class="wide" value="field_live" placeholder="车端地图名" />
+        <button class="secondary" onclick="pullMap()">从车端拉取地图</button>
+      </div>
+      <div class="row">
+        <label>旋转° <input type="number" id="rotDeg" step="0.1" value="0" /></label>
+        <label>ΔX <input type="number" id="shiftX" step="0.05" value="0" /></label>
+        <label>ΔY <input type="number" id="shiftY" step="0.05" value="0" /></label>
+      </div>
+      <div class="row">
+        <button class="secondary" onclick="fillAutoAngle()">填入自动墙角</button>
+        <button onclick="applyRectify()">摆正并重采样(5cm)</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>② 现场实测要素 (可点选地图或手填)</span></div>
+      <div class="row">
+        <label>起点1 X <input type="number" id="startX" step="0.02" /></label>
+        <label>Y <input type="number" id="startY" step="0.02" /></label>
+      </div>
+      <div class="row">
+        <label>斑马线X <input type="number" id="walkX" step="0.02" /></label>
+        <label>Y <input type="number" id="walkY" step="0.02" /></label>
+        <label>法向° <input type="number" id="walkDeg" step="1" /></label>
+      </div>
+      <div class="row">
+        <label>锥桶A(2/5) X <input type="number" id="c1X" step="0.02" /></label>
+        <label>Y <input type="number" id="c1Y" step="0.02" /></label>
+      </div>
+      <div class="row">
+        <label>锥桶B(3/4) X <input type="number" id="c2X" step="0.02" /></label>
+        <label>Y <input type="number" id="c2Y" step="0.02" /></label>
+      </div>
+      <div class="row">
+        <label>红绿灯触发X <input type="number" id="trigX" step="0.02" /></label>
+        <label>停车stop_x <input type="number" id="stopX" step="0.02" /></label>
+      </div>
+      <div class="row">
+        <label>灯黄框X0..X1 <input type="number" id="sBx0" step="0.05" /><input type="number" id="sBx1" step="0.05" /></label>
+      </div>
+      <div class="row">
+        <label>灯黄框Y0..Y1 <input type="number" id="sBy0" step="0.05" /><input type="number" id="sBy1" step="0.05" /></label>
+      </div>
+      <div class="row">
+        <button class="warn" onclick="apply1mPreset()">一键按锥桶B生成1.0m国赛红绿灯黄框</button>
+      </div>
+      <div class="row">
+        <label>终点6框X0..X1 <input type="number" id="fBx0" step="0.05" /><input type="number" id="fBx1" step="0.05" /></label>
+      </div>
+      <div class="row">
+        <label>终点6框Y0..Y1 <input type="number" id="fBy0" step="0.05" /><input type="number" id="fBy1" step="0.05" /></label>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="skipWalkBack" /> 裁判确认返程斑马线不停车 (--skip-walk-back)</label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>③ 极速拟合 + 仿真校验 + 推车</span><span id="buildBadge"></span></div>
+      <div class="row">
+        <button class="success" style="flex:1;padding:9px;" onclick="buildCourse()">⚡ 生成稳妥(0.55) + 冲刺(0.95)路线</button>
+      </div>
+      <div class="row">
+        <button style="flex:1;" onclick="pushCar()">🚀 一键推送地图与双路线到小车</button>
+      </div>
+      <div id="status">等待操作…</div>
+    </div>
+  </div>
+
+  <div id="main">
+    <div id="topbar">
+      <span>地图点选工具：</span>
+      <button class="tool active" data-tool="pan" onclick="setTool('pan')">🖐 浏览拖拽</button>
+      <button class="tool" data-tool="start" onclick="setTool('start')">1️⃣ 设起点1</button>
+      <button class="tool" data-tool="walk" onclick="setTool('walk')">🦓 设斑马线前沿</button>
+      <button class="tool" data-tool="cone1" onclick="setTool('cone1')">🟠 设锥桶A(2/5)</button>
+      <button class="tool" data-tool="cone2" onclick="setTool('cone2')">🟠 设锥桶B(3/4)</button>
+      <button class="tool" data-tool="signal" onclick="setTool('signal')">🚦 点红绿灯位置(自动1m黄框)</button>
+      <button class="tool" data-tool="finish" onclick="setTool('finish')">🏁 设终点6中心</button>
+      <span id="cursorXY" style="margin-left:auto;color:var(--accent);font-family:monospace;">x=0.00, y=0.00</span>
+    </div>
+    <div id="canvas-wrap">
+      <canvas id="cv"></canvas>
+    </div>
+  </div>
+
+<script>
+let S = null;
+let mapImg = new Image();
+let cam = { x: 7.2, y: 0.7, scale: 52 }; // pixels per metre
+let tool = 'pan';
+let dragging = false, lastMouse = null, spaceDown = false;
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+
+function resize() {
+  const r = cv.parentElement.getBoundingClientRect();
+  cv.width = r.width * devicePixelRatio;
+  cv.height = r.height * devicePixelRatio;
+  draw();
+}
+window.addEventListener('resize', resize);
+window.addEventListener('keydown', e => { if (e.code === 'Space') spaceDown = true; });
+window.addEventListener('keyup', e => { if (e.code === 'Space') spaceDown = false; });
+
+function setTool(t) {
+  tool = t;
+  document.querySelectorAll('button.tool').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+}
+
+function worldToScreen(wx, wy) {
+  const cx = cv.width / 2, cy = cv.height / 2;
+  const s = cam.scale * devicePixelRatio;
+  return [cx + (wx - cam.x) * s, cy - (wy - cam.y) * s];
+}
+
+function screenToWorld(px, py) {
+  const cx = cv.width / 2, cy = cv.height / 2;
+  const s = cam.scale * devicePixelRatio;
+  return [cam.x + (px - cx) / s, cam.y - (py - cy) / s];
+}
+
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.13 : 1 / 1.13;
+  cam.scale = Math.max(12, Math.min(400, cam.scale * factor));
+  draw();
+}, { passive: false });
+
+cv.addEventListener('contextmenu', e => e.preventDefault());
+
+cv.addEventListener('mousedown', e => {
+  const rect = cv.getBoundingClientRect();
+  const px = (e.clientX - rect.left) * devicePixelRatio;
+  const py = (e.clientY - rect.top) * devicePixelRatio;
+  if (e.button === 2 || e.button === 1 || spaceDown || tool === 'pan') {
+    dragging = true;
+    lastMouse = [px, py];
+    return;
+  }
+  const [wx, wy] = screenToWorld(px, py);
+  applyClickTool(wx, wy);
+});
+
+cv.addEventListener('mousemove', e => {
+  const rect = cv.getBoundingClientRect();
+  const px = (e.clientX - rect.left) * devicePixelRatio;
+  const py = (e.clientY - rect.top) * devicePixelRatio;
+  const [wx, wy] = screenToWorld(px, py);
+  document.getElementById('cursorXY').textContent = `x=${wx.toFixed(3)} m, y=${wy.toFixed(3)} m`;
+  if (dragging && lastMouse) {
+    const s = cam.scale * devicePixelRatio;
+    cam.x -= (px - lastMouse[0]) / s;
+    cam.y += (py - lastMouse[1]) / s;
+    lastMouse = [px, py];
+    draw();
+  }
+});
+window.addEventListener('mouseup', () => { dragging = false; lastMouse = null; });
+
+function readForm() {
+  const num = id => parseFloat(document.getElementById(id).value);
+  return {
+    start_xy: [num('startX'), num('startY')],
+    crosswalk: { near_edge_xy: [num('walkX'), num('walkY')], normal_deg: num('walkDeg'), depth_m: 0.297 },
+    cones_xy: [[num('c1X'), num('c1Y')], [num('c2X'), num('c2Y')]],
+    trigger_x: num('trigX'),
+    signal: {
+      box_x: [num('sBx0'), num('sBx1')],
+      box_y: [num('sBy0'), num('sBy1')],
+      stop_x: num('stopX'),
+    },
+    finish: {
+      box_x: [num('fBx0'), num('fBx1')],
+      box_y: [num('fBy0'), num('fBy1')],
+    }
+  };
+}
+
+function writeForm(lm, skipWb) {
+  const set = (id, v) => { document.getElementById(id).value = Number(v).toFixed(3).replace(/\.?0+$/, ''); };
+  set('startX', lm.start_xy[0]); set('startY', lm.start_xy[1]);
+  set('walkX', lm.crosswalk.near_edge_xy[0]); set('walkY', lm.crosswalk.near_edge_xy[1]);
+  set('walkDeg', lm.crosswalk.normal_deg);
+  set('c1X', lm.cones_xy[0][0]); set('c1Y', lm.cones_xy[0][1]);
+  set('c2X', lm.cones_xy[1][0]); set('c2Y', lm.cones_xy[1][1]);
+  set('trigX', lm.trigger_x); set('stopX', lm.signal.stop_x);
+  set('sBx0', lm.signal.box_x[0]); set('sBx1', lm.signal.box_x[1]);
+  set('sBy0', lm.signal.box_y[0]); set('sBy1', lm.signal.box_y[1]);
+  set('fBx0', lm.finish.box_x[0]); set('fBx1', lm.finish.box_x[1]);
+  set('fBy0', lm.finish.box_y[0]); set('fBy1', lm.finish.box_y[1]);
+  document.getElementById('skipWalkBack').checked = !!skipWb;
+}
+
+document.querySelectorAll('#sidebar input').forEach(inp => {
+  inp.addEventListener('change', () => {
+    if (!S) return;
+    S.landmarks = readForm();
+    S.skip_walk_back = document.getElementById('skipWalkBack').checked;
+    draw();
+  });
+});
+
+async function applyClickTool(wx, wy) {
+  if (!S) return;
+  const lm = readForm();
+  if (tool === 'start') lm.start_xy = [+wx.toFixed(3), +wy.toFixed(3)];
+  else if (tool === 'walk') lm.crosswalk.near_edge_xy = [+wx.toFixed(3), +wy.toFixed(3)];
+  else if (tool === 'cone1') lm.cones_xy[0] = [+wx.toFixed(3), +wy.toFixed(3)];
+  else if (tool === 'cone2') lm.cones_xy[1] = [+wx.toFixed(3), +wy.toFixed(3)];
+  else if (tool === 'finish') {
+    lm.finish.box_x = [+(wx - 0.40).toFixed(3), +(wx + 0.40).toFixed(3)];
+    lm.finish.box_y = [+(wy - 0.40).toFixed(3), +(wy + 0.40).toFixed(3)];
+  } else if (tool === 'signal') {
+    const r = await post('/api/preset_1m', { light_x: wx, lane_y: wy, trigger_dist_m: 1.0 });
+    if (r.ok) { S.landmarks = r.landmarks; writeForm(S.landmarks, S.skip_walk_back); draw(); return; }
+  }
+  S.landmarks = lm;
+  writeForm(lm, document.getElementById('skipWalkBack').checked);
+  draw();
+}
+
+async function post(url, data) {
+  const res = await fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data || {})
+  });
+  return await res.json();
+}
+
+function logStatus(txt, ok = null) {
+  document.getElementById('status').textContent = txt;
+  const b = document.getElementById('buildBadge');
+  if (ok === null) b.innerHTML = '';
+  else if (ok) b.innerHTML = '<span class="badge ok">校验通过</span>';
+  else b.innerHTML = '<span class="badge err">需调整</span>';
+}
+
+async function reloadState() {
+  const res = await fetch('/api/state');
+  S = await res.json();
+  document.getElementById('estDeg').textContent = `检测墙倾角: ${S.map.est_wall_deg}°`;
+  writeForm(S.landmarks, S.skip_walk_back);
+  mapImg = new Image();
+  mapImg.onload = () => draw();
+  mapImg.src = '/api/map.png?t=' + Date.now();
+}
+
+function fillAutoAngle() {
+  if (S) document.getElementById('rotDeg').value = S.map.est_wall_deg;
+}
+
+async function applyRectify() {
+  logStatus('正在摆正并重采样地图到 0.05m…');
+  const r = await post('/api/rectify', {
+    rotate_deg: parseFloat(document.getElementById('rotDeg').value || '0'),
+    shift_x: parseFloat(document.getElementById('shiftX').value || '0'),
+    shift_y: parseFloat(document.getElementById('shiftY').value || '0'),
+    clean_interior_unknown: true
+  });
+  if (!r.ok) { logStatus('摆正失败: ' + r.error, false); return; }
+  await reloadState();
+  logStatus('地图已摆正: ' + r.meta.yaml_path, true);
+}
+
+async function apply1mPreset() {
+  const lm = readForm();
+  const r = await post('/api/preset_1m', {
+    light_x: lm.cones_xy[1][0],
+    lane_y: 0.5 * (lm.signal.box_y[0] + lm.signal.box_y[1]),
+    trigger_dist_m: 1.0
+  });
+  if (r.ok) {
+    S.landmarks = Object.assign(lm, { trigger_x: r.landmarks.trigger_x, signal: r.landmarks.signal });
+    writeForm(S.landmarks, document.getElementById('skipWalkBack').checked);
+    draw();
+    logStatus(`已按红绿灯 X=${lm.cones_xy[1][0]}m 应用1.0m触发器+居中停车黄框 (stop_x=${r.landmarks.signal.stop_x}m)`);
+  }
+}
+
+async function buildCourse() {
+  logStatus('正在拟合34节点8字样条并运行ESC闭环动力学仿真…');
+  const lm = readForm();
+  const skipWb = document.getElementById('skipWalkBack').checked;
+  const r = await post('/api/build', { landmarks: lm, skip_walk_back: skipWb, speeds: [0.55, 0.95] });
+  if (!r.ok && r.error) { logStatus('拟合失败:\n' + r.error, false); return; }
+  S.last_build = r;
+  draw();
+  const lines = [
+    `耗时: ${r.elapsed_s}s | 最小车体净距: ${(r.square_gap_m * 100).toFixed(1)} cm`,
+    `返程斑马线: ${r.skip_walk_back ? '直通不停车' : '停满3.1s'}`
+  ];
+  for (const [tag, rep] of Object.entries(r.reports || {})) {
+    lines.push(`[v=${( parseInt(tag,10)/100 ).toFixed(2)}] ${rep.ok ? '✅ PASS' : '❌ ' + rep.reason} | 总时=${rep.seconds}s (净${rep.net}s) | 灯X=${rep.signal_x} | 终X=${rep.finish_x} | 斑=${rep.walk_out ?? '-'} / ${rep.walk_back ?? '跳过'}`);
+  }
+  logStatus(lines.join('\n'), r.ok);
+}
+
+async function pullMap() {
+  const name = document.getElementById('remoteMapName').value.trim();
+  logStatus(`正在从车端拉取 ${name}.pgm/.yaml …`);
+  const r = await post('/api/pull_map', { remote_name: name });
+  if (!r.ok) { logStatus('拉取失败:\n' + r.error, false); return; }
+  await reloadState();
+  logStatus('成功拉取新地图: ' + r.field_yaml, true);
+}
+
+async function pushCar() {
+  logStatus('正在通过 SSH/SCP 推送地图 + plan_safe.json + plan_fast.json 到小车…');
+  const r = await post('/api/push_car', {});
+  if (!r.ok) { logStatus('推送失败:\n' + r.error, false); return; }
+  logStatus(`推送成功 -> ${r.remote_ws}\n已上传: ${r.uploaded.join(', ')}`, true);
+}
+
+function drawBox(box, stroke, fill, label) {
+  const [x0, y1] = worldToScreen(box.box_x[0], box.box_y[1]);
+  const [x1, y0] = worldToScreen(box.box_x[1], box.box_y[0]);
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 2;
+  ctx.fillRect(x0, y1, x1 - x0, y0 - y1);
+  ctx.strokeRect(x0, y1, x1 - x0, y0 - y1);
+  if (label) {
+    ctx.fillStyle = stroke;
+    ctx.font = `${12 * devicePixelRatio}px sans-serif`;
+    ctx.fillText(label, x0 + 4, y1 - 5);
+  }
+}
+
+function drawCarFootprint(wx, wy, yawRad, color) {
+  // stop_body = [front 0.31, rear 0.27, left 0.19, right 0.19]
+  const corners = [[0.31, 0.19], [0.31, -0.19], [-0.27, -0.19], [-0.27, 0.19]];
+  const c = Math.cos(yawRad), s = Math.sin(yawRad);
+  ctx.beginPath();
+  corners.forEach(([u, v], idx) => {
+    const [px, py] = worldToScreen(wx + c * u - s * v, wy + s * u + c * v);
+    if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.closePath();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (!S) return;
+
+  // Draw map image
+  if (mapImg && mapImg.complete && mapImg.naturalWidth) {
+    const m = S.map;
+    const [x0, yTop] = worldToScreen(m.ox, m.oy + m.h * m.res);
+    const [x1, yBot] = worldToScreen(m.ox + m.w * m.res, m.oy);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(mapImg, x0, yTop, x1 - x0, yBot - yTop);
+  }
+
+  // 1m grid lines
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+  ctx.lineWidth = 1;
+  for (let gx = -2; gx <= 17; gx++) {
+    const [px0, py0] = worldToScreen(gx, -3);
+    const [px1, py1] = worldToScreen(gx, 4);
+    ctx.beginPath(); ctx.moveTo(px0, py0); ctx.lineTo(px1, py1); ctx.stroke();
+  }
+  for (let gy = -3; gy <= 4; gy++) {
+    const [px0, py0] = worldToScreen(-2, gy);
+    const [px1, py1] = worldToScreen(17, gy);
+    ctx.beginPath(); ctx.moveTo(px0, py0); ctx.lineTo(px1, py1); ctx.stroke();
+  }
+
+  const lm = S.landmarks;
+  // Finish & Signal yellow boxes
+  drawBox(lm.finish, '#eab308', 'rgba(234, 179, 8, 0.18)', '6 终点黄框');
+  drawBox(lm.signal, '#eab308', 'rgba(234, 179, 8, 0.18)', '红绿灯停车黄框');
+
+  // Trigger line & stop_x line
+  for (const [xVal, col, tag] of [[lm.trigger_x, '#f43f5e', '光电1m触发'], [lm.signal.stop_x, '#22c55e', 'stop_x']]) {
+    const [px0, py0] = worldToScreen(xVal, lm.signal.box_y[0] - 0.25);
+    const [px1, py1] = worldToScreen(xVal, lm.signal.box_y[1] + 0.25);
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+    ctx.beginPath(); ctx.moveTo(px0, py0); ctx.lineTo(px1, py1); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = col; ctx.fillText(tag, px1 + 3, py1);
+  }
+
+  // Crosswalk slab
+  const cw = lm.crosswalk;
+  const ang = cw.normal_deg * Math.PI / 180;
+  const nx = Math.cos(ang), ny = Math.sin(ang);
+  const tx = -ny, ty = nx;
+  const hw = 0.65, d = cw.depth_m || 0.297;
+  const cwPts = [
+    [cw.near_edge_xy[0] - tx * hw, cw.near_edge_xy[1] - ty * hw],
+    [cw.near_edge_xy[0] + tx * hw, cw.near_edge_xy[1] + ty * hw],
+    [cw.near_edge_xy[0] + tx * hw + nx * d, cw.near_edge_xy[1] + ty * hw + ny * d],
+    [cw.near_edge_xy[0] - tx * hw + nx * d, cw.near_edge_xy[1] - ty * hw + ny * d],
+  ];
+  ctx.beginPath();
+  cwPts.forEach(([wx, wy], i) => {
+    const [px, py] = worldToScreen(wx, wy);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2;
+  ctx.fill(); ctx.stroke();
+
+  // Cones
+  lm.cones_xy.forEach(([cx, cy], idx) => {
+    const [px, py] = worldToScreen(cx, cy);
+    ctx.beginPath();
+    ctx.arc(px, py, Math.max(5, 0.11 * cam.scale * devicePixelRatio), 0, Math.PI * 2);
+    ctx.fillStyle = '#f97316'; ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = '#fdba74';
+    ctx.fillText(idx === 0 ? '锥A(2/5)' : '锥B(3/4)', px + 8, py - 6);
+  });
+
+  // Start footprint
+  drawCarFootprint(lm.start_xy[0], lm.start_xy[1], 0, '#38bdf8');
+  const [sx, sy] = worldToScreen(lm.start_xy[0], lm.start_xy[1]);
+  ctx.fillStyle = '#38bdf8'; ctx.fillText('起点1', sx - 14, sy - 14);
+
+  // Fitted spline track & stop footprints
+  if (S.last_build && S.last_build.track_xy) {
+    const tr = S.last_build.track_xy;
+    ctx.beginPath();
+    tr.forEach(([wx, wy], i) => {
+      const [px, py] = worldToScreen(wx, wy);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.strokeStyle = S.last_build.ok ? '#22c55e' : '#ef4444';
+    ctx.lineWidth = 2.5 * devicePixelRatio;
+    ctx.stroke();
+
+    // Draw car stop footprint at signal stop_x and finish
+    let bestSig = tr[0];
+    for (const r of tr) {
+      if (Math.abs(r[0] - lm.signal.stop_x) < Math.abs(bestSig[0] - lm.signal.stop_x) && r[1] < lm.cones_xy[1][1]) {
+        bestSig = r;
+      }
+    }
+    drawCarFootprint(lm.signal.stop_x, bestSig[1], bestSig[2], '#22c55e');
+    const last = tr[tr.length - 1];
+    drawCarFootprint(last[0], last[1], last[2], '#22c55e');
+  }
+}
+
+resize();
+reloadState();
+</script>
+</body>
+</html>

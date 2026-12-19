@@ -20,13 +20,22 @@ from scan_match import read_map_yaml, read_pgm
 FIELD = Path(__file__).parent / 'training' / 'field_20261031_1612.json'
 
 
-def field_data(path=FIELD, *, candidate=False):
+def field_data(path=FIELD, *, candidate=False, verify_knots=True):
     path = Path(path)
-    config = json.loads(path.read_text(encoding='utf-8'))
-    for ext in ('pgm', 'yaml'):
-        digest = hashlib.sha256(path.with_suffix('.' + ext).read_bytes()).hexdigest()
-        if digest != config[ext + '_sha256']:
-            raise ValueError('Course and map do not match: ' + ext)
+    json_path = path.with_suffix('.json')
+    if json_path.exists():
+        config = json.loads(json_path.read_text(encoding='utf-8'))
+        for ext in ('pgm', 'yaml'):
+            digest = hashlib.sha256(path.with_suffix('.' + ext).read_bytes()).hexdigest()
+            if digest != config[ext + '_sha256']:
+                raise ValueError('Course and map do not match: ' + ext)
+    else:
+        if verify_knots:
+            raise FileNotFoundError(str(json_path))
+        config = {
+            'pgm_sha256': hashlib.sha256(path.with_suffix('.pgm').read_bytes()).hexdigest(),
+            'yaml_sha256': hashlib.sha256(path.with_suffix('.yaml').read_bytes()).hexdigest(),
+        }
     if candidate:
         # Apply only to this in-memory copy. The physical grid and gates stay fixed.
         modified = set()

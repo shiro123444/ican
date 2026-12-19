@@ -1,0 +1,114 @@
+"""Unit tests for the 10-minute on-site finals calibration, rectification & runtime overrides."""
+from pathlib import Path
+import tempfile
+import unittest
+
+import numpy as np
+
+from task1_live import (
+    build_live_course,
+    default_competition_landmarks,
+    estimate_wall_angle_deg,
+    make_signal_preset_1m,
+    rectify_map,
+    write_pgm_and_yaml,
+)
+from task1_ros import apply_runtime_overrides, validate_plan
+from task1_sim import build, simulate
+
+
+def _make_synthetic_finals_map(out_stem: Path, tilt_deg: float = 0.0, res: float = 0.05):
+    """Create a 15.37 x 3.86 m straight-walled competition enclosure, optionally rotated by tilt_deg."""
+    ox, oy = -2.2, -3.5
+    w, h = 400, 170
+    img = np.full((h, w), 205, dtype=np.uint8)
+    cols = np.arange(w, dtype=float) * res + ox
+    rows_y = (h - np.arange(h, dtype=float)) * res + oy
+    wx, wy = np.meshgrid(cols, rows_y)
+    rad = np.radians(tilt_deg)
+    c, s = np.cos(-rad), np.sin(-rad)
+    # Transform grid cell into enclosure-local frame
+    lx = wx * c - wy * s
+    ly = wx * s + wy * c
+    inside = (lx > -0.50) & (lx < 14.87) & (ly > -1.25) & (ly < 2.61)
+    img[inside] = 254
+    wall = (((np.abs(lx - (-0.50)) <= 0.03) | (np.abs(lx - 14.87) <= 0.03)) &
+            (ly >= -1.28) & (ly <= 2.64))
+    wall |= (((np.abs(ly - (-1.25)) <= 0.03) | (np.abs(ly - 2.61) <= 0.03)) &
+             (lx >= -0.53) & (lx <= 14.90))
+    img[wall] = 0
+    return write_pgm_and_yaml(out_stem, img, res, (ox, oy))
+
+
+class LiveFinalsWorkflowTests(unittest.TestCase):
+    def test_runtime_overrides_and_skip_walk_back(self):
+        base_data = build(vmax=0.95)
+        base_plan, walls, cell, car = base_data
+
+        # 1. --skip-walk-back eliminates the 3.1s return crosswalk stop and saves >4.5 seconds
+        rep_full, _, _ = simulate(base_data, red_s=5.0, esc=True)
+        fast_skip = apply_runtime_overrides(base_plan, skip_walk_back=True, armed=True)
+        rep_skip, ev_skip, _ = simulate((fast_skip, walls, cell, car), red_s=5.0, esc=True)
+        self.assertTrue(rep_skip['ok'], rep_skip)
+        self.assertEqual([e[0] for e in ev_skip],
+                         ['walk_out', '2', 'signal', '3', '4', '5', 'walk_back', '6'])
+        self.assertIsNone(rep_skip['walk_back'])
+        self.assertLess(rep_skip['seconds'], rep_full['seconds'] - 4.0)
+
+        # 2. Micro-offsets shift physical stop locations in the expected direction
+        tuned = apply_runtime_overrides(
+            base_plan,
+            walk_out_offset=0.06,      # stop 6 cm closer to outbound crosswalk
+            signal_stop_offset=0.05,   # stop 5 cm further east (+X)
+            finish_stop_offset=0.05,   # stop 5 cm deeper west (-X)
+            vmax_cap=0.55,
+            armed=True,
+        )
+        validate_plan(tuned, armed=True)
+        self.assertEqual(tuned['vmax'], 0.55)
+        rep_tuned, _, _ = simulate((tuned, walls, cell, car), red_s=5.0, esc=True)
+        self.assertTrue(rep_tuned['ok'], rep_tuned)
+        self.assertLess(rep_tuned['walk_out'], rep_full['walk_out'] - 0.03)
+        self.assertGreater(rep_tuned['signal_x'], rep_full['signal_x'] + 0.03)
+        self.assertLess(rep_tuned['finish_x'], rep_full['finish_x'] - 0.03)
+
+        # 3. Out-of-box offsets are rejected before arming the vehicle
+        with self.assertRaises(ValueError):
+            apply_runtime_overrides(base_plan, signal_stop_offset=0.38, armed=True)
+        with self.assertRaises(ValueError):
+            apply_runtime_overrides(base_plan, finish_stop_offset=0.35, armed=True)
+
+    def test_rectify_tilted_slam_map_and_build_1m_finals_course(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            raw_meta = _make_synthetic_finals_map(td / 'raw_tilted', tilt_deg=11.5)
+            est_deg = estimate_wall_angle_deg(Path(raw_meta['pgm_path']), Path(raw_meta['yaml_path']))
+            self.assertAlmostEqual(est_deg, 11.5, delta=0.6)
+
+            rect_meta = rectify_map(Path(raw_meta['yaml_path']), td / 'field_live',
+                                    rotate_deg=est_deg, clean_interior_unknown=True)
+            post_deg = estimate_wall_angle_deg(Path(rect_meta['pgm_path']), Path(rect_meta['yaml_path']))
+            self.assertAlmostEqual(post_deg, 0.0, delta=0.5)
+
+            # Shifted crosswalk + shifted cones + 1.0m competition traffic light trigger & yellow box
+            lm = default_competition_landmarks()
+            lm['crosswalk'] = {'near_edge_xy': [3.95, 0.30], 'normal_deg': -22.0, 'depth_m': 0.297}
+            lm['cones_xy'] = [[10.05, 0.72], [13.10, 0.72]]
+            preset = make_signal_preset_1m(13.10, lane_center_y=-0.55, trigger_dist_m=1.00)
+            lm['trigger_x'] = preset['trigger_x']
+            lm['signal'] = preset['signal']
+            # Nose at stop_x is 13.10 - (stop_x + 0.31) >= 0.40 m from light (well inside camera FOV!)
+            self.assertGreaterEqual(13.10 - (lm['signal']['stop_x'] + 0.31), 0.38)
+            self.assertAlmostEqual(13.10 - lm['trigger_x'], 1.00, places=3)
+
+            res = build_live_course(Path(rect_meta['yaml_path']), lm, td / 'out',
+                                    speeds=(0.55, 0.95), skip_walk_back=True)
+            self.assertTrue(res['ok'], res)
+            self.assertGreater(res['square_gap_m'], 0.15)
+            self.assertTrue((td / 'out' / 'plan_safe.json').exists())
+            self.assertTrue((td / 'out' / 'plan_fast.json').exists())
+            self.assertLess(res['reports']['095']['net'], 60.0)
+
+
+if __name__ == '__main__':
+    unittest.main()
