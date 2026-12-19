@@ -438,6 +438,7 @@ class CompetitionTest(unittest.TestCase):
         self.assertEqual({i['result'] for i in task.runs.listing()['items']}, {'cancelled', 'finished'})
 
     def test_child_exit_latches_and_releases_camera(self):
+        self.vm.require_stop_reset = True
         version = self.deploy()
         task = self.vm.task
         def spawn(name, argv, log):

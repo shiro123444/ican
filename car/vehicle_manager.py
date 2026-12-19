@@ -42,9 +42,19 @@ class VehicleManager:
         self.task = Task1Manager(self, camera, bridge)
         if not web.proc_running('task1_ros.py') and not web.proc_running('yolo_traffic_light_node.py'):
             self.task.runs.recover()
-        # 启动时不因历史 .vehicle_locked 锁死车辆，直接清理并进入 idle
-        self.latch.unlink(missing_ok=True)
-        self.mode, self.message = 'idle', ''
+        self.require_stop_reset = bool(web.CONFIG.get('require_stop_reset', False))
+        if self.require_stop_reset and self.latch.exists():
+            self.mode, self.message = 'stopped', '检测到上次停车或任务记录，请确认实车已停后复位'
+        elif not self.require_stop_reset:
+            self.latch.unlink(missing_ok=True)
+
+    def _release_completed_stop(self):
+        # Called under self.lock. Never release while the stop worker or task
+        # is still shutting down, or when a power transition is pending.
+        if (self.mode == 'stopped' and not self.require_stop_reset and not self.stopping
+                and not self.power_token and not self.task.alive() and not self.task.processes):
+            self.latch.unlink(missing_ok=True)
+            self.mode, self.message = 'idle', ''
 
     def _expire(self):
         now = time.monotonic()
@@ -156,9 +166,9 @@ class VehicleManager:
             if self.power_token:
                 raise ValueError('正在准备关机或重启，遥控已锁定')
             self._sequence(owner, seq)
-            if self.mode == 'stopped' and not self.stopping:
-                self.mode, self.message = 'idle', ''
-                self.latch.unlink(missing_ok=True)
+            self._release_completed_stop()
+            if self.mode in ('stopped', 'finished'):
+                raise ValueError('请先确认实车已停并复位')
             if self.stopping:
                 raise ValueError('正在执行急停')
             replay = self.web.REPLAY
@@ -179,6 +189,9 @@ class VehicleManager:
                 self.transition = False
 
     def _drive(self, owner, seconds, apply, preview):
+        # A concurrent stop can win while aborting a replay outside the lock.
+        if self.mode != 'idle' or self.stopping:
+            raise ValueError('车辆忙碌或已停车，请检查状态')
         if self.power_token:
             raise ValueError('正在准备关机或重启，遥控已锁定')
         result = apply()  # a failed validation must never acquire a lease
@@ -249,9 +262,7 @@ class VehicleManager:
                            not self.stopping and not self.pending)
             if self.power_token and not save_record:
                 raise ValueError('正在准备关机或重启，操作已锁定')
-            if self.mode == 'stopped' and not self.stopping and not self.power_token:
-                self.mode, self.message = 'idle', ''
-                self.latch.unlink(missing_ok=True)
+            self._release_completed_stop()
             if self.mode != 'idle' and not saving and not save_record:
                 raise ValueError('车辆忙碌中：' + (self.message or self.mode))
             if switching:

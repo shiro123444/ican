@@ -1173,6 +1173,9 @@ html[data-theme="dark"]{
       <button class="btn sm" onclick="reconnect()">重连</button>
       <button class="btn ghost sm" onclick="openCars()">切换车辆</button>
     </div>
+    <div class="row" style="margin:8px 0;justify-content:flex-end">
+      <button type="button" class="btn ghost" id="systemUsage" onclick="location.assign(u('/system'))">系统占用与启动设置</button>
+    </div>
     <div class="warnbox" id="switchBanner" style="display:none">
       <span><svg class="si" aria-hidden="true"><use href="#i-warn"/></svg><span id="switchBannerTxt">—</span></span>
       <div class="sp"></div>
@@ -3363,7 +3366,7 @@ function renderDash(s){
   if(ds) ds.textContent=`${s.hostname||'—'} · ${s.ip||'—'}:${s.web_port||'—'} · 运行 ${fmtUptime(s.uptime)}`;
   const ready=!!s.driver_ready;
   const locOk=!!(s.loc&&s.loc.running)||!!s.map_ready;
-  const camOk=!!s.camera && !s.camera_paused;
+  const camOk=!!(s.camera || s.vision_idle) && !s.camera_paused;
   const teleOk=!!s.teleop && ready;
   const st=$('#dashState');
   if(st){
@@ -3373,7 +3376,7 @@ function renderDash(s){
   const rail=[
     ['底盘驱动',ready,ready?'在跑':'未启动','ctl'],
     ['定位 / 地图',locOk,s.map_ready?'有地图':(s.loc&&s.loc.running?'定位中':'无地图'),'map'],
-    ['摄像头',camOk,s.camera?(s.camera_paused?'已让出':'可用'):'不可用','cam'],
+    ['摄像头',camOk,s.camera_paused?'已让出':s.vision_idle?'按需待机':s.camera?'可用':'不可用','cam'],
     ['遥控链路',teleOk,ready?'可下发':(s.teleop?'等底盘':'ROS 不可用'),'drive'],
     ['比赛模式',!(s.race&&s.race.running),s.race&&s.race.running?`进行中 ${s.race.step}/${s.race.total}`:(s.race&&s.race.mode?'已锁定遥控':'待命'),'race'],
   ];
@@ -3423,7 +3426,7 @@ function renderDash(s){
   const warns=(s.problems&&s.problems.warn)||[];
   if(warns.length) ah+=`<div class="alertItem bad"><span>${si('warn')} ${esc(warns.join('；'))}</span></div>`;
   if(!ready) ah+=`<div class="alertItem bad"><span>底盘驱动未运行，遥控不会让车动。</span><button class="btn sm" onclick="quickStartCar(this)">启动</button></div>`;
-  if(s.camera && s.camera_paused) ah+=`<div class="alertItem"><span>摄像头已让出给视觉脚本。</span><button class="btn sm" onclick="go('set')">去设置</button></div>`;
+  if(s.camera_paused) ah+=`<div class="alertItem"><span>摄像头已让出给视觉脚本。</span><button class="btn sm" onclick="go('set')">去设置</button></div>`;
   if(s.remote&&s.remote.allow) ah+=`<div class="alertItem info"><span>远程动作已授权，${Math.round((s.remote.left||0)/60)} 分钟后自动失效。</span><button class="btn sm" onclick="go('set')">去关闭</button></div>`;
   if(s.term&&s.term.allow) ah+=`<div class="alertItem bad"><span>浏览器终端已开启：任何能打开本页的人都能拿到 shell（${s.term.forever?'手动关闭前一直有效':esc(s.term.left_text||'00:00')+' 后自动失效'}）。</span><button class="btn sm" onclick="go('term')">去终端</button></div>`;
   if(g&&g.blocked) ah+=`<div class="alertItem bad"><span>前方避障已拦下：${esc(g.blocked.dir||'')}方 ${esc(g.blocked.dist??'?')} m。</span></div>`;
@@ -4537,12 +4540,13 @@ async function camSet(on){
 on('#camOn','change',e=>camSet(e.target.checked));
 function syncCamSwitch(s){
   const cb=$('#camOn'), tag=$('#camTag'); if(!cb) return;
-  const avail=!!s.camera, paused=!!s.camera_paused;
+  const paused=!!s.camera_paused, avail=!!(s.camera || s.vision_idle || paused);
   cb.disabled=!avail;
   if(document.activeElement!==cb) cb.checked=avail && !paused;
   if(!tag) return;
   if(!avail){ tag.className='tag bad'; tag.textContent='不可用'; }
   else if(paused){ tag.className='tag warn'; tag.textContent='已让出'; }
+  else if(s.vision_idle){ tag.className='tag blue'; tag.textContent='按需待机'; }
   else { tag.className='tag ok'; tag.textContent='网页取流'; }
 }
 
