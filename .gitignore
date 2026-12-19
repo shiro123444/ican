@@ -58,3 +58,12 @@ desktop.ini
 # 跑车过程的原始记录（要留就把关键几行贴进 md）
 map_anno/out/follow_*.csv
 map_anno/out/drive_*.csv
+
+# ---- 本地归档（旧提交包、报告成品与运行数据）----
+/_archive/
+
+# ---- 本地可重新生成的规划/预设/打包产物 ----
+/map_anno/live/
+/presets/
+/release/
+/docs/技术报告/
