@@ -1,5 +1,6 @@
 # ---- 本机凭据（模板是 map_anno/car.example.json）----
 map_anno/car.json
+/rcc.local.json
 map_anno/.car_known_hosts
 map_anno/.car_known_hosts.tmp*
 pc/cars.json

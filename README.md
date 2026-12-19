@@ -6,6 +6,20 @@
 >
 > **待办清单见 [`TODO.md`](TODO.md)**（P0 车一上电就做 → P1 定位/安全 → P2 预设/Web → P3 巡线标定）。
 
+## 快捷启动
+
+仓库根目录执行 `python -m rcc install`（Linux 可用 `python3`），确认 `~/.local/bin` 在 PATH 后，从任意目录运行 `rcc web --open` 打开本地比赛控制台。直接输入 `rcc` 进入菜单。
+
+```text
+rcc doctor                检查环境、默认端口和车辆连接
+rcc race --dry-run        核对已部署方案
+rcc race --speed safe     准备就绪后现场确认发车
+rcc action list           查看车端动作库
+rcc stop                  请求紧急停车，务必确认实车已停
+```
+
+详见 [rcc 使用说明](docs/rcc.md) 和 [正式比赛操作手册](docs/正式比赛操作手册.md)。
+
 ## 目录
 
 ```
